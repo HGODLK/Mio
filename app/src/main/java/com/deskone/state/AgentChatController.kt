@@ -6,6 +6,7 @@ import com.deskone.core.model.AgentBackend
 import com.deskone.core.model.ChatMessage
 import com.deskone.core.model.ChatThread
 import com.deskone.core.model.ChatHistoryMerge
+import com.deskone.core.model.ThreadTitle
 import com.deskone.core.model.MessageRole
 import com.deskone.core.model.SendState
 import com.deskone.dsh.AgentAttachment
@@ -226,7 +227,10 @@ class AgentChatController(
     private fun updateThread(threadId: String, transcript: AgentTranscript) {
         val thread = threads.thread(threadId) ?: return
         val messages = mergeLocalMessages(thread.messages, transcript.messages())
-        val title = transcript.title?.takeIf { it.isNotBlank() } ?: thread.title
+        val hostTitle = transcript.title?.takeIf { it.isNotBlank() }
+        val firstUser = messages.firstOrNull { it.role == MessageRole.USER && it.content.isNotBlank() }?.content
+        val derived = if (ThreadTitle.isDefault(thread.title)) firstUser?.let { ThreadTitle.fromUserMessage(it) } else null
+        val title = hostTitle ?: derived ?: thread.title
         threads.updateThread(threadId) { current ->
             current.copy(messages = messages, title = title, updatedAt = System.currentTimeMillis())
         }
