@@ -1,6 +1,7 @@
 package com.deskone.state
 
 import com.deskone.core.model.ModelLabels
+import com.deskone.core.model.NativeModelRouting
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
@@ -230,8 +231,11 @@ object ProviderJson {
         val protocol = draft.protocol.wire
         val base = ProviderValidator.normalizeBaseUrl(draft.baseUrl) ?: draft.baseUrl.trim().trimEnd('/')
         val ids = ProviderValidator.modelIds(draft.models)
+        val slots = if (draft.bindings.contains(ProviderCatalog.TARGET_CLAUDE) && draft.protocol == ProviderProtocol.ANTHROPIC) {
+            JSONObject().apply { NativeModelRouting.claudeSlotMap(ids).forEach { (slot, model) -> put(slot, model) } }
+        } else JSONObject().put("default", ids.firstOrNull().orEmpty())
         val args = JSONObject().put("name", draft.name.trim()).put("endpoints", JSONObject().put(protocol, base))
-            .put("models", JSONArray(ids)).put("transport", "gateway").put("modelSlots", JSONObject().put("default", ids.firstOrNull().orEmpty()))
+            .put("models", JSONArray(ids)).put("transport", "gateway").put("modelSlots", slots)
         if (!replaceId.isNullOrEmpty()) args.put("channelId", replaceId)
         if (key != null) args.put("key", key)
         if (draft.keyRemoved && key == null) args.put("clearKey", true)

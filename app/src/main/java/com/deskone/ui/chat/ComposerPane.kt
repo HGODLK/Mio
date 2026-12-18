@@ -95,6 +95,7 @@ import com.deskone.AppGraph
 import com.deskone.core.model.AgentBackend
 import com.deskone.core.model.ChatThread
 import com.deskone.core.model.ModelLabels
+import com.deskone.core.model.NativeModelRouting
 import com.deskone.core.model.effortTitle
 import com.deskone.data.image.CompressedImage
 import com.deskone.data.image.ImageCompressor
@@ -464,7 +465,9 @@ private fun AgentModelPicker(graph: AppGraph, thread: ChatThread, caps: AgentSes
                     PopupHeading(activeRecord?.let { "模型 · ${it.name}" } ?: "模型")
                     list.forEach { item ->
                         PopupOption(title = ModelLabels.display(item.id, names + (item.id to item.label)), subtitle = item.description, selected = item.id == modelId, onClick = {
-                            graph.agent.setModel(thread.id, item.id, graph.shell::showToast); expanded = false
+                            val providerIds = activeRecord?.models?.map { it.id.trim() }.orEmpty()
+                            val sessionModel = NativeModelRouting.sessionModelId(thread.backend, item.id, providerIds)
+                            graph.agent.setModel(thread.id, sessionModel, graph.shell::showToast); expanded = false
                         })
                     }
                 }
