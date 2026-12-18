@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -68,6 +69,7 @@ import com.deskone.theme.LocalDeskPalette
 import com.deskone.theme.MonoFamily
 import com.deskone.ui.components.DeskDivider
 import com.deskone.ui.components.DeskIconButton
+import com.deskone.ui.components.DeskModalDialog
 import com.deskone.ui.components.DeskPill
 import com.deskone.ui.components.EmptyHint
 import com.deskone.ui.components.AnchoredPopup
@@ -142,7 +144,9 @@ fun CodeTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
         DeskDivider()
         Row(Modifier.weight(1f).fillMaxWidth()) {
             FileTreePane(
-                files = state.files,
+                directories = state.directoryChildren,
+                treeVersion = state.treeVersion,
+                onLoadDirectory = graph.workspace::loadDirectory,
                 selectedPath = state.selectedPath,
                 onSelect = graph.workspace::openFile,
                 onCreateFile = { op = FileOp("新建文件", ""); opInput = "" },
@@ -162,47 +166,39 @@ fun CodeTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
         }
     }
     op?.let { operation ->
-        Dialog(onDismissRequest = { op = null }) {
-            androidx.compose.material3.Surface(color = palette.container, shape = RoundedCornerShape(18.dp), shadowElevation = 14.dp, border = androidx.compose.foundation.BorderStroke(1.dp, palette.strong.copy(alpha = 0.55f))) {
-                Column(Modifier.widthIn(min = 340.dp, max = 460.dp).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        DeskModalDialog(onDismissRequest = { op = null }, modifier = Modifier.widthIn(min = 340.dp, max = 460.dp)) { close ->
                     Text(operation.title, color = palette.textPrimary, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold)
                     SettingsField(
                         label = if (operation.title.startsWith("重命名")) "新名称" else "工作区相对路径",
                         value = opInput, onValueChange = { opInput = it }, modifier = Modifier.fillMaxWidth(),
                     )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SettingsChoice("取消", false, { op = null }, Modifier.weight(1f))
+                        SettingsChoice("取消", false, close, Modifier.weight(1f))
                         SettingsChoice("确定", true, {
                             val input = opInput.trim()
                             when {
                                 input.isEmpty() -> graph.shell.showToast("请输入名称或路径")
-                                operation.title == "新建文件" -> if (graph.workspace.createFile(input)) op = null
-                                operation.title == "新建文件夹" -> if (graph.workspace.createFolder(input)) op = null
+                                operation.title == "新建文件" -> if (graph.workspace.createFile(input)) close()
+                                operation.title == "新建文件夹" -> if (graph.workspace.createFolder(input)) close()
                                 operation.title == "重命名" -> state.selectedPath?.let { src ->
                                     val target = if ('/' in src) src.substringBeforeLast('/') + "/" + input else input
-                                    if (graph.workspace.renameEntry(src, target)) op = null
+                                    if (graph.workspace.renameEntry(src, target)) close()
                                 }
-                                operation.title.startsWith("复制") -> state.selectedPath?.let { if (graph.workspace.copyEntry(it, input)) op = null }
-                                operation.title.startsWith("移动") -> state.selectedPath?.let { if (graph.workspace.moveEntry(it, input)) op = null }
+                                operation.title.startsWith("复制") -> state.selectedPath?.let { if (graph.workspace.copyEntry(it, input)) close() }
+                                operation.title.startsWith("移动") -> state.selectedPath?.let { if (graph.workspace.moveEntry(it, input)) close() }
                             }
                         }, Modifier.weight(1f))
                     }
-                }
-            }
         }
     }
     deleteTarget?.let { path ->
-        Dialog(onDismissRequest = { deleteTarget = null }) {
-            androidx.compose.material3.Surface(color = palette.container, shape = RoundedCornerShape(18.dp), shadowElevation = 14.dp, border = androidx.compose.foundation.BorderStroke(1.dp, palette.strong.copy(alpha = 0.55f))) {
-                Column(Modifier.widthIn(min = 340.dp, max = 460.dp).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        DeskModalDialog(onDismissRequest = { deleteTarget = null }, modifier = Modifier.widthIn(min = 340.dp, max = 460.dp)) { close ->
                     Text("确认删除", color = palette.textPrimary, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold)
                     Text("将永久删除工作区中的 $path 及其子项，无法撤销。此操作只作用于当前工作区，外部源目录需在同步时按冲突/保留策略处理。", color = palette.textSecondary, fontSize = DeskType.detail, lineHeight = 21.sp)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SettingsChoice("取消", false, { deleteTarget = null }, Modifier.weight(1f))
-                        SettingsChoice("确认删除", false, { graph.workspace.deleteEntry(path); deleteTarget = null }, Modifier.weight(1f))
+                        SettingsChoice("取消", false, close, Modifier.weight(1f))
+                        SettingsChoice("确认删除", false, { graph.workspace.deleteEntry(path); close() }, Modifier.weight(1f))
                     }
-                }
-            }
         }
     }
 }
@@ -233,7 +229,9 @@ private fun buildFileTree(files: List<WorkspaceFile>): List<FileNode> {
 
 @Composable
 private fun FileTreePane(
-    files: List<WorkspaceFile>,
+    directories: Map<String, List<WorkspaceFile>>,
+    treeVersion: Int,
+    onLoadDirectory: (String) -> Unit,
     selectedPath: String?,
     onSelect: (String) -> Unit,
     onCreateFile: () -> Unit,
@@ -246,10 +244,27 @@ private fun FileTreePane(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalDeskPalette.current
-    val nodes = remember(files) { buildFileTree(files) }
-    val collapsed = remember { mutableStateOf(setOf<String>()) }
+    var expanded by remember { mutableStateOf(setOf<String>()) }
     var menuOpen by remember { mutableStateOf(false) }
     var menuAnchor by remember { mutableStateOf(Rect.Zero) }
+    // 已打开文件或从交付卡片跳转时，按需展开父目录并加载对应单层。
+    LaunchedEffect(selectedPath, treeVersion) {
+        val path = selectedPath ?: return@LaunchedEffect
+        if ('/' !in path) return@LaunchedEffect
+        val parents = ArrayList<String>()
+        var dir = path.substringBeforeLast('/')
+        while (dir.isNotEmpty()) {
+            parents += dir
+            dir = dir.substringBeforeLast('/', "")
+        }
+        parents.asReversed().forEach { parent ->
+            expanded = expanded + parent
+            if (!directories.containsKey(parent)) onLoadDirectory(parent)
+        }
+    }
+    LaunchedEffect(treeVersion, expanded) {
+        expanded.forEach { dir -> if (!directories.containsKey(dir)) onLoadDirectory(dir) }
+    }
     Column(modifier.padding(vertical = 6.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("工作区文件", color = palette.textMuted, fontSize = DeskType.caption, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).padding(horizontal = 2.dp, vertical = 3.dp))
@@ -269,10 +284,74 @@ private fun FileTreePane(
             }
         }
         Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
-            nodes.forEach { node ->
-                FileNodeRow(node, 0, collapsed.value, selectedPath, onSelect, { path ->
-                    collapsed.value = if (path in collapsed.value) collapsed.value - path else collapsed.value + path
-                })
+            val rootChildren = directories[""]
+            if (rootChildren == null) {
+                Text("正在读取目录…", color = palette.textMuted, fontSize = DeskType.caption, modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp))
+            } else if (rootChildren.isEmpty()) {
+                Text("当前工作区为空", color = palette.textMuted, fontSize = DeskType.caption, modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp))
+            } else {
+                LazyFileChildren(
+                    relativeDir = "", children = rootChildren, depth = 0, directories = directories,
+                    expanded = expanded, selectedPath = selectedPath, onSelect = onSelect,
+                    onToggle = { path ->
+                        if (path in expanded) expanded = expanded - path
+                        else { expanded = expanded + path; onLoadDirectory(path) }
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LazyFileChildren(
+    relativeDir: String,
+    children: List<WorkspaceFile>,
+    depth: Int,
+    directories: Map<String, List<WorkspaceFile>>,
+    expanded: Set<String>,
+    selectedPath: String?,
+    onSelect: (String) -> Unit,
+    onToggle: (String) -> Unit,
+) {
+    val palette = LocalDeskPalette.current
+    children.forEach { entry ->
+        val pad = (8 + depth * 12).dp
+        if (entry.isDirectory) {
+            val isExpanded = entry.relativePath in expanded
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable { onToggle(entry.relativePath) }.padding(start = pad, end = 8.dp, top = 5.dp, bottom = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                androidx.compose.material3.Icon(
+                    if (!isExpanded) Icons.Rounded.ChevronRight else Icons.Rounded.ExpandMore,
+                    contentDescription = if (isExpanded) "收起文件夹" else "展开文件夹", tint = palette.textMuted, modifier = Modifier.size(14.dp),
+                )
+                androidx.compose.material3.Icon(Icons.Rounded.Folder, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(5.dp))
+                Text(entry.relativePath.substringAfterLast('/'), color = palette.textSecondary, fontSize = DeskType.caption, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (isExpanded) {
+                val nested = directories[entry.relativePath]
+                when {
+                    nested == null -> Text("正在加载…", color = palette.textMuted, fontSize = DeskType.micro, modifier = Modifier.padding(start = pad + 30.dp, top = 3.dp, bottom = 3.dp))
+                    nested.isEmpty() -> Text("空目录", color = palette.textMuted, fontSize = DeskType.micro, modifier = Modifier.padding(start = pad + 30.dp, top = 3.dp, bottom = 3.dp))
+                    else -> LazyFileChildren(entry.relativePath, nested, depth + 1, directories, expanded, selectedPath, onSelect, onToggle)
+                }
+            }
+        } else {
+            val selected = entry.relativePath == selectedPath
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 5.dp).clip(RoundedCornerShape(8.dp))
+                    .background(if (selected) palette.high else Color.Transparent).clickable { onSelect(entry.relativePath) }
+                    .padding(start = (pad.value - 5f + 18f).dp, end = 7.dp, top = 5.dp, bottom = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    entry.relativePath.substringAfterLast('/'),
+                    color = if (selected) palette.textPrimary else palette.textSecondary,
+                    fontSize = DeskType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                )
             }
         }
     }

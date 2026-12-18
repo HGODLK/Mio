@@ -95,7 +95,6 @@ fun ChatMessageList(
     onOpenFile: (String) -> Unit,
     onRevealFile: (String) -> Unit,
     onEditUser: (String) -> Unit,
-    onRegenerate: (String) -> Unit,
 ) {
     val palette = LocalDeskPalette.current
     val messages = thread.messages
@@ -222,7 +221,6 @@ fun ChatMessageList(
                         isNew = isNew,
                         onOpenFile = onOpenFile,
                         onRevealFile = onRevealFile,
-                        onRegenerate = onRegenerate,
                     )
                 }
             }
@@ -333,10 +331,7 @@ private fun UserMessageRow(
                     MessageTextAction("编辑后重发", accent = true, onClick = onEdit)
                 }
             }
-            SendState.SENT -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                MessageTextAction("复制") { clipboard.setText(AnnotatedString(message.content)) }
-                MessageTextAction("编辑", onClick = onEdit)
-            }
+            SendState.SENT -> Unit
         }
     }
 }
@@ -351,10 +346,8 @@ private fun AssistantMessageRow(
     isNew: Boolean,
     onOpenFile: (String) -> Unit,
     onRevealFile: (String) -> Unit,
-    onRegenerate: (String) -> Unit,
 ) {
     val palette = LocalDeskPalette.current
-    val context = LocalContext.current
     val progress = remember(message.id) { Animatable(if (isNew) 0f else 1f) }
     LaunchedEffect(isNew, message.id) {
         if (isNew) progress.animateTo(1f, deskTween(280))
@@ -370,7 +363,6 @@ private fun AssistantMessageRow(
     }
     val inlineGate = if (baseBlocks.none { it is ApprovalBlock }) message.safetyGate else null
     val modelLabel = remember(message.modelId, modelNames) { ModelLabels.display(message.modelId, modelNames) }
-    val markdown = remember(baseBlocks) { baseBlocks.filterIsInstance<TextBlock>().joinToString("\n\n") { it.text } }
     val hasReasoningRunning = baseBlocks.any { it is ReasoningBlock && it.running }
     val hasToolRunning = baseBlocks.any { it is ToolCallBlock && it.tool.status == ToolCallStatus.RUNNING }
     val hasText = baseBlocks.any { it is TextBlock && it.text.isNotBlank() }
@@ -472,32 +464,24 @@ private fun AssistantMessageRow(
         }
         if (!message.streaming) FileDeliverySection(graph, thread, message, onOpenFile, onRevealFile)
         if (!message.streaming) {
-            Spacer(Modifier.height(8.dp))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (markdown.isNotBlank()) {
-                    MessageTextAction("复制正文") { copyToClipboard(context, markdown) }
-                    MessageTextAction("复制 Markdown") { copyToClipboard(context, markdown) }
-                }
-                if (message.error == null && messagesCanRegenerate(thread, message)) {
-                    MessageTextAction("重新生成", onClick = {
-                        thread.messages.lastOrNull { it.role == MessageRole.USER && it.createdAt <= message.createdAt }?.let { onRegenerate(it.content) }
-                    })
-                }
-                Spacer(Modifier.weight(1f))
-                val tokenText = if (message.inputTokens != null || message.outputTokens != null) {
-                    "输入 ${message.inputTokens ?: 0} · 输出 ${message.outputTokens ?: 0} tokens"
-                } else null
-                tokenText?.let { Text(it, color = palette.textMuted, fontSize = DeskType.caption) }
-                if (modelLabel.isNotBlank()) {
-                    Text(modelLabel, color = palette.textMuted, fontSize = DeskType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+            val tokenText = if (message.inputTokens != null || message.outputTokens != null) {
+                "输入 ${message.inputTokens ?: 0} · 输出 ${message.outputTokens ?: 0} tokens"
+            } else null
+            val meta = listOfNotNull(modelLabel.takeIf { it.isNotBlank() }, tokenText).joinToString(" · ")
+            if (meta.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = meta,
+                    color = palette.textMuted,
+                    fontSize = DeskType.caption,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.align(Alignment.End),
+                )
             }
         }
     }
 }
-
-private fun messagesCanRegenerate(thread: ChatThread, message: ChatMessage): Boolean =
-    message.role == MessageRole.ASSISTANT && thread.messages.lastOrNull { it.role == MessageRole.ASSISTANT }?.id == message.id
 
 @Composable
 private fun MessageTextAction(text: String, accent: Boolean = false, onClick: () -> Unit) {

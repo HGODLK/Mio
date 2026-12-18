@@ -35,6 +35,8 @@ class WorkspaceController(
     private var loadedProjectId: String? = null
     private var lastDiskHash: String? = null
     private var fileJob: Job? = null
+    private var directoryRequests = HashMap<String, Long>()
+    private var directoryGeneration = 0L
 
     fun currentProject(): Project? = currentProject
 
@@ -44,20 +46,41 @@ class WorkspaceController(
         val generation = ++projectGeneration
         documentGeneration++
         fileJob?.cancel()
+        directoryRequests.clear()
+        directoryGeneration++
         lastDiskHash = null
         _state.value = WorkspaceUiState(projectId = project.id, projectName = project.name, loading = true)
         scope.launch {
-            val result = withContext(Dispatchers.IO) { loadData(project) }
+            val result = withContext(Dispatchers.IO) {
+                runCatching { repository.listChildren(project) }.getOrDefault(emptyList()) to runCatching { repository.changes(project) }.getOrElse { GitChangeSet() }
+            }
             if (generation != projectGeneration || currentProject?.id != project.id) return@launch
             loadedProjectId = project.id
             _state.value = WorkspaceUiState(
                 projectId = project.id,
                 projectName = project.name,
                 rootPath = runCatching { repository.root(project).absolutePath }.getOrDefault(""),
-                files = result.first,
+                directoryChildren = mapOf("" to result.first),
                 git = result.second,
                 loading = false,
             )
+        }
+    }
+
+    /** 展开目录时才读取单层；大目录不会在启动时被递归扫描。 */
+    fun loadDirectory(relativeDir: String) {
+        val project = currentProject ?: return
+        val projectGen = projectGeneration
+        val dirGen = directoryGeneration
+        if (_state.value.directoryChildren.containsKey(relativeDir)) return
+        if (directoryRequests[relativeDir] == dirGen) return
+        directoryRequests[relativeDir] = dirGen
+        scope.launch {
+            val children = withContext(Dispatchers.IO) {
+                runCatching { repository.listChildren(project, relativeDir) }.getOrElse { emptyList() }
+            }
+            if (projectGen != projectGeneration || dirGen != directoryGeneration || currentProject?.id != project.id) return@launch
+            _state.update { it.copy(directoryChildren = it.directoryChildren + (relativeDir to children)) }
         }
     }
 
@@ -127,10 +150,9 @@ class WorkspaceController(
                     }
                     repository.writeText(project, path, snapshot.editorText)
                     val newHash = repository.sha256(file)
-                    val files = repository.listFiles(project)
                     val git = repository.changes(project)
                     SaveResult(
-                        files = files, git = git, diff = git.files.firstOrNull { it.path == path }?.diff,
+                        git = git, diff = git.files.firstOrNull { it.path == path }?.diff,
                         newHash = newHash, message = "已保存 $path",
                     )
                 }.getOrElse { error -> SaveResult(conflict = false, message = "保存失败：${error.message ?: "写入错误"}") }
@@ -143,9 +165,8 @@ class WorkspaceController(
             result.newHash?.let { lastDiskHash = it }
             _state.update { state ->
                 state.copy(
-                    files = result.files ?: state.files,
                     git = result.git ?: state.git,
-                    selectedDiff = result.diff ?: if (result.files != null) null else state.selectedDiff,
+                    selectedDiff = result.diff ?: state.selectedDiff,
                     // 保存期间用户继续输入时保留新草稿；editorOriginal 以实际落盘版本为准。
                     editorOriginal = snapshot.editorText,
                     editorDirty = state.editorText != snapshot.editorText,
@@ -174,9 +195,11 @@ class WorkspaceController(
         val project = currentProject ?: return
         val projectId = project.id
         val projectGen = projectGeneration
+        val refreshGen = ++directoryGeneration
+        directoryRequests.clear()
         scope.launch {
             val result = withContext(Dispatchers.IO) {
-                val files = repository.listFiles(project)
+                val rootChildren = repository.listChildren(project)
                 val git = repository.changes(project)
                 val selected = _state.value.selectedPath
                 var diskText: String? = null
@@ -193,9 +216,9 @@ class WorkspaceController(
                         }
                     } else if (file != null && !file.isFile) deleted = true
                 }
-                RefreshResult(files, git, diskText, diskHash, conflict, deleted, selected)
+                RefreshResult(rootChildren, git, diskText, diskHash, conflict, deleted, selected)
             }
-            if (projectGen != projectGeneration || currentProject?.id != projectId) return@launch
+            if (projectGen != projectGeneration || refreshGen != directoryGeneration || currentProject?.id != projectId) return@launch
             if (result.diskHash != null && !result.conflict) lastDiskHash = result.diskHash
             _state.update { state ->
                 val message = when {
@@ -205,7 +228,8 @@ class WorkspaceController(
                     else -> successMessage ?: state.statusMessage
                 }
                 state.copy(
-                    files = result.files,
+                    directoryChildren = mapOf("" to result.rootChildren),
+                    treeVersion = state.treeVersion + 1,
                     git = result.git,
                     editorText = result.diskText ?: state.editorText,
                     editorOriginal = result.diskText ?: state.editorOriginal,
@@ -226,14 +250,14 @@ class WorkspaceController(
             val outcome = runCatching {
                 withContext(Dispatchers.IO) {
                     val hash = repository.commitAll(project, message)
-                    Triple(hash, repository.listFiles(project), repository.changes(project))
+                    hash to repository.changes(project)
                 }
             }
             if (projectGen != projectGeneration) return@launch
-            outcome.onSuccess { (hash, files, git) ->
+            outcome.onSuccess { (hash, git) ->
                 _state.update {
                     it.copy(
-                        files = files, git = git,
+                        git = git,
                         selectedDiff = it.selectedPath?.let { path -> git.files.firstOrNull { change -> change.path == path }?.diff },
                         statusMessage = "已提交 $hash",
                     )
@@ -317,12 +341,12 @@ class WorkspaceController(
             val outcome = runCatching {
                 withContext(Dispatchers.IO) {
                     block(project)
-                    repository.listFiles(project) to repository.changes(project)
+                    Unit to repository.changes(project)
                 }
             }
             if (projectGen != projectGeneration) return@launch
-            outcome.onSuccess { (files, git) ->
-                _state.update { it.copy(files = files, git = git, statusMessage = success, selectedDiff = it.selectedPath?.let { path -> git.files.firstOrNull { change -> change.path == path }?.diff }) }
+            outcome.onSuccess { (_, git) ->
+                _state.update { it.copy(git = git, statusMessage = success, selectedDiff = it.selectedPath?.let { path -> git.files.firstOrNull { change -> change.path == path }?.diff }) }
             }.onFailure { error -> _state.update { it.copy(statusMessage = "操作失败：${error.message ?: "未知错误"}") } }
             refreshInternal(null, null)
         }
@@ -378,16 +402,13 @@ class WorkspaceController(
         }
     }
 
-    private fun loadData(project: Project): Pair<List<WorkspaceFile>, GitChangeSet> =
-        repository.listFiles(project) to repository.changes(project)
-
     private data class EditorSnapshot(val editable: Boolean, val text: String, val hash: String?, val diff: FileDiff?, val git: GitChangeSet, val error: String?)
     private data class SaveResult(
-        val files: List<WorkspaceFile>? = null, val git: GitChangeSet? = null, val diff: FileDiff? = null,
+        val git: GitChangeSet? = null, val diff: FileDiff? = null,
         val newHash: String? = null, val conflict: Boolean = false, val message: String = "",
     )
     private data class RefreshResult(
-        val files: List<WorkspaceFile>, val git: GitChangeSet, val diskText: String?, val diskHash: String?,
+        val rootChildren: List<WorkspaceFile>, val git: GitChangeSet, val diskText: String?, val diskHash: String?,
         val conflict: Boolean, val deleted: Boolean, val selected: String?,
     )
 }

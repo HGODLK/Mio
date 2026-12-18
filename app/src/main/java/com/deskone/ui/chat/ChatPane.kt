@@ -66,7 +66,7 @@ fun ChatPane(
     val engine by graph.engine.status.collectAsState()
     val thread = threads.firstOrNull { it.id == selectedThreadId }
     val project = graph.threads.project(projectId) ?: graph.threads.currentProject()
-    var draft by rememberSaveable(selectedThreadId) { mutableStateOf("") }
+    var draft by remember(selectedThreadId) { mutableStateOf(ChatDraftMemory.get(selectedThreadId.orEmpty())) }
     var gitExpanded by remember { mutableStateOf(false) }
     var gitAnchor by remember { mutableStateOf(Rect.Zero) }
 
@@ -168,11 +168,7 @@ fun ChatPane(
                         }
                         if (target != null) graph.threads.removeMessage(thread.id, target.id)
                         draft = content
-                    },
-                    onRegenerate = { content ->
-                        if (content.isNotBlank() && !graph.agent.send(thread.id, content)) {
-                            graph.shell.showToast("当前会话仍在处理，稍后再试")
-                        }
+                        ChatDraftMemory.put(thread.id, content)
                     },
                 )
             }
@@ -182,12 +178,12 @@ fun ChatPane(
                 graph = graph,
                 thread = thread,
                 draft = draft,
-                onDraftChange = { draft = it },
+                onDraftChange = { draft = it; ChatDraftMemory.put(thread.id, it) },
                 onSend = { images ->
                     val text = draft.trim()
                     if (text.isNotEmpty() || images.isNotEmpty()) {
                         val accepted = graph.agent.send(thread.id, text, images)
-                        if (accepted) draft = ""
+                        if (accepted) { draft = ""; ChatDraftMemory.put(thread.id, "") }
                         accepted
                     } else false
                 },

@@ -72,6 +72,7 @@ import androidx.compose.ui.window.Dialog
 import com.deskone.AppGraph
 import com.deskone.core.model.AgentBackend
 import com.deskone.core.model.ChatThread
+import com.deskone.core.model.ThreadSearch
 import com.deskone.motion.deskTween
 import com.deskone.state.SettingsSection
 import com.deskone.theme.DeskType
@@ -82,6 +83,7 @@ import com.deskone.ui.components.DialogBackdropBlur
 import com.deskone.ui.chat.PopupOption
 import com.deskone.ui.components.AnchoredPopup
 import com.deskone.ui.components.DeskIconButton
+import com.deskone.ui.components.DeskModalDialog
 import com.deskone.ui.settings.SettingsChoice
 import com.deskone.ui.settings.SettingsField
 import com.deskone.ui.settings.WorkspaceManagerDialog
@@ -242,15 +244,16 @@ private fun SidebarContent(
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp)) {
             if (searching) {
                 val needle = query.trim()
-                val results = if (needle.isEmpty()) emptyList() else live.filter { it.title.contains(needle, ignoreCase = true) }.sortedByDescending { it.updatedAt }
+                val results = ThreadSearch.search(live, needle)
                 if (needle.isNotEmpty() && results.isEmpty()) {
-                    SectionHint("没有找到相关会话")
+                    SectionHint("没有找到相关会话或消息")
                 }
-                results.forEach { thread ->
+                results.forEach { hit ->
+                    val thread = hit.thread
                     ThreadRow(
                         thread = thread,
                         selected = thread.id == selectedThreadId,
-                        subtitle = graph.threads.project(thread.projectId)?.name,
+                        subtitle = hit.snippet?.let { "消息：$it" } ?: graph.threads.project(thread.projectId)?.name,
                         indent = false,
                         onOpen = { openThread(thread) },
                         onMenu = { openMenu(thread, it) },
@@ -377,29 +380,25 @@ private fun SidebarContent(
     }
 
     renameTarget?.let { target ->
-        Dialog(onDismissRequest = { renameTarget = null }) {
-            Surface(modifier = Modifier.width(360.dp), color = palette.container, shape = RoundedCornerShape(18.dp), border = androidx.compose.foundation.BorderStroke(1.dp, palette.strong.copy(alpha = 0.55f)), shadowElevation = 14.dp) {
-                Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("重命名会话", color = palette.textPrimary, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold)
-                    SettingsField(
-                        label = "标题",
-                        value = renameText,
-                        onValueChange = { renameText = it },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        SettingsChoice("取消", false, { renameTarget = null }, Modifier.weight(1f))
-                        SettingsChoice("保存", true, {
-                            graph.agent.renameThread(target.id, renameText)
-                            renameTarget = null
-                        }, Modifier.weight(1f))
+        DeskModalDialog(onDismissRequest = { renameTarget = null }, modifier = Modifier.width(360.dp)) { close ->
+            Text("重命名会话", color = palette.textPrimary, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold)
+            SettingsField(
+                label = "标题",
+                value = renameText,
+                onValueChange = { renameText = it },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                SettingsChoice("取消", false, close, Modifier.weight(1f))
+                SettingsChoice("保存", true, {
+                    graph.agent.renameThread(target.id, renameText)
+                    close()
+                }, Modifier.weight(1f))
             }
         }
     }
-    if (managerOpen) WorkspaceManagerDialog(graph, onDismiss = { managerOpen = false })
-}
         }
-    }
+    if (managerOpen) WorkspaceManagerDialog(graph, onDismiss = { managerOpen = false })
 }
 
 @Composable

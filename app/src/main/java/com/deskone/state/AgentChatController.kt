@@ -5,6 +5,7 @@ import kotlinx.coroutines.sync.withLock
 import com.deskone.core.model.AgentBackend
 import com.deskone.core.model.ChatMessage
 import com.deskone.core.model.ChatThread
+import com.deskone.core.model.ChatHistoryMerge
 import com.deskone.core.model.MessageRole
 import com.deskone.core.model.SendState
 import com.deskone.dsh.AgentAttachment
@@ -231,21 +232,8 @@ class AgentChatController(
         }
     }
 
-    /** 主机尚未回传用户消息时保留本地乐观条目；同 ID 回传后由主机版本原位替换，绝不重复。 */
-    private fun mergeLocalMessages(existing: List<ChatMessage>, incoming: List<ChatMessage>): List<ChatMessage> {
-        val incomingIds = incoming.mapTo(HashSet()) { it.id }
-        val pending = existing.filter {
-            it.role == MessageRole.USER && it.sendState != SendState.SENT && it.id !in incomingIds
-        }
-        if (pending.isEmpty()) return incoming
-        val merged = incoming.toMutableList()
-        for (message in pending) {
-            val insertAt = merged.indexOfLast { it.role == MessageRole.ASSISTANT && it.createdAt >= message.createdAt }
-                .let { if (it < 0) merged.size else it }
-            merged.add(insertAt, message)
-        }
-        return merged
-    }
+    private fun mergeLocalMessages(existing: List<ChatMessage>, incoming: List<ChatMessage>): List<ChatMessage> =
+        ChatHistoryMerge.merge(existing, incoming)
 
     private fun setThreadRunning(threadId: String, running: Boolean) {
         _runningThreads.update { current -> if (running) current + threadId else current - threadId }

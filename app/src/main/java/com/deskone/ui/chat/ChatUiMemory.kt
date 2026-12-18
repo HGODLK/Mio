@@ -27,3 +27,12 @@ internal object ChatAnimationMemory {
         return synchronized(set) { set.add(id) }
     }
 }
+
+/** 每个会话独立的未发送草稿，切换会话或工作台后返回不丢输入。 */
+internal object ChatDraftMemory {
+    private val drafts = ConcurrentHashMap<String, String>()
+    fun get(threadId: String): String = drafts[threadId].orEmpty()
+    fun put(threadId: String, text: String) {
+        if (text.isEmpty()) drafts.remove(threadId) else drafts[threadId] = text
+    }
+}

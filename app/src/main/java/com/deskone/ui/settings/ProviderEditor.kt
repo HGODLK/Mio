@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,17 +44,18 @@ internal fun ProviderEditor(graph: AppGraph, initial: ProviderDraft, onBack: () 
     val allProviders by graph.providers.providers.collectAsState()
     val original = allProviders.firstOrNull { it.id == initial.id || (initial.replaceId != null && it.id == initial.replaceId) }
     val hadStoredKey = original?.hasKey == true
-    var name by remember(initial.id) { mutableStateOf(initial.name) }
-    var protocol by remember(initial.id) { mutableStateOf(initial.protocol) }
-    var baseUrl by remember(initial.id) { mutableStateOf(initial.baseUrl) }
-    var models by remember(initial.id) { mutableStateOf(initial.models) }
-    var expanded by remember(initial.id) { mutableStateOf<Int?>(null) }
+    val remembered = remember(initial.id, initial.replaceId) { ProviderEditorMemory.get(initial) }
+    var name by remember(initial.id) { mutableStateOf(remembered?.draft?.name ?: initial.name) }
+    var protocol by remember(initial.id) { mutableStateOf(remembered?.draft?.protocol ?: initial.protocol) }
+    var baseUrl by remember(initial.id) { mutableStateOf(remembered?.draft?.baseUrl ?: initial.baseUrl) }
+    var models by remember(initial.id) { mutableStateOf(remembered?.draft?.models ?: initial.models) }
+    var expanded by remember(initial.id) { mutableStateOf(remembered?.expandedModel) }
     var discovered by remember(initial.id) { mutableStateOf<List<String>?>(null) }
-    var bindings by remember(initial.id) { mutableStateOf(initial.bindings) }
-    var keyInput by remember(initial.id) { mutableStateOf("") }
-    var keyTouched by remember(initial.id) { mutableStateOf(false) }
-    var keyRemoved by remember(initial.id) { mutableStateOf(false) }
-    var keyEditing by remember(initial.id) { mutableStateOf(!hadStoredKey) }
+    var bindings by remember(initial.id) { mutableStateOf(remembered?.draft?.bindings ?: initial.bindings) }
+    var keyInput by remember(initial.id) { mutableStateOf(remembered?.draft?.newKey.orEmpty()) }
+    var keyTouched by remember(initial.id) { mutableStateOf(remembered?.draft?.keyTouched ?: false) }
+    var keyRemoved by remember(initial.id) { mutableStateOf(remembered?.draft?.keyRemoved ?: false) }
+    var keyEditing by remember(initial.id) { mutableStateOf(remembered != null || !hadStoredKey) }
     var formError by remember(initial.id) { mutableStateOf<String?>(null) }
     var discoveryStatus by remember(initial.id) { mutableStateOf<String?>(null) }
     var discovering by remember(initial.id) { mutableStateOf(false) }
@@ -66,6 +68,10 @@ internal fun ProviderEditor(graph: AppGraph, initial: ProviderDraft, onBack: () 
         newKey = keyInput, keyTouched = keyTouched, keyRemoved = keyRemoved,
         models = models, bindings = bindings, replaceId = initial.replaceId,
     )
+
+    LaunchedEffect(name, protocol, baseUrl, models, bindings, keyInput, keyTouched, keyRemoved, expanded) {
+        ProviderEditorMemory.put(initial, currentDraft(), expanded)
+    }
 
     fun updateModel(index: Int, transform: (ModelConfig) -> ModelConfig) {
         models = models.toMutableList().also { it[index] = transform(it[index]) }
@@ -227,7 +233,10 @@ internal fun ProviderEditor(graph: AppGraph, initial: ProviderDraft, onBack: () 
             SettingsChoice("取消", false, onBack, Modifier.weight(1f))
             SettingsChoice("保存", true, {
                 formError = graph.providers.submit(currentDraft())
-                if (formError == null) onBack()
+                if (formError == null) {
+                    ProviderEditorMemory.clear(initial)
+                    onBack()
+                }
             }, Modifier.weight(1f))
         }
     }

@@ -45,14 +45,21 @@ private sealed interface ProviderEditorTarget {
 /** 服务商列表与编辑页的轻量导航；状态不塞进 SettingsDialog。 */
 @Composable
 internal fun ProviderSettingsSection(graph: AppGraph) {
-    var target by remember { mutableStateOf<ProviderEditorTarget?>(null) }
+    fun restoredTarget(): ProviderEditorTarget? = when (val key = ProviderEditorMemory.restoreTarget()) {
+        null -> null
+        else -> if (key.startsWith("new:")) ProviderEditorTarget.New else ProviderEditorTarget.Edit(key)
+    }
+    var target by remember { mutableStateOf(restoredTarget()) }
     com.deskone.motion.DeskPage(target, { if (it == null) 0 else 1 }) { current ->
         when (current) {
             null -> ProviderList(graph, onAdd = { target = ProviderEditorTarget.New }, onEdit = { target = ProviderEditorTarget.Edit(it.id) })
-            ProviderEditorTarget.New -> ProviderEditor(graph, initial = com.deskone.state.ProviderDraft(), onBack = { target = null })
+            ProviderEditorTarget.New -> {
+                val initial = com.deskone.state.ProviderDraft()
+                ProviderEditor(graph, initial = initial, onBack = { ProviderEditorMemory.clear(initial); target = null })
+            }
             is ProviderEditorTarget.Edit -> {
                 val draft = graph.providers.draftFor(current.id)
-                if (draft != null) ProviderEditor(graph, initial = draft, onBack = { target = null })
+                if (draft != null) ProviderEditor(graph, initial = draft, onBack = { ProviderEditorMemory.clear(draft); target = null })
             }
         }
     }

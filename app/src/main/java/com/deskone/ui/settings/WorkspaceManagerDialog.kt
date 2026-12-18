@@ -45,6 +45,7 @@ import com.deskone.data.workspace.SyncStatus
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.theme.MonoFamily
+import com.deskone.ui.components.DeskModalDialog
 
 /** 普通实色工作区管理弹窗：新增/切换/重命名/移除记录、同步工作副本与冲突处理。 */
 @Composable
@@ -65,13 +66,12 @@ fun WorkspaceManagerDialog(graph: AppGraph, onDismiss: () -> Unit) {
             onDismiss()
         }
     }
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.38f)).clickable(onClick = onDismiss), contentAlignment = Alignment.Center) {
-            Surface(
-                modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(0.88f).heightIn(max = 680.dp).clickable { },
-                shape = RoundedCornerShape(20.dp), color = palette.container, border = BorderStroke(1.dp, palette.strong.copy(alpha = 0.55f)), shadowElevation = 18.dp,
-            ) {
-                Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    DeskModalDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(0.88f).heightIn(max = 680.dp),
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) { close ->
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("工作区管理", color = palette.textPrimary, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold)
@@ -155,10 +155,8 @@ fun WorkspaceManagerDialog(graph: AppGraph, onDismiss: () -> Unit) {
                         )
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        SettingsChoice("关闭", false, onDismiss)
+                        SettingsChoice("关闭", false, close)
                     }
                 }
-            }
-        }
     }
 }

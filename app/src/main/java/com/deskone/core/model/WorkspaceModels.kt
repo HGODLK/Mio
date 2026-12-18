@@ -35,6 +35,9 @@ data class WorkspaceUiState(
     val projectName: String = "",
     val rootPath: String = "",
     val files: List<WorkspaceFile> = emptyList(),
+    /** 按目录相对路径缓存的单层子项；空字符串代表工作区根目录。 */
+    val directoryChildren: Map<String, List<WorkspaceFile>> = emptyMap(),
+    val treeVersion: Int = 0,
     val git: GitChangeSet = GitChangeSet(),
     val selectedPath: String? = null,
     val editorText: String = "",
