@@ -125,7 +125,12 @@ class OfficeController(
             _state.update { it.copy(statusMessage = "文件已移动、删除或当前工作区不可用") }
             return
         }
-        val uri = FileProvider.getUriForFile(context, "${BuildConfig.APPLICATION_ID}.fileprovider", file)
+        val uri = runCatching {
+            FileProvider.getUriForFile(context, "${BuildConfig.APPLICATION_ID}.fileprovider", file)
+        }.getOrElse { error ->
+            _state.update { it.copy(statusMessage = "无法授权外部应用读取 ${file.name}：${error.message ?: "路径未配置"}") }
+            return
+        }
         val intent = Intent(Intent.ACTION_VIEW)
             .setDataAndType(uri, mimeTypeFor(path))
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
