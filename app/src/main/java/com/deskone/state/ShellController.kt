@@ -12,17 +12,17 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-enum class WorkbenchTab(val label: String) { BROWSER("浏览器"), CODE("代码"), OFFICE("Office") }
-enum class SettingsSection(val label: String) { MODEL("模型渠道"), RUNTIME("运行引擎"), AGENTS("外部 Agent"), SECURITY("安全与外观"), ABOUT("关于") }
+enum class WorkbenchTab(val label: String) { CODE("文件"), BROWSER("浏览器"), OFFICE("文档") }
+enum class SettingsSection(val label: String) { GENERAL("通用"), MODELS("模型与 Agent"), ABOUT("关于") }
 
 data class ShellUiState(
     val layoutRatio: DeskRatio? = null,
     val sidebarOpen: Boolean = true,
     val workbenchOpen: Boolean = false,
-    val activeTab: WorkbenchTab = WorkbenchTab.BROWSER,
+    val activeTab: WorkbenchTab = WorkbenchTab.CODE,
     val terminalOpen: Boolean = false,
     val settingsOpen: Boolean = false,
-    val settingsSection: SettingsSection = SettingsSection.MODEL,
+    val settingsSection: SettingsSection = SettingsSection.GENERAL,
     val splitRatio: Float = 0.44f,
     val toast: AppToast? = null,
 )
@@ -43,7 +43,7 @@ class ShellController(
                 layoutRatio = mode.ratio,
                 sidebarOpen = !mode.sidebarOverlay,
                 workbenchOpen = false,
-                terminalOpen = mode.terminalPersistent,
+                terminalOpen = false,
             )
         }
     }
@@ -53,6 +53,11 @@ class ShellController(
     fun setWorkbench(open: Boolean) = _state.update { it.copy(workbenchOpen = open) }
     fun toggleWorkbench() = _state.update { it.copy(workbenchOpen = !it.workbenchOpen) }
     fun selectTab(tab: WorkbenchTab) = _state.update { it.copy(activeTab = tab, workbenchOpen = true) }
+
+    /** 顶栏按钮：面板已经开着同一页就收起，否则打开到这一页。 */
+    fun togglePanel(tab: WorkbenchTab) = _state.update {
+        if (it.workbenchOpen && it.activeTab == tab) it.copy(workbenchOpen = false) else it.copy(activeTab = tab, workbenchOpen = true)
+    }
     fun setTerminal(open: Boolean) = _state.update { it.copy(terminalOpen = open) }
     fun toggleTerminal() = _state.update { it.copy(terminalOpen = !it.terminalOpen) }
     fun setSplitRatio(ratio: Float) {
@@ -61,7 +66,7 @@ class ShellController(
         _state.update { it.copy(splitRatio = clamped) }
     }
 
-    fun openSettings(section: SettingsSection = SettingsSection.MODEL) =
+    fun openSettings(section: SettingsSection = SettingsSection.GENERAL) =
         _state.update { it.copy(settingsOpen = true, settingsSection = section) }
 
     fun closeSettings() = _state.update { it.copy(settingsOpen = false) }

@@ -29,11 +29,15 @@ import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.theme.MonoFamily
 
-/** 设置页的“外部 Agent”分组：安装、登录、API Key 与模型渠道。 */
+/**
+ * 一个外部 Agent 的详情：安装、登录、API Key 与模型渠道。
+ * [onlyBackend] 为 null 时列出全部（旧入口），否则只看这一个 Agent。
+ */
 @Composable
-fun AgentSettingsSection(graph: AppGraph) {
+fun AgentSettingsSection(graph: AppGraph, onlyBackend: String? = null) {
     val palette = LocalDeskPalette.current
-    val snapshot by graph.agent.snapshot.collectAsState()
+    val rawSnapshot by graph.agent.snapshot.collectAsState()
+    val snapshot = rawSnapshot.copy(backends = rawSnapshot.backends.filter { onlyBackend == null || it.id == onlyBackend })
     val progress by graph.agent.installProgress.collectAsState()
     val busy by graph.agent.busy.collectAsState()
     val notice by graph.agent.notice.collectAsState()
@@ -42,7 +46,7 @@ fun AgentSettingsSection(graph: AppGraph) {
     val channels by graph.agent.channels.collectAsState()
     val channelTest by graph.agent.channelTest.collectAsState()
 
-    var selected by remember { mutableStateOf<String?>(null) }
+    var selected by remember(onlyBackend) { mutableStateOf(onlyBackend) }
     var loginCode by remember { mutableStateOf("") }
     var keyName by remember { mutableStateOf("") }
     var keyValue by remember { mutableStateOf("") }
@@ -63,7 +67,7 @@ fun AgentSettingsSection(graph: AppGraph) {
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        SettingsGroupTitle("外部 Agent")
+        SettingsGroupTitle(if (onlyBackend == null) "外部 Agent" else "状态")
         SettingsCard {
             if (snapshot.backends.isEmpty()) {
                 SettingsCardBody {

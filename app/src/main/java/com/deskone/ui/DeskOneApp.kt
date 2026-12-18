@@ -2,8 +2,11 @@ package com.deskone.ui
 
 import android.app.Activity
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -48,7 +51,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
-import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -63,7 +65,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deskone.AppContainer
 import com.deskone.AppGraph
 import com.deskone.core.model.DeskLayoutMode
-import com.deskone.motion.deskSpring
+import com.deskone.motion.deskTween
 import com.deskone.theme.DeskOneTheme
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.ui.chat.ChatPane
@@ -72,9 +74,7 @@ import com.deskone.ui.settings.SettingsDialog
 import com.deskone.ui.sidebar.SidebarDocked
 import com.deskone.ui.sidebar.SidebarOverlay
 import com.deskone.ui.workbench.WorkbenchPane
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlin.math.abs
 import kotlin.math.roundToInt
 import com.deskone.theme.DeskType
 
@@ -188,9 +188,7 @@ private fun DeskOneReady(graph: AppGraph, lightTheme: Boolean) {
 @Composable
 private fun DockedContent(graph: AppGraph, mode: DeskLayoutMode, workbenchVisible: Boolean) {
     val shellState by graph.shell.state.collectAsState()
-    val initialSplit = shellState.splitRatio
-    val split = remember { Animatable(initialSplit) }
-    var liveSplit by remember { mutableFloatStateOf(initialSplit) }
+    var liveSplit by remember { mutableFloatStateOf(shellState.splitRatio) }
     val palette = LocalDeskPalette.current
     val density = LocalDensity.current
     val splitterPx = with(density) { 8.dp.toPx() }
@@ -200,16 +198,14 @@ private fun DockedContent(graph: AppGraph, mode: DeskLayoutMode, workbenchVisibl
     Layout(
         content = {
             ChatPane(graph, mode, Modifier.fillMaxSize())
-            // 右侧工作台按需组合：关闭时不创建、不测量，避免内嵌 WebView 被 0 尺寸约束错误布局。
+            // 右侧面板按需组合：关闭时不创建、不测量。
             if (workbenchVisible) {
                 SplitHandle(
-                    split = split,
                     currentRatio = { liveSplit },
                     onRatioChange = { liveSplit = it },
                     availableWidth = availableWidth,
-                    enabled = true,
                     onSettled = graph.shell::setSplitRatio,
-                    modifier = Modifier.fillMaxHeight().width(8.dp).background(palette.lowest),
+                    modifier = Modifier.fillMaxHeight().width(8.dp).background(palette.base),
                 )
                 WorkbenchPane(
                     graph = graph,
@@ -231,7 +227,7 @@ private fun DockedContent(graph: AppGraph, mode: DeskLayoutMode, workbenchVisibl
             val fraction = liveSplit.coerceIn(0.32f, 0.62f)
             val leftWidth = (available * fraction).roundToInt().coerceIn(0, available)
             val rightWidth = (available - leftWidth).coerceAtLeast(0)
-            val left = measurables[0].measure(Constraints.fixed(leftWidth.coerceAtLeast(0), h))
+            val left = measurables[0].measure(Constraints.fixed(leftWidth, h))
             val splitter = measurables[1].measure(Constraints.fixed(splitterWidth, h))
             val right = measurables[2].measure(Constraints.fixed(rightWidth, h))
             layout(w, h) {
@@ -243,85 +239,78 @@ private fun DockedContent(graph: AppGraph, mode: DeskLayoutMode, workbenchVisibl
     }
 }
 
+/** 分割线：拖到哪停在哪，松手不再吸附、不再回弹。 */
 @Composable
 private fun SplitHandle(
-    split: Animatable<Float, AnimationVector1D>,
     currentRatio: () -> Float,
     onRatioChange: (Float) -> Unit,
     availableWidth: Float,
-    enabled: Boolean,
     onSettled: (Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalDeskPalette.current
     var dragging by remember { mutableStateOf(false) }
-    var settleJob by remember { mutableStateOf<Job?>(null) }
-    val scope = rememberCoroutineScope()
 
     Box(
-        modifier = modifier
-            .then(
-                if (enabled) Modifier.pointerInput(availableWidth, enabled) {
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        settleJob?.cancel()
-                        settleJob = null
-                        dragging = true
-                        down.consume()
-                        val tracker = VelocityTracker()
-                        tracker.addPosition(down.uptimeMillis, down.position)
-                        var pointerId = down.id
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == pointerId } ?: break
-                            tracker.addPosition(change.uptimeMillis, change.position)
-                            if (!change.pressed) break
-                            val dx = change.positionChange().x
-                            change.consume()
-                            val next = (currentRatio() + dx / availableWidth).coerceIn(0.32f, 0.62f)
-                            onRatioChange(next)
-                        }
-                        dragging = false
-                        val velocityX = tracker.calculateVelocity().x
-                        val target = listOf(0.38f, 0.44f, 0.50f).minByOrNull { abs(it - currentRatio()) } ?: 0.44f
-                        settleJob = scope.launch {
-                            split.snapTo(currentRatio())
-                            split.animateTo(
-                                targetValue = target,
-                                animationSpec = deskSpring(260f),
-                                initialVelocity = (velocityX / availableWidth).coerceIn(-4f, 4f),
-                            ) { onRatioChange(value) }
-                            onSettled(target)
-                        }
-                    }
-                } else Modifier,
-            ),
+        modifier = modifier.pointerInput(availableWidth) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                dragging = true
+                down.consume()
+                val pointerId = down.id
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                    if (!change.pressed) break
+                    val dx = change.positionChange().x
+                    change.consume()
+                    onRatioChange((currentRatio() + dx / availableWidth).coerceIn(0.32f, 0.62f))
+                }
+                dragging = false
+                onSettled(currentRatio())
+            }
+        },
     ) {
         Box(Modifier.align(Alignment.Center).width(1.dp).fillMaxHeight().background(palette.subtle))
         Box(
             Modifier
                 .align(Alignment.Center)
                 .width(4.dp)
-                .height(42.dp)
+                .height(36.dp)
                 .clip(RoundedCornerShape(99.dp))
-                .background(if (dragging) palette.accent else palette.strong),
+                .background(if (dragging) palette.textSecondary else palette.strong),
         )
     }
 }
 
+/** 窄屏：右侧面板从右边滑出，左边留一条可点的空白用来收起。 */
 @Composable
 private fun PhoneContent(graph: AppGraph, mode: DeskLayoutMode, workbenchOpen: Boolean) {
     Box(Modifier.fillMaxSize()) {
         ChatPane(graph, mode, Modifier.fillMaxSize())
-        if (workbenchOpen) {
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.48f)))
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
-                WorkbenchPane(
-                    graph = graph,
-                    modifier = Modifier.fillMaxSize(),
-                    terminalPersistent = false,
-                )
-            }
+        AnimatedVisibility(
+            visible = workbenchOpen,
+            enter = fadeIn(deskTween(200)),
+            exit = fadeOut(deskTween(160)),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.32f))
+                    .clickable(interactionSource = null, indication = null) { graph.shell.setWorkbench(false) },
+            )
+        }
+        AnimatedVisibility(
+            visible = workbenchOpen,
+            enter = slideInHorizontally(deskTween(220)) { it } + fadeIn(deskTween(220)),
+            exit = slideOutHorizontally(deskTween(180)) { it } + fadeOut(deskTween(180)),
+            modifier = Modifier.align(Alignment.CenterEnd),
+        ) {
+            WorkbenchPane(
+                graph = graph,
+                modifier = Modifier.fillMaxHeight().fillMaxWidth(0.9f),
+                terminalPersistent = false,
+            )
         }
     }
 }

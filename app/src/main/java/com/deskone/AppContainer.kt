@@ -93,7 +93,7 @@ class AppContainer(private val app: Application) {
                 val engineHost = EngineHost(app, scope)
                 val engine = DshEngineSession(engineHost, secrets, preferences, scope)
                 val settingsController = SettingsController(app, preferences, engineHost, engine, scope)
-                val chatController = DshChatController(scope, threadRepository, engine)
+                val chatController = DshChatController(scope, threadRepository, engine, autoApprove = { !settingsController.safetyGateEnabled.value })
                 val agentController = AgentChatController(scope, threadRepository, engine)
                 threadRepository.onProjectChanged = { project ->
                     workspaceController.setProject(project)

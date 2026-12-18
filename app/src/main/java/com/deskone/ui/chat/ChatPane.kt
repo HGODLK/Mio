@@ -15,7 +15,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Menu
-import androidx.compose.material.icons.rounded.ViewColumn
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -115,12 +118,9 @@ fun ChatPane(
                     )
                 }
             }
-            DeskIconButton(
-                icon = Icons.Rounded.ViewColumn,
-                contentDescription = "显示或隐藏工作台",
-                onClick = { graph.shell.toggleWorkbench() },
-                selected = shellState.workbenchOpen,
-            )
+            PanelButton(Icons.Rounded.FolderOpen, "文件", WorkbenchTab.CODE, shellState.workbenchOpen, shellState.activeTab) { graph.shell.togglePanel(it) }
+            PanelButton(Icons.Rounded.Language, "浏览器", WorkbenchTab.BROWSER, shellState.workbenchOpen, shellState.activeTab) { graph.shell.togglePanel(it) }
+            PanelButton(Icons.Rounded.Description, "文档", WorkbenchTab.OFFICE, shellState.workbenchOpen, shellState.activeTab) { graph.shell.togglePanel(it) }
             AnchoredPopup(
                 expanded = gitExpanded,
                 onDismiss = { gitExpanded = false },
@@ -135,11 +135,7 @@ fun ChatPane(
             if (thread == null) {
                 Text("正在准备对话线程…", color = palette.textMuted, fontSize = DeskType.detail, modifier = Modifier.align(Alignment.Center))
             } else if (thread.messages.isEmpty()) {
-                WelcomePane(
-                    projectName = project.name,
-                    onPrefill = { draft = it },
-                    onOpenBrowser = { graph.shell.selectTab(WorkbenchTab.BROWSER) },
-                )
+                WelcomePane(projectName = project.name)
             } else {
                 ChatMessageList(
                     graph = graph,
@@ -165,11 +161,26 @@ fun ChatPane(
                         if (thread.backend == AgentBackend.DSH) graph.chat.send(thread.id, text) else graph.agent.send(thread.id, text)
                     }
                 },
-                onOpenCode = { graph.shell.selectTab(WorkbenchTab.CODE) },
-                onOpenBrowser = { graph.shell.selectTab(WorkbenchTab.BROWSER) },
-                onOpenOffice = { graph.shell.selectTab(WorkbenchTab.OFFICE) },
             )
             Spacer(Modifier.size(8.dp))
         }
     }
+}
+
+/** 顶栏上的面板按钮：点一下打开右侧对应页，再点一下收起。 */
+@Composable
+private fun PanelButton(
+    icon: ImageVector,
+    label: String,
+    tab: WorkbenchTab,
+    panelOpen: Boolean,
+    activeTab: WorkbenchTab,
+    onToggle: (WorkbenchTab) -> Unit,
+) {
+    DeskIconButton(
+        icon = icon,
+        contentDescription = if (panelOpen && activeTab == tab) "收起$label" else "打开$label",
+        onClick = { onToggle(tab) },
+        selected = panelOpen && activeTab == tab,
+    )
 }

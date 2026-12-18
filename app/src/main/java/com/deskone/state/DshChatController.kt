@@ -25,6 +25,8 @@ class DshChatController(
     private val scope: CoroutineScope,
     private val threads: ThreadRepository,
     private val engine: DshEngineSession,
+    /** 权限模式为"完全访问"时返回 true，审批请求直接放行。 */
+    private val autoApprove: () -> Boolean = { false },
 ) {
     private val _activeThreadId = MutableStateFlow<String?>(null)
     val activeThreadId: StateFlow<String?> = _activeThreadId.asStateFlow()
@@ -157,6 +159,7 @@ class DshChatController(
                 approvalThreads[request.eventId] = thread.id
                 transcripts.getOrPut(thread.id) { DshTranscript() }.applyApproval(request)
                 updateThreadFromTranscript(thread.id, transcripts.getValue(thread.id))
+                if (autoApprove()) approveGate(request.eventId)
             }
             is HostEvent.UserQuestionRequested -> {
                 val request = event.request

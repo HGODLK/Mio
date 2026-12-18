@@ -1,8 +1,10 @@
 package com.deskone.ui.sidebar
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,20 +15,25 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -35,50 +42,58 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.unit.sp
 import com.deskone.AppGraph
+import com.deskone.core.model.AgentBackend
 import com.deskone.core.model.ChatThread
-import com.deskone.core.model.Project
-import com.deskone.motion.deskSpring
+import com.deskone.motion.deskTween
+import com.deskone.state.SettingsSection
+import com.deskone.theme.DeskType
+import com.deskone.theme.LocalDeskPalette
+import com.deskone.ui.chat.PopupCard
+import com.deskone.ui.chat.PopupOption
+import com.deskone.ui.components.AnchoredPopup
+import com.deskone.ui.components.DeskIconButton
 import com.deskone.ui.settings.SettingsChoice
 import com.deskone.ui.settings.SettingsField
-import com.deskone.core.model.AgentBackend
-import com.deskone.state.SettingsSection
-import com.deskone.theme.DeskRadius
-import com.deskone.theme.LocalDeskPalette
 import kotlin.math.roundToInt
-import com.deskone.theme.DeskType
 
+/** 每个项目默认露出的会话数，多的收进"展开显示"。 */
+private const val THREADS_PER_PROJECT = 5
+
+/** 横屏常驻侧栏：收起时剩一条 64dp 的图标栏，展开和收起都是 200ms 的平滑过渡，不回弹。 */
 @Composable
 fun SidebarDocked(graph: AppGraph, modifier: Modifier = Modifier) {
     val palette = LocalDeskPalette.current
     val shellState by graph.shell.state.collectAsState()
     val open = shellState.sidebarOpen
     val progress = remember { Animatable(if (open) 1f else 0f) }
-    LaunchedEffect(open) {
-        val velocity = progress.velocity
-        progress.animateTo(if (open) 1f else 0f, deskSpring(260f), initialVelocity = velocity)
-    }
+    LaunchedEffect(open) { progress.animateTo(if (open) 1f else 0f, deskTween(200)) }
     val density = LocalDensity.current
     val railPx = with(density) { 64.dp.toPx() }
     val fullPx = with(density) { 288.dp.toPx() }
@@ -94,46 +109,46 @@ fun SidebarDocked(graph: AppGraph, modifier: Modifier = Modifier) {
             .clipToBounds()
             .background(palette.sidebar),
     ) {
-        SidebarContent(
-            graph = graph,
-            modifier = Modifier
-                .requiredWidth(288.dp)
-                .fillMaxHeight()
-                .graphicsLayer {
-                    val p = progress.value.coerceIn(0f, 1f)
-                    alpha = p
-                    translationX = -(1f - p) * (fullPx - railPx)
-                },
-            onCollapse = { graph.shell.setSidebar(false) },
-        )
-        SidebarRail(
-            graph = graph,
-            enabled = !open,
-            modifier = Modifier
-                .requiredWidth(64.dp)
-                .fillMaxHeight()
-                .align(Alignment.CenterStart)
-                .graphicsLayer { alpha = 1f - progress.value.coerceIn(0f, 1f) },
-        )
+        if (progress.value > 0f) {
+            SidebarContent(
+                graph = graph,
+                modifier = Modifier
+                    .requiredWidth(288.dp)
+                    .fillMaxHeight()
+                    .graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) },
+                onCollapse = { graph.shell.setSidebar(false) },
+                onNavigate = {},
+            )
+        }
+        if (progress.value < 1f) {
+            SidebarRail(
+                graph = graph,
+                enabled = !open,
+                modifier = Modifier
+                    .requiredWidth(64.dp)
+                    .fillMaxHeight()
+                    .align(Alignment.CenterStart)
+                    .graphicsLayer { alpha = 1f - progress.value.coerceIn(0f, 1f) },
+            )
+        }
     }
 }
 
+/** 竖屏抽屉：从左边滑出，点空白处收起；打开会话或新建后自动收起。 */
 @Composable
 fun SidebarOverlay(graph: AppGraph, onDismiss: () -> Unit) {
     val shellState by graph.shell.state.collectAsState()
     val open = shellState.sidebarOpen
     val progress = remember { Animatable(if (open) 1f else 0f) }
-    LaunchedEffect(open) {
-        val velocity = progress.velocity
-        progress.animateTo(if (open) 1f else 0f, deskSpring(280f), initialVelocity = velocity)
-    }
+    LaunchedEffect(open) { progress.animateTo(if (open) 1f else 0f, deskTween(if (open) 220 else 180)) }
+    if (!open && progress.value == 0f) return
     val drawerWidth = 304.dp
     val drawerPx = with(LocalDensity.current) { drawerWidth.toPx() }
     Box(Modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) * 0.52f }
+                .graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) * 0.32f }
                 .background(Color.Black)
                 .pointerInput(open) {
                     if (open) detectTapGestures { onDismiss() }
@@ -146,6 +161,7 @@ fun SidebarOverlay(graph: AppGraph, onDismiss: () -> Unit) {
                 .fillMaxHeight()
                 .graphicsLayer { translationX = -(1f - progress.value.coerceIn(0f, 1f)) * drawerPx },
             onCollapse = onDismiss,
+            onNavigate = onDismiss,
         )
     }
 }
@@ -155,184 +171,197 @@ private fun SidebarContent(
     graph: AppGraph,
     modifier: Modifier,
     onCollapse: (() -> Unit)?,
+    onNavigate: () -> Unit,
 ) {
     val palette = LocalDeskPalette.current
     val threads by graph.threads.threads.collectAsState()
     val projects by graph.threads.projects.collectAsState()
     val selectedProjectId by graph.threads.selectedProjectId.collectAsState()
     val selectedThreadId by graph.threads.selectedThreadId.collectAsState()
-    val backend by graph.settings.agentBackend.collectAsState()
-    val expanded = remember { mutableStateMapOf<String, Boolean>() }
+    val pinnedIds by graph.threads.pinnedIds.collectAsState()
+    val collapsed = remember { mutableStateMapOf<String, Boolean>() }
+    val showAll = remember { mutableStateMapOf<String, Boolean>() }
+    var searching by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var menuTarget by remember { mutableStateOf<ChatThread?>(null) }
+    var menuAnchor by remember { mutableStateOf(Rect.Zero) }
     var renameTarget by remember { mutableStateOf<ChatThread?>(null) }
     var renameText by remember { mutableStateOf("") }
 
+    val live = threads.filter { !it.archived }
+    val openThread: (ChatThread) -> Unit = {
+        graph.threads.selectThread(it.id)
+        onNavigate()
+    }
+    val openMenu: (ChatThread, Rect) -> Unit = { thread, bounds ->
+        menuTarget = thread
+        menuAnchor = bounds
+    }
+
     Column(modifier.background(palette.sidebar)) {
         Row(
-            modifier = Modifier.fillMaxWidth().height(54.dp).padding(start = 16.dp, end = 8.dp),
+            modifier = Modifier.fillMaxWidth().height(52.dp).padding(start = 8.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(1f)) {
-                Text("DeskOne", color = palette.textPrimary, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold)
-            }
+            Spacer(Modifier.weight(1f))
             if (onCollapse != null) {
-                com.deskone.ui.components.DeskIconButton(
-                    icon = Icons.Rounded.KeyboardArrowLeft,
-                    contentDescription = "折叠侧栏",
-                    onClick = onCollapse,
-                )
+                DeskIconButton(icon = Icons.Rounded.KeyboardArrowLeft, contentDescription = "收起侧栏", onClick = onCollapse)
             }
         }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 4.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .clickable { graph.threads.newThread() }
-                .padding(horizontal = 10.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(9.dp),
-        ) {
-            Icon(Icons.Rounded.Add, contentDescription = null, tint = palette.textSecondary, modifier = Modifier.size(18.dp))
-            Text("新聊天", color = palette.textPrimary, fontSize = DeskType.body, fontWeight = FontWeight.Medium)
+        SidebarAction(Icons.Rounded.EditNote, "新聊天") {
+            graph.threads.newThread()
+            onNavigate()
         }
-        com.deskone.ui.components.DeskDivider(Modifier.padding(horizontal = 10.dp))
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 10.dp)) {
-            Text(
-                text = "项目",
-                color = palette.textMuted,
-                fontSize = DeskType.caption,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(start = 8.dp, bottom = 6.dp),
+        if (searching) {
+            SearchField(
+                query = query,
+                onQueryChange = { query = it },
+                onClose = {
+                    searching = false
+                    query = ""
+                },
             )
-            projects.forEach { project ->
-                val isCurrent = project.id == selectedProjectId
-                val isExpanded = expanded[project.id] ?: true
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { graph.threads.selectProject(project.id) }
-                        .padding(horizontal = 4.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable {
-                                expanded[project.id] = !isExpanded
-                                if (!isCurrent) graph.threads.selectProject(project.id)
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = if (isExpanded) Icons.Rounded.ExpandMore else Icons.Rounded.ChevronRight,
-                            contentDescription = "折叠项目",
-                            tint = palette.textMuted,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                    Icon(Icons.Rounded.Folder, contentDescription = null, tint = if (isCurrent) palette.accent else palette.textMuted, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(7.dp))
-                    Text(
-                        text = project.name,
-                        color = if (isCurrent) palette.textPrimary else palette.textSecondary,
-                        fontSize = DeskType.body,
-                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
+        } else {
+            SidebarAction(Icons.Rounded.Search, "搜索") { searching = true }
+        }
+        Spacer(Modifier.height(6.dp))
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp)) {
+            if (searching) {
+                val needle = query.trim()
+                val results = if (needle.isEmpty()) emptyList() else live.filter { it.title.contains(needle, ignoreCase = true) }.sortedByDescending { it.updatedAt }
+                if (needle.isNotEmpty() && results.isEmpty()) {
+                    SectionHint("没有找到相关会话")
+                }
+                results.forEach { thread ->
+                    ThreadRow(
+                        thread = thread,
+                        selected = thread.id == selectedThreadId,
+                        subtitle = graph.threads.project(thread.projectId)?.name,
+                        indent = false,
+                        onOpen = { openThread(thread) },
+                        onMenu = { openMenu(thread, it) },
                     )
                 }
-                if (isExpanded) {
-                    val projectThreads = threads.filter { it.projectId == project.id && !it.archived }.sortedByDescending { it.updatedAt }
-                    if (projectThreads.isEmpty()) {
-                        Text("暂无对话", color = palette.textMuted, fontSize = DeskType.caption, modifier = Modifier.padding(start = 34.dp, top = 5.dp, bottom = 8.dp))
+            } else {
+                val pinned = live.filter { it.id in pinnedIds }.sortedByDescending { it.updatedAt }
+                if (pinned.isNotEmpty()) {
+                    SectionHeading("置顶")
+                    pinned.forEach { thread ->
+                        ThreadRow(
+                            thread = thread,
+                            selected = thread.id == selectedThreadId,
+                            subtitle = null,
+                            indent = false,
+                            onOpen = { openThread(thread) },
+                            onMenu = { openMenu(thread, it) },
+                        )
                     }
-                    projectThreads.forEach { thread ->
-                        val selected = thread.id == selectedThreadId
-                        Row(
+                    Spacer(Modifier.height(10.dp))
+                }
+                SectionHeading("项目")
+                projects.forEach { project ->
+                    val isCurrent = project.id == selectedProjectId
+                    val isCollapsed = collapsed[project.id] ?: false
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                if (isCurrent) collapsed[project.id] = !isCollapsed else graph.threads.selectProject(project.id)
+                            }
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.Folder, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = project.name,
+                            color = if (isCurrent) palette.textPrimary else palette.textSecondary,
+                            fontSize = DeskType.body,
+                            fontWeight = if (isCurrent) FontWeight.Medium else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Icon(
+                            imageVector = if (isCollapsed) Icons.Rounded.KeyboardArrowRight else Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = if (isCollapsed) "展开项目" else "收起项目",
+                            tint = palette.textMuted,
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 22.dp, top = 1.dp, bottom = 1.dp)
+                                .size(28.dp)
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(if (selected) palette.high else Color.Transparent)
-                                .clickable { graph.threads.selectThread(thread.id) }
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            if (selected) {
-                                Box(Modifier.size(5.dp).background(palette.accent, RoundedCornerShape(99.dp)))
-                                Spacer(Modifier.width(7.dp))
-                            }
-                             if (thread.backend != com.deskone.core.model.AgentBackend.DSH) {
-                                 Text(
-                                     text = backendBadge(thread.backend),
-                                     color = palette.textMuted,
-                                     fontSize = DeskType.caption,
-                                     fontWeight = FontWeight.SemiBold,
-                                     modifier = Modifier
-                                         .padding(end = 6.dp)
-                                         .clip(RoundedCornerShape(DeskRadius.control))
-                                         .background(palette.low)
-                                         .padding(horizontal = 5.dp, vertical = 2.dp),
-                                 )
-                             }
-                            Text(
-                                text = thread.title,
-                                color = if (selected) palette.textPrimary else palette.textSecondary,
-                                fontSize = DeskType.detail,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (selected) {
-                                Text(
-                                    "改名",
-                                    color = palette.textMuted,
-                                    fontSize = DeskType.caption,
-                                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
-                                        renameTarget = thread
-                                        renameText = thread.title
-                                    }.padding(horizontal = 5.dp, vertical = 3.dp),
-                                )
-                                Text(
-                                    "归档",
-                                    color = palette.textMuted,
-                                    fontSize = DeskType.caption,
-                                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
-                                        if (thread.backend == com.deskone.core.model.AgentBackend.DSH) graph.chat.archiveThread(thread.id) else graph.agent.archiveThread(thread.id)
-                                    }.padding(horizontal = 5.dp, vertical = 3.dp),
-                                )
-                            }
-                        }
+                                .clickable { collapsed[project.id] = !isCollapsed }
+                                .padding(6.dp),
+                        )
                     }
-                    Spacer(Modifier.height(8.dp))
+                    if (!isCollapsed) {
+                        val projectThreads = live.filter { it.projectId == project.id && it.id !in pinnedIds }.sortedByDescending { it.updatedAt }
+                        if (projectThreads.isEmpty()) {
+                            SectionHint("暂无对话")
+                        }
+                        val expandedAll = showAll[project.id] ?: false
+                        val visible = if (expandedAll) projectThreads else projectThreads.take(THREADS_PER_PROJECT)
+                        visible.forEach { thread ->
+                            ThreadRow(
+                                thread = thread,
+                                selected = thread.id == selectedThreadId,
+                                subtitle = null,
+                                indent = true,
+                                onOpen = { openThread(thread) },
+                                onMenu = { openMenu(thread, it) },
+                            )
+                        }
+                        if (projectThreads.size > THREADS_PER_PROJECT) {
+                            Text(
+                                text = if (expandedAll) "收起" else "展开显示（${projectThreads.size - THREADS_PER_PROJECT}）",
+                                color = palette.textMuted,
+                                fontSize = DeskType.detail,
+                                modifier = Modifier
+                                    .padding(start = 24.dp, top = 2.dp, bottom = 2.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { showAll[project.id] = !expandedAll }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                    }
                 }
             }
         }
-        com.deskone.ui.components.DeskDivider(Modifier.padding(horizontal = 10.dp))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { graph.shell.openSettings(SettingsSection.MODEL) }
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        SidebarAction(Icons.Rounded.Settings, "设置") {
+            graph.shell.openSettings(SettingsSection.GENERAL)
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+
+    menuTarget?.let { target ->
+        val pinnedNow = target.id in pinnedIds
+        AnchoredPopup(
+            expanded = true,
+            onDismiss = { menuTarget = null },
+            anchorBounds = menuAnchor,
+            alignEnd = false,
+            modifier = Modifier.width(200.dp),
         ) {
-            Icon(Icons.Rounded.Settings, contentDescription = "设置", tint = palette.textSecondary, modifier = Modifier.size(18.dp))
-            Column(Modifier.weight(1f)) {
-                Text("设置", color = palette.textSecondary, fontSize = DeskType.body, fontWeight = FontWeight.Medium)
-                Text(
-                    backend.label,
-                    color = palette.textMuted,
-                    fontSize = DeskType.caption,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            PopupCard {
+                PopupOption(if (pinnedNow) "取消置顶" else "置顶", null, false) {
+                    graph.threads.togglePin(target.id)
+                    menuTarget = null
+                }
+                PopupOption("重命名", null, false) {
+                    renameTarget = target
+                    renameText = target.title
+                    menuTarget = null
+                }
+                PopupOption("归档", null, false) {
+                    if (target.backend == AgentBackend.DSH) graph.chat.archiveThread(target.id) else graph.agent.archiveThread(target.id)
+                    menuTarget = null
+                }
             }
         }
     }
+
     renameTarget?.let { target ->
         Dialog(onDismissRequest = { renameTarget = null }) {
             Surface(shape = RoundedCornerShape(20.dp), color = palette.container, border = null, shadowElevation = 24.dp) {
@@ -347,7 +376,7 @@ private fun SidebarContent(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         SettingsChoice("取消", false, { renameTarget = null }, Modifier.weight(1f))
                         SettingsChoice("保存", true, {
-                            if (target.backend == com.deskone.core.model.AgentBackend.DSH) graph.chat.renameThread(target.id, renameText) else graph.agent.renameThread(target.id, renameText)
+                            if (target.backend == AgentBackend.DSH) graph.chat.renameThread(target.id, renameText) else graph.agent.renameThread(target.id, renameText)
                             renameTarget = null
                         }, Modifier.weight(1f))
                     }
@@ -358,45 +387,155 @@ private fun SidebarContent(
 }
 
 @Composable
+private fun SidebarAction(icon: ImageVector, label: String, onClick: () -> Unit) {
+    val palette = LocalDeskPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 1.dp)
+            .heightIn(min = 38.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(icon, contentDescription = null, tint = palette.textSecondary, modifier = Modifier.size(18.dp))
+        Text(label, color = palette.textPrimary, fontSize = DeskType.body)
+    }
+}
+
+@Composable
+private fun SearchField(query: String, onQueryChange: (String) -> Unit, onClose: () -> Unit) {
+    val palette = LocalDeskPalette.current
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 2.dp)
+            .height(38.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(palette.low)
+            .padding(start = 10.dp, end = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(8.dp))
+        Box(Modifier.weight(1f)) {
+            if (query.isEmpty()) Text("搜索会话", color = palette.textMuted, fontSize = DeskType.body)
+            BasicTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                singleLine = true,
+                textStyle = TextStyle(color = palette.textPrimary, fontSize = DeskType.body),
+                cursorBrush = SolidColor(palette.accent),
+                modifier = Modifier.fillMaxWidth().focusRequester(focus),
+            )
+        }
+        DeskIconButton(icon = Icons.Rounded.Close, contentDescription = "关闭搜索", onClick = onClose, size = 30.dp, iconSize = 15.dp)
+    }
+}
+
+@Composable
+private fun SectionHeading(text: String) {
+    Text(
+        text,
+        color = LocalDeskPalette.current.textMuted,
+        fontSize = DeskType.caption,
+        modifier = Modifier.padding(start = 10.dp, top = 4.dp, bottom = 4.dp),
+    )
+}
+
+@Composable
+private fun SectionHint(text: String) {
+    Text(
+        text,
+        color = LocalDeskPalette.current.textMuted,
+        fontSize = DeskType.detail,
+        modifier = Modifier.padding(start = 34.dp, top = 4.dp, bottom = 6.dp),
+    )
+}
+
+/** 一行会话：点开，长按出菜单（置顶、重命名、归档）。右边是多久前更新的。 */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ThreadRow(
+    thread: ChatThread,
+    selected: Boolean,
+    subtitle: String?,
+    indent: Boolean,
+    onOpen: () -> Unit,
+    onMenu: (Rect) -> Unit,
+) {
+    val palette = LocalDeskPalette.current
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = if (indent) 24.dp else 0.dp, top = 1.dp, bottom = 1.dp)
+            .onGloballyPositioned { bounds = it.boundsInWindow() }
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) palette.high else Color.Transparent)
+            .combinedClickable(onClick = onOpen, onLongClick = { onMenu(bounds) })
+            .heightIn(min = 36.dp)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = thread.title,
+                color = if (selected) palette.textPrimary else palette.textSecondary,
+                fontSize = DeskType.detail,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val secondary = listOfNotNull(subtitle, thread.backend.takeIf { it != AgentBackend.DSH }?.label).joinToString(" · ")
+            if (secondary.isNotEmpty()) {
+                Text(secondary, color = palette.textMuted, fontSize = DeskType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(relativeTime(thread.updatedAt), color = palette.textMuted, fontSize = DeskType.caption, maxLines = 1)
+    }
+}
+
+@Composable
 private fun SidebarRail(graph: AppGraph, enabled: Boolean, modifier: Modifier = Modifier) {
     val palette = LocalDeskPalette.current
     Column(
         modifier = modifier.background(palette.sidebar).padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         RailAction(Icons.Rounded.Menu, "展开侧栏", enabled) { graph.shell.setSidebar(true) }
-        RailAction(Icons.Rounded.Add, "新聊天", enabled) {
-            graph.threads.newThread()
-            graph.shell.setSidebar(true)
-        }
-        RailAction(Icons.Rounded.Folder, "右侧工作台", enabled) { graph.shell.toggleWorkbench() }
+        RailAction(Icons.Rounded.EditNote, "新聊天", enabled) { graph.threads.newThread() }
+        RailAction(Icons.Rounded.Search, "搜索", enabled) { graph.shell.setSidebar(true) }
+        RailAction(Icons.Rounded.PushPin, "置顶", enabled) { graph.shell.setSidebar(true) }
         Spacer(Modifier.weight(1f))
-        RailAction(Icons.Rounded.Settings, "设置", enabled) { graph.shell.openSettings(SettingsSection.MODEL) }
-        Box(
-            modifier = Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(palette.accentSoft),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text("D", color = palette.accent, fontWeight = FontWeight.Bold, fontSize = DeskType.body)
-        }
+        RailAction(Icons.Rounded.Settings, "设置", enabled) { graph.shell.openSettings(SettingsSection.GENERAL) }
     }
 }
 
 @Composable
-private fun RailAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
+private fun RailAction(icon: ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
     val clickModifier = if (enabled) Modifier.clickable(onClick = onClick) else Modifier
     Box(
-        modifier = Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).then(clickModifier),
+        modifier = Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).then(clickModifier),
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = label, tint = LocalDeskPalette.current.textSecondary, modifier = Modifier.size(19.dp))
     }
 }
 
-/** 外部 Agent 会话在侧栏里的小标记，用文字代替图标。 */
-private fun backendBadge(backend: AgentBackend): String = when (backend) {
-    AgentBackend.CLAUDE_CODE -> "CC"
-    AgentBackend.CODEX -> "CX"
-    AgentBackend.ANTIGRAVITY -> "ACP"
-    AgentBackend.DSH -> "DSH"
+/** 侧栏右侧的"多久前"，只到天，再久就写月日。 */
+internal fun relativeTime(epochMillis: Long, now: Long = System.currentTimeMillis()): String {
+    val minutes = ((now - epochMillis).coerceAtLeast(0L)) / 60_000L
+    return when {
+        minutes < 1 -> "刚刚"
+        minutes < 60 -> "${minutes} 分钟"
+        minutes < 60 * 24 -> "${minutes / 60} 小时"
+        minutes < 60 * 24 * 30 -> "${minutes / (60 * 24)} 天"
+        else -> java.text.SimpleDateFormat("M月d日", java.util.Locale.CHINA).format(java.util.Date(epochMillis))
+    }
 }

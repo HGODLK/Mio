@@ -179,10 +179,11 @@ private fun TablePreview(rows: List<List<String>>, palette: com.deskone.theme.De
 
 @Composable
 private fun DocxPreview(blocks: List<DocxBlock>, modifier: Modifier) {
+    val palette = LocalDeskPalette.current
     val paper = Color(0xFFF6F4EE)
     val ink = Color(0xFF232323)
     val border = Color(0xFFD6D2C7)
-    Box(modifier.fillMaxSize().background(Color(0xFF171819)).verticalScroll(rememberScrollState()).padding(18.dp), contentAlignment = Alignment.TopCenter) {
+    Box(modifier.fillMaxSize().background(palette.lowest).verticalScroll(rememberScrollState()).padding(18.dp), contentAlignment = Alignment.TopCenter) {
         Surface(
             modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth(),
             color = paper,

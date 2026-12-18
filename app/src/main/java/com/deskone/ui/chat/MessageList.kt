@@ -1,6 +1,18 @@
 package com.deskone.ui.chat
 
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,7 +37,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -40,7 +51,7 @@ import com.deskone.core.model.ChatMessage
 import com.deskone.core.model.ChatThread
 import com.deskone.core.model.MessageRole
 import com.deskone.core.model.TurnStatsCalculator
-import com.deskone.motion.deskSpring
+import com.deskone.motion.deskTween
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.ui.components.MarkdownText
 import kotlinx.coroutines.launch
@@ -57,8 +68,6 @@ fun ChatMessageList(
     val listState = rememberLazyListState()
     val messages = thread.messages
     val last = messages.lastOrNull()
-    val followAnim = remember { Animatable(0f) }
-    var appliedScroll by remember { mutableFloatStateOf(0f) }
     val summary = remember(messages) { TurnStatsCalculator.summarize(messages) }
     val scope = rememberCoroutineScope()
     val activeTurnIndex by remember(summary) {
@@ -67,42 +76,35 @@ fun ChatMessageList(
             summary.turns.lastOrNull { it.startMessageIndex <= firstVisible }?.index ?: 0
         }
     }
-
-    // 流式更新时用临界阻尼弹簧追底；新块到达会打断旧动画，并从当前速度继续。
-    LaunchedEffect(last?.id, last?.content, last?.thinking, last?.toolCalls?.size, last?.safetyGate?.status, messages.size) {
-        if (messages.isEmpty()) return@LaunchedEffect
-        suspend fun followTo(target: Float) {
-            if (target <= 0f) return
-            followAnim.animateTo(
-                targetValue = target,
-                animationSpec = deskSpring(210f),
-                initialVelocity = followAnim.velocity,
-            ) {
-                val delta = value - appliedScroll
-                if (delta != 0f) {
-                    listState.dispatchRawDelta(delta)
-                    appliedScroll = value
-                }
+    // 只在停在底部时跟随新内容；手动往上翻就不再拽回去，等你自己回到底部或点"回到底部"。
+    var follow by remember(thread.id) { mutableStateOf(true) }
+    var autoScrolling by remember { mutableStateOf(false) }
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress to listState.canScrollForward }
+            .collect { (scrolling, canForward) ->
+                if (scrolling && !autoScrolling) follow = !canForward
+                else if (!scrolling && !canForward) follow = true
             }
-        }
-        val lastIndex = messages.lastIndex
-        val info = listState.layoutInfo
-        val lastVisible = info.visibleItemsInfo.lastOrNull()
-        if (lastVisible?.index == lastIndex) {
-            val remaining = (lastVisible.offset + lastVisible.size - info.viewportEndOffset).coerceAtLeast(0)
-            followTo(remaining.toFloat())
-        } else {
-            listState.animateScrollToItem(lastIndex)
-            followAnim.snapTo(0f)
-            appliedScroll = 0f
-            val refreshed = listState.layoutInfo
-            val visible = refreshed.visibleItemsInfo.lastOrNull()
-            if (visible?.index == lastIndex) {
-                val remaining = (visible.offset + visible.size - refreshed.viewportEndOffset).coerceAtLeast(0)
-                followTo(remaining.toFloat())
+    }
+    suspend fun jumpToBottom(animated: Boolean) {
+        if (messages.isEmpty()) return
+        autoScrolling = true
+        try {
+            val lastIndex = listState.layoutInfo.totalItemsCount - 1
+            if (lastIndex < 0) return
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+            if (lastVisible < lastIndex) {
+                if (animated) listState.animateScrollToItem(lastIndex) else listState.scrollToItem(lastIndex)
             }
+            listState.scrollBy(BOTTOM_OVERSCROLL_PX)
+        } finally {
+            autoScrolling = false
         }
     }
+    LaunchedEffect(last?.id, last?.content, last?.thinking, last?.toolCalls?.size, last?.safetyGate?.status, messages.size) {
+        if (follow) jumpToBottom(animated = false)
+    }
+    val showJumpButton by remember(thread.id) { derivedStateOf { !follow && listState.canScrollForward } }
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
@@ -139,16 +141,38 @@ fun ChatMessageList(
             summary = summary,
             activeTurnIndex = activeTurnIndex,
             onSelectTurn = { turn ->
-                scope.launch {
-                    listState.animateScrollToItem(turn.startMessageIndex)
-                    followAnim.snapTo(0f)
-                    appliedScroll = 0f
-                }
+                follow = false
+                scope.launch { listState.animateScrollToItem(turn.startMessageIndex) }
             },
             modifier = Modifier.align(Alignment.CenterStart).padding(start = 2.dp, top = 4.dp, bottom = 4.dp),
         )
+        AnimatedVisibility(
+            visible = showJumpButton,
+            enter = fadeIn(deskTween(180)) + slideInVertically(deskTween(180)) { it / 3 },
+            exit = fadeOut(deskTween(140)) + slideOutVertically(deskTween(140)) { it / 3 },
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(palette.high)
+                    .clickable {
+                        follow = true
+                        scope.launch { jumpToBottom(animated = true) }
+                    }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(Icons.Rounded.ArrowDownward, contentDescription = null, tint = palette.textSecondary, modifier = Modifier.size(14.dp))
+                Text("回到底部", color = palette.textSecondary, fontSize = DeskType.detail)
+            }
+        }
     }
 }
+
+/** 追底时一次多滚一些，LazyColumn 会停在真正的底部。 */
+private const val BOTTOM_OVERSCROLL_PX = 100_000f
 
 @Composable
 private fun AssistantMessage(graph: AppGraph, thread: ChatThread, message: ChatMessage, projectName: String, onOpenCode: (String) -> Unit) {
