@@ -87,7 +87,7 @@ data class ChatThread(
     val contextTrayVisible: Boolean = true,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
-    val backend: AgentBackend = AgentBackend.DSH,
+    val backend: AgentBackend = AgentBackend.NONE,
     val remoteSessionId: String? = null,
     val archived: Boolean = false,
 )

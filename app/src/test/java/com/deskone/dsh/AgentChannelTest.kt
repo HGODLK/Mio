@@ -36,10 +36,8 @@ class AgentChannelTest {
     }
 
     private fun client(scope: CoroutineScope): DshClient {
-        val connection = DshConnection(server.url("/").toString(), initialCookie = DshCookie("dsh-auth-t", "v1", "placeholder"))
-        val rpc = DshRpc(connection)
-        val carrier = NoopCarrier()
-        return DshClient(connection, rpc, carrier, DshMux(carrier, MuxOptions(autoReconnect = false), scope))
+        val connection = DshConnection(server.url("/").toString(), token = "test-token")
+        return DshClient(connection)
     }
 
     private fun upgrade(handler: (WebSocket, JSONObject) -> Unit) {
@@ -226,7 +224,8 @@ class AgentChannelTest {
         val first = seen.first()
         assertEquals("zh", first.requestUrl!!.queryParameter("lang"))
         assertEquals("1", first.requestUrl!!.queryParameter("refresh"))
-        assertEquals("dsh-auth-t=v1", first.getHeader("Cookie"))
+        assertEquals("Bearer test-token", first.getHeader("Authorization"))
+        assertNull(first.getHeader("Cookie"))
         assertNull(first.getHeader("Origin"))
         assertTrue(first.path!!.startsWith("/dsh-go/v1/agent-backends?"))
         val sessions = api.sessions("codex", cwd = "/root/workspace")
@@ -247,10 +246,4 @@ class AgentChannelTest {
         assertEquals("agent-backends/unsupported", (error as DshRemoteException).code)
     }
 
-    private class NoopCarrier : DshCarrier {
-        override val kind = "noop"
-        override suspend fun call(endpoint: String, args: JSONObject, timeoutMs: Long?): RpcResult = RpcResult.Ok(null)
-        override suspend fun openLink(options: MuxOptions): DshMuxLink = throw DshTransportException("not used")
-        override suspend fun close() = Unit
-    }
 }

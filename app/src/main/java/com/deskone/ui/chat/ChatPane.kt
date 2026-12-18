@@ -1,6 +1,7 @@
 package com.deskone.ui.chat
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -60,6 +61,7 @@ fun ChatPane(
     val selectedThreadId by graph.threads.selectedThreadId.collectAsState()
     val projectId by graph.threads.selectedProjectId.collectAsState()
     val workspace by graph.workspace.state.collectAsState()
+    val engine by graph.engine.status.collectAsState()
     val thread = threads.firstOrNull { it.id == selectedThreadId }
     val project = graph.threads.project(projectId) ?: graph.threads.currentProject()
     var draft by rememberSaveable(selectedThreadId) { mutableStateOf("") }
@@ -131,6 +133,17 @@ fun ChatPane(
             }
         }
         DeskDivider()
+        if (!engine.ready) {
+            val reason = engine.error ?: engine.failureReason ?: "Agent 主机尚未就绪"
+            Column(Modifier.fillMaxWidth().background(palette.diffDelBg).padding(horizontal = 18.dp, vertical = 10.dp)) {
+                Text("运行时没起来", color = palette.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = com.deskone.theme.DeskType.body)
+                Text(reason, color = palette.textSecondary, fontSize = com.deskone.theme.DeskType.caption, lineHeight = 18.sp, maxLines = 12, overflow = TextOverflow.Ellipsis)
+                Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+                    CompactAction("重试") { graph.settings.startRuntime() }
+                    CompactAction("查看日志") { graph.shell.openRuntimeLogs() }
+                }
+            }
+        }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (thread == null) {
                 Text("正在准备对话线程…", color = palette.textMuted, fontSize = DeskType.detail, modifier = Modifier.align(Alignment.Center))
@@ -158,13 +171,22 @@ fun ChatPane(
                     val text = draft.trim()
                     if (text.isNotEmpty()) {
                         draft = ""
-                        if (thread.backend == AgentBackend.DSH) graph.chat.send(thread.id, text) else graph.agent.send(thread.id, text)
+                        graph.agent.send(thread.id, text)
                     }
                 },
             )
             Spacer(Modifier.size(8.dp))
         }
     }
+}
+
+@Composable
+private fun CompactAction(label: String, onClick: () -> Unit) {
+    val palette = LocalDeskPalette.current
+    Text(
+        label, color = palette.accent, fontSize = com.deskone.theme.DeskType.detail, fontWeight = FontWeight.Medium,
+        modifier = Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp)).background(palette.high).clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp),
+    )
 }
 
 /** 顶栏上的面板按钮：点一下打开右侧对应页，再点一下收起。 */

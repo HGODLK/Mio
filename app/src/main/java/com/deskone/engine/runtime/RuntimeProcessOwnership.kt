@@ -40,7 +40,7 @@ internal class RuntimeCleanupState {
 
 /**
  * Root-specific ownership, plus descendants captured before any parent is killed.
- * Unlike matching "dsh web" or "/opt/node" anywhere, another rootfs does not match.
+ * Unlike matching "dsh" or "/opt/node" anywhere, another rootfs does not match.
  * An inherited marker/cwd catches detached children after the engine parent exits.
  */
 object RuntimeProcessOwnership {

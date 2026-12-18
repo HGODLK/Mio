@@ -9,7 +9,7 @@ internal class AndroidBackgroundProtection private constructor(private val app: 
     private var appVisible = false
     private var turnRunning = false
     private var localWorkRunning = false
-    private var service: DshService? = null
+    private var service: AgentHostService? = null
     private val audio = SilentBackgroundAudio()
     private val location = ApproximateBackgroundLocation(app, { service?.setLocationForeground(it) == true }, ::refresh)
     private var audioFailed = false
@@ -66,12 +66,12 @@ internal class AndroidBackgroundProtection private constructor(private val app: 
         service?.syncWakeLock()
     }
 
-    fun attach(owner: DshService) {
+    fun attach(owner: AgentHostService) {
         service = owner
         refresh()
     }
 
-    fun detach(owner: DshService) {
+    fun detach(owner: AgentHostService) {
         if (service !== owner) return
         audio.stop()
         location.stop()

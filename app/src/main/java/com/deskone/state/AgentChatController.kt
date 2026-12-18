@@ -1,9 +1,9 @@
 package com.deskone.state
 
 import com.deskone.core.model.AgentBackend
+import com.deskone.core.model.ChatMessage
 import com.deskone.core.model.ChatThread
 import com.deskone.core.model.MessageRole
-import com.deskone.core.model.ChatMessage
 import com.deskone.dsh.AgentAttachment
 import com.deskone.dsh.AgentApiKeys
 import com.deskone.dsh.AgentBackendAuthView
@@ -12,19 +12,21 @@ import com.deskone.dsh.AgentChannel
 import com.deskone.dsh.AgentChannelPush
 import com.deskone.dsh.AgentChannelTestResult
 import com.deskone.dsh.AgentInstallProgress
+import com.deskone.dsh.AgentInputImage
 import com.deskone.dsh.AgentModelChannels
 import com.deskone.dsh.AgentQuestionAnswer
+import com.deskone.dsh.AgentSessionCapabilities
 import com.deskone.dsh.AgentTranscript
 import com.deskone.dsh.AgentTurnTarget
 import com.deskone.dsh.DshClient
 import com.deskone.dsh.DshRemoteException
+import com.deskone.engine.EngineHost
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -32,17 +34,16 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * 外部 Agent（Claude Code / Codex / Antigravity 等）的会话与设置控制器。
- * 协议走 dsh-go-bridge 的 /dsh-go/v1/agent-backends 通道；会话属于 Host，断线只重新 attach，
- * 输入的结果未知时保持“未知”，绝不自动重发。
+ * agent-host 的统一会话与设置控制器：对话只走这一条通道，不再有 DSH 引擎会话。
+ * 会话属于 Host：断线只重新 attach；输入结果未知时保持“未知”，绝不自动重发。
  */
 class AgentChatController(
     private val scope: CoroutineScope,
     private val threads: ThreadRepository,
-    private val engine: DshEngineSession,
+    private val engineHost: EngineHost,
 ) {
     private class Runtime(val key: String, val backendId: String) {
-        var capabilities = com.deskone.dsh.AgentSessionCapabilities()
+        var capabilities = AgentSessionCapabilities()
         var turn: AgentTurnTarget? = null
         var lastClientMessageId: String? = null
         var lastOutcome: String? = null
@@ -76,46 +77,73 @@ class AgentChatController(
     private val _channelTest = MutableStateFlow<AgentChannelTestResult?>(null)
     val channelTest: StateFlow<AgentChannelTestResult?> = _channelTest.asStateFlow()
 
+    private val _threadCapabilities = MutableStateFlow<Map<String, AgentSessionCapabilities>>(emptyMap())
+    val threadCapabilities: StateFlow<Map<String, AgentSessionCapabilities>> = _threadCapabilities.asStateFlow()
+
     private var channel: AgentChannel? = null
     private var channelJob: Job? = null
+    private var loginPollJob: Job? = null
+    private var activeUrl: String? = null
+    private var activeToken: String? = null
+    private var started = false
     private val transcripts = ConcurrentHashMap<String, AgentTranscript>()
     private val runtimes = ConcurrentHashMap<String, Runtime>()
     private val keyToThread = ConcurrentHashMap<String, String>()
 
-    init {
+    fun initialize() {
+        if (started) return
+        started = true
         scope.launch {
-            engine.client.collectLatest { client -> bindClient(client) }
-        }
-    }
-
-    private suspend fun bindClient(client: DshClient?) {
-        channelJob?.cancel()
-        channelJob = null
-        channel?.let { runCatching { it.dispose() } }
-        channel = null
-        runtimes.clear()
-        keyToThread.clear()
-        transcripts.clear()
-        if (client == null) return
-        val opened = AgentChannel(client, scope)
-        channel = opened
-        channelJob = scope.launch { opened.pushes.collect { push -> onPush(push) } }
-        scope.launch {
-            runCatching { opened.list() }.onSuccess { snapshot ->
-                _snapshot.value = snapshot
-                threads.mergeAgentSessions(snapshot.live)
+            engineHost.status.collect { status ->
+                if (status.ready) bindClient(status.baseUrl, status.token) else unbindClient()
             }
         }
     }
 
+    private suspend fun bindClient(baseUrl: String?, token: String?) {
+        if (baseUrl.isNullOrBlank() || token.isNullOrBlank()) { unbindClient(); return }
+        if (channel != null && activeUrl == baseUrl && activeToken == token) return
+        unbindClient()
+        activeUrl = baseUrl
+        activeToken = token
+        val opened = AgentChannel(DshClient.create(baseUrl, token, scope = scope), scope)
+        channel = opened
+        channelJob = scope.launch { opened.pushes.collect { push -> onPush(push) } }
+        runCatching { opened.list() }.onSuccess { snapshot ->
+            _snapshot.value = snapshot
+            threads.mergeAgentSessions(snapshot.live)
+        }.onFailure { _notice.value = "读取 Agent 列表失败：${it.message ?: "未知错误"}" }
+    }
+
+    private fun unbindClient() {
+        channelJob?.cancel(); channelJob = null
+        channel?.let { runCatching { it.dispose() } }
+        channel = null
+        activeUrl = null; activeToken = null
+        runtimes.clear(); keyToThread.clear(); transcripts.clear()
+        _threadCapabilities.value = emptyMap()
+    }
+
+    /** ProviderController 等同一通道的使用者复用这一个带鉴权的 WebSocket。 */
+    internal fun channelOrNull(): AgentChannel? = channel?.takeIf { !it.isClosed() }
+
     private fun ensureChannel(): AgentChannel? {
         channel?.takeIf { !it.isClosed() }?.let { return it }
-        val client = engine.client.value ?: return null
-        val opened = AgentChannel(client, scope)
+        val status = engineHost.status.value
+        val base = status.baseUrl
+        val token = status.token
+        if (!status.ready || base.isNullOrBlank() || token.isNullOrBlank()) return null
+        val opened = AgentChannel(DshClient.create(base, token, scope = scope), scope)
         channel = opened
+        activeUrl = base; activeToken = token
         channelJob?.cancel()
         channelJob = scope.launch { opened.pushes.collect { push -> onPush(push) } }
         return opened
+    }
+
+    private fun unavailableMessage(): String {
+        val status = engineHost.status.value
+        return "运行时没起来：" + (status.error ?: status.failureReason ?: "Agent 主机尚未就绪")
     }
 
     // ── 通道推送 ─────────────────────────────────────────────────────────────
@@ -139,9 +167,7 @@ class AgentChatController(
             }
             is AgentChannelPush.InstallProgress -> {
                 val progress = push.progress
-                if (progress.backend.isNotEmpty()) {
-                    _installProgress.update { it + (progress.backend to progress) }
-                }
+                if (progress.backend.isNotEmpty()) _installProgress.update { it + (progress.backend to progress) }
             }
             AgentChannelPush.Down -> onChannelDown()
         }
@@ -153,7 +179,7 @@ class AgentChatController(
         else -> "会话已结束（$reason）"
     }
 
-    /** 通道断开：会话还活在同一台 Host 上，重新 attach 拿回整份日志；不重发任何输入。 */
+    /** 通道断开：会话仍活在同一台 Host 上，重新 attach 拿回快照；不重发任何输入。 */
     private fun onChannelDown() {
         _notice.value = "Agent 通道已断开，正在重新连接…"
         val keys = runtimes.mapValues { it.value.key }
@@ -170,10 +196,9 @@ class AgentChatController(
                         it.turn = attachment.session.turn
                         it.closedReason = null
                     }
+                    publishCapabilities(threadId, attachment.capabilities)
                     updateThread(threadId, transcript)
-                }.onFailure { error ->
-                    _notice.value = "重新接上会话失败：${error.message ?: "未知错误"}"
-                }
+                }.onFailure { error -> _notice.value = "重新接上会话失败：${error.message ?: "未知错误"}" }
             }
         }
     }
@@ -196,27 +221,39 @@ class AgentChatController(
         )
     }
 
+    private fun publishCapabilities(threadId: String, capabilities: AgentSessionCapabilities) {
+        _threadCapabilities.update { it + (threadId to capabilities) }
+    }
+
     // ── 对话 ─────────────────────────────────────────────────────────────────
 
-    fun send(threadId: String, rawText: String) {
-        if (rawText.isBlank()) return
+    fun send(threadId: String, rawText: String, images: List<AgentInputImage> = emptyList()) {
+        if (rawText.isBlank() && images.isEmpty()) return
         val thread = threads.thread(threadId) ?: return
-        if (thread.backend == AgentBackend.DSH) return
+        if (thread.backend == AgentBackend.NONE) {
+            _notice.value = "先到 设置 → 模型与 Agent 选择并下载一个 Agent"
+            return
+        }
+        val capabilities = _threadCapabilities.value[threadId]
+        if (images.isNotEmpty() && capabilities != null && capabilities.images == null) {
+            _notice.value = "当前模型不支持图片"
+            return
+        }
         _activeThreadId.value = threadId
         scope.launch {
             val opened = ensureChannel()
             if (opened == null) {
-                failThread(threadId, "DSH 引擎未连接")
+                failThread(threadId, unavailableMessage())
                 return@launch
             }
             val runtime = runtimes[threadId] ?: openOrAttach(opened, thread) ?: return@launch
             val clientMessageId = UUID.randomUUID().toString()
             runtime.lastClientMessageId = clientMessageId
             try {
-                val receipt = opened.submit(runtime.key, rawText, clientMessageId)
-                if (receipt.accepted) {
-                    runtime.lastOutcome = "accepted"
-                } else {
+                // 原文、原图片原样转发；主机不接收的输入会明确拒绝，不在客户端改写。
+                val receipt = opened.submit(runtime.key, rawText, clientMessageId, images = images)
+                if (receipt.accepted) runtime.lastOutcome = "accepted"
+                else {
                     runtime.lastOutcome = if (receipt.dropped) "dropped" else "refused"
                     failThread(threadId, "后端未受理：${receipt.reason ?: "原因未知"}")
                 }
@@ -224,7 +261,6 @@ class AgentChatController(
                 runtime.lastOutcome = "refused"
                 failThread(threadId, "后端未受理：${error.message ?: error.code}")
             } catch (error: Throwable) {
-                // 结果未知：不自动重发，界面提示用户。
                 runtime.lastOutcome = "unknown"
                 failThread(threadId, "发送结果未知，不会自动重发：${error.message ?: error.javaClass.simpleName}")
             }
@@ -238,7 +274,7 @@ class AgentChatController(
                 ?: opened.create(thread.backend.wire, threads.project(thread.projectId)?.guestPath)
             register(thread, attachment)
         } catch (error: Throwable) {
-            failThread(thread.id, "打开外部 Agent 会话失败：${error.message ?: "未知错误"}")
+            failThread(thread.id, "打开 Agent 会话失败：${error.message ?: "未知错误"}")
             null
         }
     }
@@ -262,6 +298,7 @@ class AgentChatController(
         if (key.isNotEmpty()) keyToThread[key] = thread.id
         val transcript = transcripts.getOrPut(thread.id) { AgentTranscript() }
         transcript.reset(attachment.events)
+        publishCapabilities(thread.id, attachment.capabilities)
         threads.updateThread(thread.id, persistNow = true) { current ->
             current.copy(
                 remoteSessionId = key.ifEmpty { current.remoteSessionId },
@@ -285,25 +322,18 @@ class AgentChatController(
         }
     }
 
-    /** 审批卡：允许一次。外部 Agent 没有“交给其他客户端”，拒绝即 reject。 */
     fun approveGate(threadId: String, gateId: String) = respondPermission(threadId, gateId, "allow-once")
-
     fun denyGate(threadId: String, gateId: String) = respondPermission(threadId, gateId, "reject")
 
     private fun respondPermission(threadId: String, requestId: String, decision: String) {
         val runtime = runtimes[threadId]
         val transcript = transcripts[threadId]
-        transcript?.applyEvent(
-            JSONObject().put("type", "permission.settled").put("requestId", requestId)
-                .put("outcome", if (decision == "reject") "rejected" else "allowed"),
-        )
+        transcript?.applyEvent(JSONObject().put("type", "permission.settled").put("requestId", requestId)
+            .put("outcome", if (decision == "reject") "rejected" else "allowed"))
         transcript?.let { updateThread(threadId, it) }
         scope.launch {
             val opened = ensureChannel()
-            if (opened == null) {
-                _notice.value = "DSH 引擎未连接"
-                return@launch
-            }
+            if (opened == null) { _notice.value = unavailableMessage(); return@launch }
             runCatching { opened.permission(runtime?.key.orEmpty(), requestId, decision) }.onFailure { error ->
                 _notice.value = "审批提交失败：${error.message ?: error.javaClass.simpleName}"
             }
@@ -324,10 +354,7 @@ class AgentChatController(
         transcript?.let { updateThread(threadId, it) }
         scope.launch {
             val opened = ensureChannel()
-            if (opened == null) {
-                _notice.value = "DSH 引擎未连接"
-                return@launch
-            }
+            if (opened == null) { _notice.value = unavailableMessage(); return@launch }
             runCatching { opened.question(runtime?.key.orEmpty(), eventId, answers) }.onFailure { error ->
                 _notice.value = "回答提交失败：${error.message ?: error.javaClass.simpleName}"
             }
@@ -341,26 +368,67 @@ class AgentChatController(
         val runtime = runtimes[threadId] ?: return
         scope.launch {
             val opened = ensureChannel() ?: return@launch
-            runCatching { opened.rename(runtime.key, next) }.onFailure { error ->
-                _notice.value = "改名失败：${error.message}"
-            }
+            runCatching { opened.rename(runtime.key, next) }.onFailure { error -> _notice.value = "改名失败：${error.message}" }
         }
     }
 
-    /** 归档外部 Agent 会话：结束 Host 上的进程并在线程列表里隐藏。 */
     fun archiveThread(threadId: String) {
         val runtime = runtimes.remove(threadId)
         val transcript = transcripts.remove(threadId)
         runtime?.let { keyToThread.remove(it.key) }
+        _threadCapabilities.update { it - threadId }
         if (_activeThreadId.value == threadId) _activeThreadId.value = null
-        if (runtime != null) {
-            scope.launch {
-                runCatching { ensureChannel()?.close(runtime.key) }.onFailure { error ->
-                    _notice.value = "关闭会话失败：${error.message}"
-                }
-            }
+        if (runtime != null) scope.launch {
+            runCatching { ensureChannel()?.close(runtime.key) }.onFailure { error -> _notice.value = "关闭会话失败：${error.message}" }
         }
         threads.archiveThread(threadId)
+    }
+
+    // ── 会话选项：权限模式、模型、思考强度全部来自 capabilities ─────────────────
+
+    fun setMode(threadId: String, mode: String) {
+        val runtime = runtimes[threadId] ?: return
+        scope.launch {
+            val opened = ensureChannel() ?: return@launch
+            runCatching { opened.setMode(runtime.key, mode) }
+                .onSuccess { (actual, _) ->
+                    runtime.capabilities = runtime.capabilities.copy(mode = actual)
+                    publishCapabilities(threadId, runtime.capabilities)
+                }
+                .onFailure { _notice.value = "切换权限模式失败：${it.message}" }
+        }
+    }
+
+    fun setEffort(threadId: String, effort: String) {
+        val runtime = runtimes[threadId] ?: return
+        scope.launch {
+            val opened = ensureChannel() ?: return@launch
+            runCatching { opened.setEffort(runtime.key, effort) }
+                .onSuccess {
+                    runtime.capabilities = runtime.capabilities.copy(effort = effort)
+                    publishCapabilities(threadId, runtime.capabilities)
+                }
+                .onFailure { _notice.value = "切换思考强度失败：${it.message}" }
+        }
+    }
+
+    fun setModel(threadId: String, model: String) {
+        val runtime = runtimes[threadId] ?: return
+        scope.launch {
+            val opened = ensureChannel() ?: return@launch
+            runCatching { opened.setModel(runtime.key, model) }
+                .onSuccess { switched ->
+                    if (switched) {
+                        runtime.capabilities = runtime.capabilities.copy(model = model)
+                        publishCapabilities(threadId, runtime.capabilities)
+                        runCatching { opened.capabilities(runtime.key) }.onSuccess { caps ->
+                            runtime.capabilities = caps
+                            publishCapabilities(threadId, caps)
+                        }
+                    } else _notice.value = "模型没有切换"
+                }
+                .onFailure { _notice.value = "切换模型失败：${it.message}" }
+        }
     }
 
     // ── 后端检测、安装与登录 ─────────────────────────────────────────────────
@@ -368,85 +436,117 @@ class AgentChatController(
     fun refreshBackends(refresh: Boolean = false) {
         scope.launch {
             val opened = ensureChannel()
-            if (opened == null) {
-                _notice.value = "DSH 引擎未连接"
-                return@launch
-            }
+            if (opened == null) { _notice.value = unavailableMessage(); return@launch }
             runCatching { opened.list(refresh = refresh) }
-                .onSuccess { snapshot ->
-                    _snapshot.value = snapshot
-                    threads.mergeAgentSessions(snapshot.live)
-                }
-                .onFailure { _notice.value = "读取外部 Agent 列表失败：${it.message ?: "未知错误"}" }
+                .onSuccess { snapshot -> _snapshot.value = snapshot; threads.mergeAgentSessions(snapshot.live) }
+                .onFailure { _notice.value = "读取 Agent 列表失败：${it.message ?: "未知错误"}" }
         }
     }
 
     fun installBackend(backend: String) {
         scope.launch {
-            val opened = ensureChannel() ?: return@launch
+            val opened = ensureChannel()
+            if (opened == null) { _notice.value = unavailableMessage(); return@launch }
             _busy.update { it + backend }
             _installProgress.update { it + (backend to AgentInstallProgress(backend = backend, stage = "starting")) }
             runCatching { opened.install(backend) }
                 .onSuccess { result ->
-                    _notice.value = if (result.ok) {
-                        "$backend 安装完成"
-                    } else {
-                        "安装失败：${result.tail.lastOrNull() ?: "未知原因"}"
-                    }
+                    _notice.value = if (result.ok) "$backend 安装完成" else "安装失败：${result.tail.lastOrNull() ?: "未知原因"}"
                     runCatching { opened.list(refresh = true) }.onSuccess { _snapshot.value = it }
                 }
                 .onFailure { _notice.value = "安装失败：${it.message ?: "未知错误"}" }
-            _installProgress.update { it - backend }
-            _busy.update { it - backend }
-        }
-    }
-
-    fun refreshAuth(backend: String) {
-        scope.launch {
-            val opened = ensureChannel() ?: return@launch
-            runCatching { opened.authStatus(backend) }
-                .onSuccess { _authView.value = it }
-                .onFailure { _notice.value = "读取登录状态失败：${it.message}" }
-        }
-    }
-
-    fun loginBackend(backend: String, force: Boolean = false) {
-        scope.launch {
-            val opened = ensureChannel() ?: return@launch
-            _busy.update { it + backend }
-            runCatching { opened.loginBackend(backend, force = force) }
-                .onSuccess { view ->
-                    _authView.value = view
-                    if (view.error != null) {
-                        _notice.value = "登录失败：${view.tail.lastOrNull() ?: view.error}"
-                    } else if (view.state != null) {
-                        _notice.value = "登录状态：${view.state}"
-                    }
-                    runCatching { opened.list(refresh = true) }.onSuccess { _snapshot.value = it }
+                .also {
+                    _installProgress.update { it - backend }
+                    _busy.update { it - backend }
                 }
-                .onFailure { _notice.value = "登录失败：${it.message}" }
-            _busy.update { it - backend }
         }
+    }
+
+    /** 手动登录：Codex 轮询设备码；Claude Code / agy 等待链接后把弹窗切到粘贴码输入。 */
+    fun loginBackend(backend: String, force: Boolean = false) {
+        if (backend == AgentBackend.DSH.wire) {
+            _notice.value = "主机不提供 DSH 账号登录，请到服务商管理绑定 API Key"
+            return
+        }
+        loginPollJob?.cancel()
+        scope.launch {
+            val opened = ensureChannel()
+            if (opened == null) { _notice.value = unavailableMessage(); return@launch }
+            _busy.update { it + backend }
+            _authView.value = AgentBackendAuthView(backend = backend, state = "starting", message = "正在启动登录…")
+            try {
+                val view = opened.loginBackend(backend, force = force)
+                if (_authView.value?.backend == backend) _authView.value = view
+                if (backend == "codex" && view.loginId != null && !isTerminal(view.state)) {
+                    pollCodexLogin(opened, backend, view.loginId)
+                } else if (!view.error.isNullOrBlank()) {
+                    finishLogin(_authView.value ?: view)
+                }
+            } catch (error: Throwable) {
+                _authView.update { current ->
+                    (current ?: AgentBackendAuthView(backend = backend)).copy(state = "failed", error = error.message ?: "登录失败")
+                }
+            } finally { _busy.update { it - backend } }
+        }
+    }
+
+    private suspend fun pollCodexLogin(opened: AgentChannel, backend: String, loginId: String) {
+        loginPollJob?.cancel()
+        loginPollJob = scope.launch {
+            while (true) {
+                delay(1000)
+                val view = runCatching { opened.authStatus(backend, loginId) }.getOrElse { error ->
+                    _authView.update { it?.copy(error = error.message ?: "查询登录状态失败") }
+                    return@launch
+                }
+                if (_authView.value?.loginId == loginId || _authView.value?.loginId == null) _authView.value = view
+                if (isTerminal(view.state) || view.error != null) { finishLogin(view); return@launch }
+            }
+        }
+    }
+
+    private fun isTerminal(state: String?): Boolean = state in setOf("completed", "failed", "timed-out", "cancelled", "error")
+
+    private fun finishLogin(view: AgentBackendAuthView) {
+        if (!view.error.isNullOrBlank()) _notice.value = "登录失败：${view.tail.lastOrNull() ?: view.error}"
+        if (view.state == "completed") {
+            _notice.value = "登录成功"
+            _authView.value = view.copy(message = "登录成功")
+        }
+        refreshBackends(refresh = true)
+    }
+
+    /** 登录弹窗关闭：清掉界面状态，未完成的登录交给主机自行超时；用户可显式取消。 */
+    fun dismissAuth() {
+        loginPollJob?.cancel(); loginPollJob = null
+        _authView.value = null
     }
 
     fun cancelLogin(backend: String, loginId: String) {
+        loginPollJob?.cancel()
         scope.launch {
             val opened = ensureChannel() ?: return@launch
-            runCatching { opened.cancelBackendLogin(backend, loginId) }.onSuccess { _authView.value = it }
+            runCatching { opened.cancelBackendLogin(backend, loginId) }
+                .onSuccess { _authView.value = it.copy(state = it.state ?: "cancelled") }
                 .onFailure { _notice.value = "取消登录失败：${it.message}" }
         }
     }
 
     fun submitLoginCode(backend: String, loginId: String, code: String) {
+        if (code.isBlank()) { _notice.value = "请输入登录码"; return }
         scope.launch {
             val opened = ensureChannel() ?: return@launch
-            runCatching { opened.submitBackendLoginCode(backend, loginId, code) }
-                .onSuccess { _authView.value = it }
-                .onFailure { _notice.value = "提交登录码失败：${it.message}" }
+            _busy.update { it + backend }
+            _authView.update { it?.copy(message = "正在提交登录码…", error = null) }
+            runCatching { opened.submitBackendLoginCode(backend, loginId, code.trim()) }
+                .onSuccess { view -> _authView.value = view; finishLogin(view) }
+                .onFailure { error -> _authView.update { it?.copy(state = "failed", error = error.message ?: "提交失败") } }
+            _busy.update { it - backend }
         }
     }
 
-    fun logoutProvider(backend: String, provider: String) {
+    /** 目前主机仅 acp:pi 支持登出；其他 Agent 返回 unsupported，界面不会假装成功。 */
+    fun logoutProvider(backend: String, provider: String = "") {
         scope.launch {
             val opened = ensureChannel() ?: return@launch
             runCatching { opened.logoutBackendProvider(backend, provider) }
@@ -460,87 +560,16 @@ class AgentChatController(
     fun refreshApiKeys(backend: String) {
         scope.launch {
             val opened = ensureChannel() ?: return@launch
-            runCatching { opened.apiKeys(backend) }
-                .onSuccess { _apiKeys.update { keys -> keys + (backend to it) } }
+            runCatching { opened.apiKeys(backend) }.onSuccess { _apiKeys.update { keys -> keys + (backend to it) } }
                 .onFailure { _notice.value = "读取 API Key 失败：${it.message}" }
-        }
-    }
-
-    fun saveApiKey(backend: String, name: String, key: String, baseUrl: String? = null, model: String? = null) {
-        if (key.isBlank() || name.isBlank()) {
-            _notice.value = "请填写名称和 API Key"
-            return
-        }
-        scope.launch {
-            val opened = ensureChannel() ?: return@launch
-            runCatching { opened.saveApiKey(backend, name.trim(), key.trim(), baseUrl, model) }
-                .onSuccess { result ->
-                    _apiKeys.update { it + (backend to result) }
-                    _notice.value = "已保存 API Key"
-                    refreshBackends(refresh = true)
-                }
-                .onFailure { _notice.value = "保存 API Key 失败：${it.message}" }
-        }
-    }
-
-    fun useApiKey(backend: String, keyId: String?) {
-        scope.launch {
-            val opened = ensureChannel() ?: return@launch
-            runCatching { opened.useApiKey(backend, keyId) }
-                .onSuccess { result ->
-                    _apiKeys.update { it + (backend to result) }
-                    refreshBackends(refresh = true)
-                }
-                .onFailure { _notice.value = "切换 API Key 失败：${it.message}" }
-        }
-    }
-
-    fun removeApiKey(backend: String, id: String) {
-        scope.launch {
-            val opened = ensureChannel() ?: return@launch
-            runCatching { opened.removeApiKey(backend, id) }
-                .onSuccess { result -> _apiKeys.update { it + (backend to result) } }
-                .onFailure { _notice.value = "移除 API Key 失败：${it.message}" }
         }
     }
 
     fun refreshChannels() {
         scope.launch {
             val opened = ensureChannel() ?: return@launch
-            runCatching { opened.channels() }
-                .onSuccess { _channels.value = it }
-                .onFailure { _notice.value = "读取模型渠道失败：${it.message}" }
-        }
-    }
-
-    /** 保存一条渠道：endpoint 协议取 anthropic / openai / responses / gemini，models 用逗号分隔。 */
-    fun saveChannel(id: String?, name: String, protocol: String, endpoint: String, key: String?, models: String) {
-        if (name.isBlank() || endpoint.isBlank()) {
-            _notice.value = "请填写渠道名称和地址"
-            return
-        }
-        val modelList = models.split(',').map { it.trim() }.filter { it.isNotEmpty() }
-        scope.launch {
-            val opened = ensureChannel() ?: return@launch
-            runCatching { opened.saveChannel(id, name.trim(), mapOf(protocol to endpoint.trim()), modelList, key?.trim()?.takeIf { it.isNotEmpty() }) }
-                .onSuccess {
-                    _notice.value = "已保存模型渠道"
-                    refreshChannels()
-                }
-                .onFailure { _notice.value = "保存模型渠道失败：${it.message}" }
-        }
-    }
-
-    fun useChannel(channelId: String?, backend: String, on: Boolean) {
-        scope.launch {
-            val opened = ensureChannel() ?: return@launch
-            runCatching { opened.channelUse(channelId, backend, on) }
-                .onSuccess {
-                    _notice.value = if (on) "已切换模型渠道" else "已恢复账号登录"
-                    refreshChannels()
-                    refreshBackends(refresh = true)
-                }
-                .onFailure { _notice.value = "切换模型渠道失败：${it.message}" }
+            runCatching { opened.channels() }.onSuccess { _channels.value = it }
+                .onFailure { _notice.value = "读取服务商失败：${it.message}" }
         }
     }
 
@@ -548,21 +577,10 @@ class AgentChatController(
         scope.launch {
             val opened = ensureChannel() ?: return@launch
             runCatching { opened.channelRemove(channelId) }
-                .onSuccess { _notice.value = "已移除模型渠道"; refreshChannels() }
-                .onFailure { _notice.value = "移除模型渠道失败：${it.message}" }
+                .onSuccess { _notice.value = "已删除服务商"; refreshChannels() }
+                .onFailure { _notice.value = "删除服务商失败：${it.message}" }
         }
     }
 
-    fun testChannel(channelId: String) {
-        scope.launch {
-            val opened = ensureChannel() ?: return@launch
-            runCatching { opened.channelTest(channelId) }
-                .onSuccess { _channelTest.value = it }
-                .onFailure { _notice.value = "测试模型渠道失败：${it.message}" }
-        }
-    }
-
-    fun clearNotice() {
-        _notice.value = null
-    }
+    fun clearNotice() { _notice.value = null }
 }

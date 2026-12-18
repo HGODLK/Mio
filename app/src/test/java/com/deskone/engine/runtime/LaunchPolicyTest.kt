@@ -14,7 +14,7 @@ class LaunchPolicyTest {
         assertEquals(false, EngineLaunchOptions.PHONE_STORAGE)
         assertEquals(false, EngineLaunchOptions.VISUAL_REPLIES)
         assertEquals(false, EngineLaunchOptions.PHONE_CONTROL)
-        assertNull(PhoneGuest.launchArg("/usr/local/bin/dsh web"))
+        assertNull(PhoneGuest.launchArg("/usr/local/bin/dummy"))
         assertNull(PhoneControl.peek())
     }
 

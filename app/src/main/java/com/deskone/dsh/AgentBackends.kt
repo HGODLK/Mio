@@ -226,6 +226,8 @@ data class AgentSessionCapabilities(
     val context: Boolean = false,
     val rename: Boolean = false,
     val queues: Boolean = false,
+    /** 主机按当前会话/模型声明的图片限制；null 表示该后端或模型不收图片。 */
+    val images: AgentImageCapabilities? = null,
 ) {
     val canSwitchModel: Boolean get() = models.isNotEmpty()
 
@@ -248,8 +250,29 @@ data class AgentSessionCapabilities(
                 context = json.optBoolean("context", false),
                 rename = json.optBoolean("rename", false),
                 queues = json.optBoolean("queues", false),
+                images = json.obj("images")?.let(AgentImageCapabilities::fromJson),
             )
         }
+    }
+}
+
+data class AgentImageCapabilities(
+    val mediaTypes: List<String> = emptyList(),
+    val maxImageBytes: Long = 0L,
+    val maxImagesPerMessage: Int = 0,
+    val maxMessageImageBytes: Long = 0L,
+    val maxImageDimension: Int = 0,
+    val maxImagePixels: Long = 0L,
+) {
+    companion object {
+        fun fromJson(json: JSONObject): AgentImageCapabilities = AgentImageCapabilities(
+            mediaTypes = json.strList("mediaTypes"),
+            maxImageBytes = json.optLong("maxImageBytes", 0L),
+            maxImagesPerMessage = json.optInt("maxImagesPerMessage", 0),
+            maxMessageImageBytes = json.optLong("maxMessageImageBytes", 0L),
+            maxImageDimension = json.optInt("maxImageDimension", 0),
+            maxImagePixels = json.optLong("maxImagePixels", 0L),
+        )
     }
 }
 

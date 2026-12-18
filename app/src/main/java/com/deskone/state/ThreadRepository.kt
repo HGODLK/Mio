@@ -6,7 +6,6 @@ import com.deskone.core.model.ChatThread
 import com.deskone.core.model.Project
 import com.deskone.core.storage.AppPreferences
 import com.deskone.core.storage.ConversationStore
-import com.deskone.dsh.SessionSummary
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -18,7 +17,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.UUID
 
-/** 项目分组、DSH 远程会话与本地占位线程的选择和持久化。 */
+/** 项目分组、agent-host 存活会话与本地线程的选择和持久化。 */
 class ThreadRepository(
     private val prefs: AppPreferences,
     private val store: ConversationStore,
@@ -68,43 +67,6 @@ class ThreadRepository(
         }
     }
 
-    /** 用 DSH session/list 的结果同步远程会话，同时保留尚未发送的本地草稿线程。 */
-    fun mergeRemoteSessions(sessions: List<SessionSummary>, archivedIds: Set<String> = emptySet()) {
-        val existingBySession = _threads.value.filter { it.remoteSessionId != null }
-            .associateBy { it.remoteSessionId!! }
-        val localThreads = _threads.value.filter { it.remoteSessionId == null && it.backend == AgentBackend.DSH }
-        val remoteThreads = sessions.filterNot { it.isSubagent }.map { session ->
-            val existing = existingBySession[session.sessionId]
-            val projectId = matchingProject(session.cwd)?.id ?: _selectedProjectId.value
-            existing?.copy(
-                projectId = projectId,
-                title = session.title?.takeIf { it.isNotBlank() } ?: existing.title,
-                updatedAt = session.updatedAt.coerceAtLeast(existing.updatedAt),
-                backend = AgentBackend.DSH,
-                remoteSessionId = session.sessionId,
-                archived = session.sessionId in archivedIds,
-            ) ?: ChatThread(
-                id = "dsh-${session.sessionId}",
-                projectId = projectId,
-                title = session.title?.takeIf { it.isNotBlank() } ?: "新对话",
-                contextTrayVisible = false,
-                createdAt = session.updatedAt,
-                updatedAt = session.updatedAt,
-                backend = AgentBackend.DSH,
-                remoteSessionId = session.sessionId,
-                archived = session.sessionId in archivedIds,
-            )
-        }
-        val otherBackend = _threads.value.filter { it.backend != AgentBackend.DSH }
-        val merged = (localThreads + remoteThreads + otherBackend).sortedByDescending { it.updatedAt }
-        _threads.value = merged
-        val selected = _selectedThreadId.value.takeIf { id -> merged.any { it.id == id && !it.archived } }
-            ?: merged.firstOrNull { !it.archived }?.id
-            ?: merged.firstOrNull()?.id
-        if (selected != null) selectThreadInternal(selected)
-        schedulePersist()
-    }
-
     private fun matchingProject(cwd: String?): Project? {
         if (cwd.isNullOrBlank()) return null
         return _projects.value.firstOrNull { it.guestPath == cwd }
@@ -138,11 +100,11 @@ class ThreadRepository(
         newThread(backend)
     }
 
-    /** 把 Host 上仍在运行的外部 Agent 会话并进线程列表；不覆盖 DSH 会话，也不删掉本地已记下的。 */
+    /** 把 Host 上仍在运行的 Agent 会话并进线程列表；不删掉本地已记下的。 */
     fun mergeAgentSessions(live: List<com.deskone.dsh.AgentLiveSession>) {
         if (live.isEmpty()) return
         val current = _threads.value
-        val known = current.filter { it.backend != AgentBackend.DSH }.mapNotNull { it.remoteSessionId }.toSet()
+        val known = current.mapNotNull { it.remoteSessionId }.toSet()
         val added = live.filter { it.key.isNotEmpty() && it.key !in known }.map { session ->
             val backend = AgentBackend.fromWire(session.backendId)
             ChatThread(
@@ -235,7 +197,7 @@ class ThreadRepository(
         prefs.selectedThreadId = threadId
     }
 
-    private fun createThread(projectId: String, backend: AgentBackend = AgentBackend.DSH): ChatThread {
+    private fun createThread(projectId: String, backend: AgentBackend = prefs.agentBackend): ChatThread {
         val now = System.currentTimeMillis()
         val created = ChatThread(
             id = UUID.randomUUID().toString(),

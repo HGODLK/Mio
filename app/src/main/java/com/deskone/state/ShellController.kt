@@ -25,6 +25,8 @@ data class ShellUiState(
     val settingsSection: SettingsSection = SettingsSection.GENERAL,
     val splitRatio: Float = 0.44f,
     val toast: AppToast? = null,
+    /** 跨页深链：设置弹窗消费后清空，例如运行时失败横幅的“查看日志”。 */
+    val detailRequest: String? = null,
 )
 
 /** 轻量外壳状态：侧栏、右侧工作台、终端抽屉、分割线与弹窗，不承载业务数据。 */
@@ -68,6 +70,9 @@ class ShellController(
 
     fun openSettings(section: SettingsSection = SettingsSection.GENERAL) =
         _state.update { it.copy(settingsOpen = true, settingsSection = section) }
+
+    fun openRuntimeLogs() = _state.update { it.copy(settingsOpen = true, settingsSection = SettingsSection.ABOUT, detailRequest = "runtime") }
+    fun consumeDetailRequest() = _state.update { it.copy(detailRequest = null) }
 
     fun closeSettings() = _state.update { it.copy(settingsOpen = false) }
 

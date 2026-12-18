@@ -20,7 +20,7 @@ data class RuntimeManifest(
     val abi: String,
     /** Legacy rootfs, or base followed by engine. Upgrades only need the final archive. */
     val archives: List<RuntimeArchive>,
-    val dshVersion: String,
+    val agentHostVersion: String,
     val nodeVersion: String,
     /** proot argv template; placeholders are expanded by [LaunchSpec]. */
     val launchArgv: List<String>,
@@ -76,7 +76,8 @@ data class RuntimeManifest(
                 runtimeVersion = json.getString("runtimeVersion"),
                 abi = json.optString("abi"),
                 archives = archives,
-                dshVersion = json.optString("dshVersion"),
+                // 旧包只有 dshVersion；兼容缺失新字段，不让旧清单解析崩溃。
+                agentHostVersion = json.optString("agentHostVersion").ifEmpty { json.optString("dshVersion") },
                 nodeVersion = json.optString("nodeVersion"),
                 launchArgv = argv,
                 launchEnv = env,

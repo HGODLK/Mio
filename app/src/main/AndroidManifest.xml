@@ -29,12 +29,12 @@
         </activity>
 
         <service
-            android:name=".engine.runtime.DshService"
+            android:name=".engine.runtime.AgentHostService"
             android:exported="false"
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="local DSH engine runtime" />
+                android:value="local agent host runtime" />
         </service>
 
         <provider

@@ -6,6 +6,7 @@ import org.junit.Test
 
 class RuntimeManifestTest {
     private fun metadata() = JSONObject().put("runtimeVersion", "new").put("abi", "arm64-v8a")
+        .put("agentHostVersion", "0.1.0")
         .put("launch", JSONObject().put("argv", org.json.JSONArray(listOf("proot", "-r", "{rootfs}")))
             .put("env", JSONObject().put("HOME", "/root")))
 
@@ -66,5 +67,13 @@ class RuntimeManifestTest {
     @Test fun legacyUnknownUnpackedSizeKeepsTheExistingSpaceEstimate() {
         val manifest = RuntimeManifest.fromJson(metadata().put("rootfs", "rootfs.tar.gz"))
         assertEquals(600L * 1024 * 1024 * 115 / 100, requiredRuntimeInstallSpace(manifest.archives))
+    }
+
+    @Test fun agentHostVersionIsPreferredAndLegacyFieldIsStillRead() {
+        val current = RuntimeManifest.fromJson(metadata().put("rootfs", "rootfs.tar.xz"))
+        assertEquals("0.1.0", current.agentHostVersion)
+        val legacy = metadata().put("rootfs", "rootfs.tar.xz").put("dshVersion", "0.3.0-rc.2")
+        legacy.remove("agentHostVersion")
+        assertEquals("0.3.0-rc.2", RuntimeManifest.fromJson(legacy).agentHostVersion)
     }
 }

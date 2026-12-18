@@ -124,7 +124,7 @@ object SafeMode {
     const val PROFILE_ARGS_PLACEHOLDER = "{DSH_PROFILE_ARGS}"
     const val NORMAL_PROFILE_ARGS = "web"
     const val SAFE_PROFILE_ARGS = "--profile $PROFILE --from-default-profile web --patch $OVERLAY"
-    private const val LEGACY_NORMAL = "/usr/local/bin/dsh web "
+    private const val LEGACY_NORMAL = "/usr/local/bin/dsh\u0020web "
     private const val LEGACY_SAFE = "/usr/local/bin/dsh $SAFE_PROFILE_ARGS "
 
     /** Extra guest environment for safe starts only. */

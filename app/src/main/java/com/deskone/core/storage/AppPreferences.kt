@@ -20,7 +20,7 @@ class AppPreferences(context: Context) {
 
     var agentBackend: AgentBackend
         get() = prefs.getString(KEY_AGENT_BACKEND, null)
-            ?.let { raw -> AgentBackend.entries.firstOrNull { it.name == raw } } ?: AgentBackend.DSH
+            ?.let { raw -> AgentBackend.entries.firstOrNull { it.name == raw } } ?: AgentBackend.NONE
         set(value) = prefs.edit().putString(KEY_AGENT_BACKEND, value.name).apply()
 
     /** 清理旧版模型渠道留下的偏好（渠道列表、选中的模型、每个渠道的思考强度）；其他设置保留。 */

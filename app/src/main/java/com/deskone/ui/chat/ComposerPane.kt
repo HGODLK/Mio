@@ -57,14 +57,15 @@ import com.deskone.AppGraph
 import com.deskone.core.model.AgentBackend
 import com.deskone.core.model.ChatThread
 import com.deskone.core.model.effortTitle
+import com.deskone.dsh.AgentSessionCapabilities
 import com.deskone.state.SettingsSection
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.ui.components.AnchoredPopup
 
 /**
- * 输入框：上方不放任何东西；底部左边是"+"和权限模式，右边是 Agent 与模型选择、发送或停止。
- * 浏览器、文档都从顶部按需打开，不挂在这里。
+ * 输入框底部：左边是 + 与当前 Agent 的权限模式，右边是 Agent · 模型 · 思考强度。
+ * 所有可选项均来自当前 Host 会话的 capabilities，不在客户端写死任何 Agent 的三档模式。
  */
 @Composable
 fun ComposerPane(
@@ -76,9 +77,10 @@ fun ComposerPane(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalDeskPalette.current
-    val activeThreadId by graph.chat.activeThreadId.collectAsState()
     val agentThreadId by graph.agent.activeThreadId.collectAsState()
-    val streaming = activeThreadId == thread.id || agentThreadId == thread.id || thread.messages.lastOrNull()?.streaming == true
+    val streaming = agentThreadId == thread.id || thread.messages.lastOrNull()?.streaming == true
+    val allCaps by graph.agent.threadCapabilities.collectAsState()
+    val caps = allCaps[thread.id]
 
     Surface(
         modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp),
@@ -95,17 +97,14 @@ fun ComposerPane(
                 cursorBrush = SolidColor(palette.accent),
                 maxLines = 8,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = {
-                    if (!streaming && draft.isNotBlank()) onSend()
-                }),
+                keyboardActions = KeyboardActions(onSend = { if (!streaming && draft.isNotBlank()) onSend() }),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 24.dp, max = 176.dp),
                 decorationBox = { inner ->
                     Box {
                         if (draft.isEmpty()) {
                             Text(
-                                if (thread.messages.isEmpty()) "说说要做什么，@ 可以引用文件" else "继续说，或者让它改点什么",
-                                color = palette.textMuted,
-                                fontSize = DeskType.body,
+                                if (thread.backend == AgentBackend.NONE) "先选择 Agent，再输入要做的事" else if (thread.messages.isEmpty()) "说说要做什么，@ 可以引用文件" else "继续说，或者让它改点什么",
+                                color = palette.textMuted, fontSize = DeskType.body,
                             )
                         }
                         inner()
@@ -116,33 +115,23 @@ fun ComposerPane(
             Row(Modifier.fillMaxWidth().height(34.dp), verticalAlignment = Alignment.CenterVertically) {
                 ComposerIconButton(Icons.Rounded.Add, "引用文件") { onDraftChange((draft + "@").take(16_000)) }
                 Spacer(Modifier.width(4.dp))
-                PermissionModeChip(graph, thread)
+                PermissionModeChip(graph, thread, caps)
                 Spacer(Modifier.weight(1f))
-                AgentModelPicker(graph, thread)
+                AgentModelPicker(graph, thread, caps)
                 Spacer(Modifier.width(6.dp))
-                val canSend = streaming || draft.isNotBlank()
+                val canSend = (streaming || draft.isNotBlank()) && thread.backend != AgentBackend.NONE
                 Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .background(if (!streaming && draft.isNotBlank()) palette.sendBg else palette.high)
-                        .clickable(enabled = canSend) {
-                            if (streaming) {
-                                if (thread.backend == AgentBackend.DSH) graph.chat.stop() else graph.agent.stop()
-                            } else {
-                                onSend()
-                            }
+                    modifier = Modifier.size(32.dp).clip(CircleShape)
+                        .background(if (!streaming && canSend) palette.sendBg else palette.high)
+                        .clickable(enabled = streaming || canSend) {
+                            if (streaming) graph.agent.stop() else onSend()
                         },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = if (streaming) Icons.Rounded.Stop else Icons.Rounded.ArrowUpward,
                         contentDescription = if (streaming) "停止" else "发送",
-                        tint = when {
-                            streaming -> palette.textPrimary
-                            draft.isNotBlank() -> palette.sendFg
-                            else -> palette.textMuted
-                        },
+                        tint = when { streaming -> palette.textPrimary; canSend -> palette.sendFg; else -> palette.textMuted },
                         modifier = Modifier.size(17.dp),
                     )
                 }
@@ -154,146 +143,98 @@ fun ComposerPane(
 @Composable
 private fun ComposerIconButton(icon: ImageVector, label: String, onClick: () -> Unit) {
     val palette = LocalDeskPalette.current
-    Box(
-        modifier = Modifier.size(30.dp).clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
+    Box(modifier = Modifier.size(30.dp).clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
         Icon(icon, contentDescription = label, tint = palette.textSecondary, modifier = Modifier.size(18.dp))
     }
 }
 
-/** 权限模式：请求批准（默认）或完全访问。完全访问时 DSH 的审批会自动放行。 */
 @Composable
-private fun PermissionModeChip(graph: AppGraph, thread: ChatThread) {
+private fun PermissionModeChip(graph: AppGraph, thread: ChatThread, caps: AgentSessionCapabilities?) {
     val palette = LocalDeskPalette.current
-    val askFirst by graph.settings.safetyGateEnabled.collectAsState()
     var expanded by remember { mutableStateOf(false) }
     var anchor by remember { mutableStateOf(Rect.Zero) }
-    val tint = if (askFirst) palette.textSecondary else palette.approval
+    val modes = caps?.modes.orEmpty()
+    val current = modes.firstOrNull { it.id == caps?.mode }
+    val title = current?.label ?: modes.firstOrNull()?.label ?: "权限模式"
+    val icon = if (caps?.mode?.contains("bypass", ignoreCase = true) == true || caps?.mode == "full-access") Icons.Rounded.LockOpen else Icons.Rounded.Shield
+    val enabled = modes.isNotEmpty()
 
     Box(Modifier.onGloballyPositioned { anchor = it.boundsInWindow() }) {
         Row(
-            modifier = Modifier
-                .height(30.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .clickable { expanded = true }
-                .padding(horizontal = 8.dp),
+            modifier = Modifier.height(30.dp).clip(RoundedCornerShape(10.dp))
+                .clickable(enabled = enabled) { expanded = true }.padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            Icon(if (askFirst) Icons.Rounded.Shield else Icons.Rounded.LockOpen, contentDescription = null, tint = tint, modifier = Modifier.size(15.dp))
-            Text(if (askFirst) "请求批准" else "完全访问", color = tint, fontSize = DeskType.detail, maxLines = 1)
+            Icon(icon, contentDescription = null, tint = if (enabled) palette.textSecondary else palette.textMuted, modifier = Modifier.size(15.dp))
+            Text(title, color = if (enabled) palette.textSecondary else palette.textMuted, fontSize = DeskType.detail, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 170.dp))
+            if (enabled) Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(15.dp))
         }
     }
-    AnchoredPopup(
-        expanded = expanded,
-        onDismiss = { expanded = false },
-        anchorBounds = anchor,
-        alignEnd = false,
-        modifier = Modifier.width(280.dp),
-    ) {
+    AnchoredPopup(expanded = expanded, onDismiss = { expanded = false }, anchorBounds = anchor, alignEnd = false, modifier = Modifier.width(300.dp)) {
         PopupCard {
-            PopupOption(
-                title = "请求批准",
-                subtitle = "改文件、跑命令前先问你",
-                selected = askFirst,
-                onClick = {
-                    graph.settings.setSafetyGate(true)
-                    expanded = false
-                },
-            )
-            PopupOption(
-                title = "完全访问",
-                subtitle = "不再询问，直接执行",
-                selected = !askFirst,
-                onClick = {
-                    graph.settings.setSafetyGate(false)
-                    expanded = false
-                },
-            )
-            if (thread.backend != AgentBackend.DSH) {
-                Text(
-                    "${thread.backend.label} 暂时按它自己的设置审批，这里只管 DSH。",
-                    color = palette.textMuted,
-                    fontSize = DeskType.caption,
-                    lineHeight = 17.sp,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                )
+            PopupHeading("${thread.backend.label} · 权限模式")
+            if (modes.isEmpty()) {
+                Text("当前会话没有报告可切换的权限模式", color = palette.textMuted, fontSize = DeskType.caption, modifier = Modifier.padding(10.dp))
+            }
+            Column(Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState())) {
+                modes.forEach { mode ->
+                    PopupOption(
+                        title = mode.label,
+                        subtitle = mode.description,
+                        selected = mode.id == caps?.mode,
+                        onClick = { graph.agent.setMode(thread.id, mode.id); expanded = false },
+                    )
+                }
             }
         }
     }
 }
 
-/** Agent、模型和思考强度合在一个选择里，像 Codex 那样放在输入框右下角。 */
 @Composable
-private fun AgentModelPicker(graph: AppGraph, thread: ChatThread) {
+private fun AgentModelPicker(graph: AppGraph, thread: ChatThread, caps: AgentSessionCapabilities?) {
     val palette = LocalDeskPalette.current
-    val models by graph.settings.models.collectAsState()
-    val selectedKey by graph.settings.selectedModelKey.collectAsState()
-    val effort by graph.settings.selectedEffort.collectAsState()
     val snapshot by graph.agent.snapshot.collectAsState()
     val installProgress by graph.agent.installProgress.collectAsState()
     val busyBackends by graph.agent.busy.collectAsState()
     var expanded by remember { mutableStateOf(false) }
     var anchor by remember { mutableStateOf(Rect.Zero) }
-    val current = models.firstOrNull { it.key == selectedKey } ?: models.firstOrNull()
 
     fun statusOf(backend: AgentBackend): String {
-        if (backend == AgentBackend.DSH) return ""
+        if (backend == AgentBackend.NONE) return ""
         val info = snapshot.backends.firstOrNull { it.id == backend.wire }
         return when {
             backend.wire in busyBackends || installProgress[backend.wire] != null -> "安装中"
-            info == null -> ""
+            info == null -> if (graph.engine.status.value.ready) "" else "等待运行时"
             !info.installed -> "未安装"
             info.authMissing -> "未登录"
             else -> ""
         }
     }
 
-    val label = if (thread.backend == AgentBackend.DSH) {
-        listOfNotNull(current?.displayName ?: "未配置模型", effort.takeIf { it.isNotBlank() }?.let { effortTitle(it) }).joinToString(" ")
-    } else {
-        thread.backend.label
+    val modelLabel = caps?.model?.let { id -> caps.models.firstOrNull { it.id == id }?.label ?: id }
+    val effortLabel = caps?.effort?.takeIf { it.isNotBlank() }?.let(::effortTitle)
+    val label = when {
+        thread.backend == AgentBackend.NONE -> "选择 Agent"
+        else -> listOfNotNull(thread.backend.label, modelLabel, effortLabel).joinToString(" · ")
     }
 
     Box(Modifier.onGloballyPositioned { anchor = it.boundsInWindow() }) {
         Row(
-            modifier = Modifier
-                .height(30.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .clickable { expanded = true }
-                .padding(start = 8.dp, end = 4.dp),
+            modifier = Modifier.height(30.dp).clip(RoundedCornerShape(10.dp)).clickable { expanded = true }.padding(start = 8.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (thread.backend == AgentBackend.DSH) {
-                Text("DSH", color = palette.textMuted, fontSize = DeskType.detail, maxLines = 1)
-                Spacer(Modifier.width(6.dp))
-            }
-            Text(
-                text = label,
-                color = palette.textSecondary,
-                fontSize = DeskType.detail,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 220.dp),
-            )
+            Text(label, color = palette.textSecondary, fontSize = DeskType.detail, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 240.dp))
             val status = statusOf(thread.backend)
-            if (status.isNotEmpty()) {
-                Text(" · $status", color = palette.approval, fontSize = DeskType.detail, maxLines = 1)
-            }
+            if (status.isNotEmpty()) Text(" · $status", color = palette.approval, fontSize = DeskType.detail, maxLines = 1)
             Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(16.dp))
         }
     }
 
-    AnchoredPopup(
-        expanded = expanded,
-        onDismiss = { expanded = false },
-        anchorBounds = anchor,
-        modifier = Modifier.width(320.dp),
-    ) {
+    AnchoredPopup(expanded = expanded, onDismiss = { expanded = false }, anchorBounds = anchor, modifier = Modifier.width(340.dp)) {
         PopupCard {
             PopupHeading("Agent")
-            AgentBackend.entries.forEach { backend ->
+            AgentBackend.entries.filter { it != AgentBackend.NONE }.forEach { backend ->
                 PopupOption(
                     title = backend.label,
                     subtitle = statusOf(backend).ifEmpty { null },
@@ -301,92 +242,61 @@ private fun AgentModelPicker(graph: AppGraph, thread: ChatThread) {
                     onClick = {
                         graph.settings.selectAgentBackend(backend)
                         graph.threads.switchBackend(thread.id, backend)
+                        expanded = false
                     },
                 )
             }
             val info = snapshot.backends.firstOrNull { it.id == thread.backend.wire }
-            if (thread.backend != AgentBackend.DSH && info != null && !info.installed && !info.stale) {
+            if (thread.backend != AgentBackend.NONE && info != null && !info.installed && !info.stale) {
                 val installing = thread.backend.wire in busyBackends || installProgress[thread.backend.wire] != null
                 Box(
-                    modifier = Modifier
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                        .fillMaxWidth()
-                        .height(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (installing) palette.high else palette.accent)
-                        .clickable(enabled = !installing && busyBackends.isEmpty()) { graph.agent.installBackend(thread.backend.wire) },
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp).fillMaxWidth().height(34.dp)
+                        .clip(RoundedCornerShape(10.dp)).background(if (installing) palette.high else palette.accent)
+                        .clickable(enabled = !installing) { graph.agent.installBackend(thread.backend.wire) },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        if (installing) "正在安装 ${thread.backend.label}" else "安装 ${thread.backend.label}",
+                        if (installing) "正在安装 ${thread.backend.label}" else "下载 ${thread.backend.label}",
                         color = if (installing) palette.textSecondary else palette.onAccent,
-                        fontSize = DeskType.detail,
-                        fontWeight = FontWeight.SemiBold,
+                        fontSize = DeskType.detail, fontWeight = FontWeight.SemiBold,
                     )
                 }
             }
-            if (thread.backend == AgentBackend.DSH) {
-                PopupDivider()
-                PopupHeading("模型")
-                if (models.isEmpty()) {
-                    Text(
-                        "还没有可用的模型，先到设置里填 DSH 的 API Key。",
-                        color = palette.textMuted,
-                        fontSize = DeskType.caption,
-                        lineHeight = 17.sp,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    )
-                }
-                Column(Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState())) {
-                    models.forEach { item ->
-                        PopupOption(
-                            title = item.displayName,
-                            subtitle = item.providerName,
-                            selected = item.key == current?.key,
-                            onClick = { graph.settings.selectModel(item.key) },
-                        )
+            if (thread.backend != AgentBackend.NONE) {
+                caps?.models?.takeIf { it.isNotEmpty() }?.let { list ->
+                    PopupDivider()
+                    PopupHeading("模型")
+                    Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
+                        list.forEach { item ->
+                            PopupOption(
+                                title = item.label,
+                                subtitle = item.description,
+                                selected = item.id == caps.model,
+                                onClick = { graph.agent.setModel(thread.id, item.id); expanded = false },
+                            )
+                        }
                     }
                 }
-                val levels = current?.reasoningLevels.orEmpty()
-                if (levels.isNotEmpty()) {
+                caps?.efforts?.takeIf { it.isNotEmpty() }?.let { levels ->
                     PopupDivider()
                     PopupHeading("思考强度")
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
+                    Column(Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState())) {
                         levels.forEach { level ->
-                            val active = level == effort || (effort.isBlank() && level == current?.defaultEffort)
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(30.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (active) palette.high else Color.Transparent)
-                                    .clickable { graph.settings.setEffort(level) },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    effortTitle(level),
-                                    color = if (active) palette.textPrimary else palette.textSecondary,
-                                    fontSize = DeskType.detail,
-                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                )
-                            }
+                            PopupOption(
+                                title = level.label.ifBlank { effortTitle(level.id) },
+                                subtitle = level.description,
+                                selected = level.id == caps.effort,
+                                onClick = { graph.agent.setEffort(thread.id, level.id); expanded = false },
+                            )
                         }
                     }
                 }
             }
             PopupDivider()
-            PopupOption(
-                title = "管理模型与 Agent",
-                subtitle = null,
-                selected = false,
-                onClick = {
-                    graph.shell.openSettings(SettingsSection.MODELS)
-                    expanded = false
-                },
-            )
+            PopupOption("管理模型与 Agent", null, false) {
+                graph.shell.openSettings(SettingsSection.MODELS)
+                expanded = false
+            }
         }
     }
 }
@@ -401,42 +311,24 @@ internal fun PopupCard(content: @Composable () -> Unit) {
 
 @Composable
 internal fun PopupHeading(text: String) {
-    Text(
-        text,
-        color = LocalDeskPalette.current.textMuted,
-        fontSize = DeskType.caption,
-        modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 2.dp),
-    )
+    Text(text, color = LocalDeskPalette.current.textMuted, fontSize = DeskType.caption, modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 2.dp))
 }
 
 @Composable
 internal fun PopupDivider() {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 4.dp)
-            .height(0.7.dp)
-            .background(LocalDeskPalette.current.subtle),
-    )
+    Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).height(0.7.dp).background(LocalDeskPalette.current.subtle))
 }
 
 @Composable
 internal fun PopupOption(title: String, subtitle: String?, selected: Boolean, onClick: () -> Unit) {
     val palette = LocalDeskPalette.current
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 38.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 38.dp).clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
             Text(title, color = palette.textPrimary, fontSize = DeskType.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (subtitle != null) {
-                Text(subtitle, color = palette.textMuted, fontSize = DeskType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
+            if (subtitle != null) Text(subtitle, color = palette.textMuted, fontSize = DeskType.caption, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (selected) Icon(Icons.Rounded.Check, contentDescription = "已选", tint = palette.textPrimary, modifier = Modifier.size(16.dp))
     }

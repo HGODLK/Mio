@@ -1,6 +1,7 @@
 package com.deskone.engine
 
 import android.content.Context
+import com.deskone.engine.runtime.AgentHostService
 import com.deskone.engine.runtime.ResetKeep
 import com.deskone.engine.runtime.RuntimeController
 import kotlinx.coroutines.CoroutineScope
@@ -9,10 +10,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
-import kotlin.coroutines.suspendCoroutine
 
 object EngineLaunchOptions {
     const val PHONE_STORAGE = false
@@ -26,22 +27,23 @@ data class EngineStatus(
     val token: String? = null,
     val installedVersion: String? = null,
     val bundledVersion: String? = null,
-    val dshVersion: String? = null,
+    val agentHostVersion: String? = null,
     val nodeVersion: String? = null,
     val error: String? = null,
-    val mode: String = "normal",
-    val currentExecutionMode: String? = null,
-    val directEngineEnabled: Boolean = false,
-    val directEngineAvailable: Boolean = false,
-    val tawcEngineEnabled: Boolean = false,
-    val tawcEngineAvailable: Boolean = false,
+    val recentLogs: List<String> = emptyList(),
 ) {
-    val ready: Boolean get() = phase == "running" && !baseUrl.isNullOrBlank()
+    val ready: Boolean get() = phase == "running" && !baseUrl.isNullOrBlank() && !token.isNullOrBlank()
     val runtimeBundled: Boolean get() = bundledVersion != null
     val running: Boolean get() = phase == "running" || phase == "starting"
+    val failureTitle: String? get() = if (phase == "error" || phase == "notInstalled" || phase == "installed") "运行时没起来" else null
+    val failureReason: String? get() = error ?: when (phase) {
+        "notInstalled" -> "构建缺资源或运行环境尚未安装"
+        "installed" -> "运行环境已就绪，等待启动"
+        else -> null
+    }
 }
 
-/** DeskOne 的运行时宿主入口，包装上游 RuntimeController，不暴露 Flutter 通道类型。 */
+/** DeskOne 的独立 agent-host 生命周期入口。 */
 class EngineHost(
     private val context: Context,
     private val scope: CoroutineScope,
@@ -49,7 +51,6 @@ class EngineHost(
     private val controller: RuntimeController by lazy { RuntimeController.get(context) }
     private val _status = MutableStateFlow(EngineStatus())
     val status: StateFlow<EngineStatus> = _status.asStateFlow()
-
     private val _installProgress = MutableStateFlow<Float?>(null)
     val installProgress: StateFlow<Float?> = _installProgress.asStateFlow()
 
@@ -57,14 +58,11 @@ class EngineHost(
         runCatching {
             controller.addSink { event ->
                 when (event["type"]) {
-                    "status" -> {
-                        @Suppress("UNCHECKED_CAST")
-                        (event["status"] as? Map<String, Any?>)?.let { publish(it) }
-                    }
+                    "status" -> @Suppress("UNCHECKED_CAST") (event["status"] as? Map<String, Any?>)?.let(::publish)
                     "progress" -> {
                         val done = (event["done"] as? Number)?.toLong() ?: 0L
                         val total = (event["total"] as? Number)?.toLong() ?: 0L
-                        _installProgress.value = if (total > 0) (done.toFloat() / total.toFloat()).coerceIn(0f, 1f) else null
+                        _installProgress.value = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else null
                     }
                 }
             }
@@ -75,10 +73,8 @@ class EngineHost(
     fun refresh() {
         scope.launch {
             val snapshot = runCatching { withContext(Dispatchers.IO) { controller.status() } }.getOrNull()
-            if (snapshot != null) publish(snapshot)
-            else _status.value = _status.value.copy(
-                phase = "error",
-                error = "运行时未打包",
+            if (snapshot != null) publish(snapshot) else _status.value = EngineStatus(
+                phase = "error", error = "构建缺资源：安装包内没有可读取的 runtime/manifest.json",
             )
         }
     }
@@ -86,61 +82,39 @@ class EngineHost(
     suspend fun install(): Result<Unit> = runCatching {
         _installProgress.value = 0f
         withContext(Dispatchers.Main) {
-            suspendCoroutine<Unit> { continuation ->
+            suspendCancellableCoroutine<Unit> { continuation ->
                 try {
                     controller.install(dropKept = false) { error ->
                         _installProgress.value = null
-                        if (error == null) {
-                            refresh()
-                            continuation.resume(Unit)
-                        } else {
-                            continuation.resumeWithException(error)
-                        }
+                        if (error == null) { refresh(); if (continuation.isActive) continuation.resume(Unit) }
+                        else if (continuation.isActive) continuation.resumeWithException(error)
                     }
                 } catch (error: Throwable) {
                     _installProgress.value = null
-                    continuation.resumeWithException(error)
+                    if (continuation.isActive) continuation.resumeWithException(error)
                 }
             }
         }
     }
 
     fun start() {
-        runCatching {
-            controller.start(
-                env = emptyMap(),
-                phoneStorage = EngineLaunchOptions.PHONE_STORAGE,
-                mode = null,
-                visualReplies = EngineLaunchOptions.VISUAL_REPLIES,
-            )
-        }.onFailure { error ->
+        runCatching { controller.start() }.onFailure { error ->
             _status.value = _status.value.copy(phase = "error", error = error.message ?: "启动失败")
         }
     }
 
-    fun stop() {
-        runCatching { controller.stop() }
-    }
+    fun stop() = runCatching { controller.stop() }
 
-    fun reset(keep: Set<ResetKeep>, onDone: (Throwable?) -> Unit) {
-        runCatching { controller.reset(keep, onDone) }
-            .onFailure(onDone)
+    fun reset(keep: Set<ResetKeep> = emptySet(), onDone: (Throwable?) -> Unit) {
+        runCatching { controller.reset(keep, onDone) }.onFailure(onDone)
     }
 
     suspend fun reset(keep: Set<ResetKeep>): Result<Unit> = runCatching {
         withContext(Dispatchers.Main) {
-            suspendCoroutine<Unit> { continuation ->
-                try {
-                    controller.reset(keep) { error ->
-                        if (error == null) {
-                            refresh()
-                            continuation.resume(Unit)
-                        } else {
-                            continuation.resumeWithException(error)
-                        }
-                    }
-                } catch (error: Throwable) {
-                    continuation.resumeWithException(error)
+            suspendCancellableCoroutine<Unit> { continuation ->
+                controller.reset(keep) { error ->
+                    if (error == null) { refresh(); if (continuation.isActive) continuation.resume(Unit) }
+                    else if (continuation.isActive) continuation.resumeWithException(error)
                 }
             }
         }
@@ -148,33 +122,18 @@ class EngineHost(
 
     fun recentLogs(lines: Int = 200): List<String> = runCatching { controller.recentLogs(lines) }.getOrDefault(emptyList())
 
-    fun setDirectEngine(enabled: Boolean) {
-        runCatching { controller.setDirectEngine(enabled) }
-            .onFailure { _status.value = _status.value.copy(error = it.message) }
-            .onSuccess { refresh() }
-    }
-
-    fun setTawcEngine(enabled: Boolean) {
-        runCatching { controller.setTawcEngine(enabled) }
-            .onFailure { _status.value = _status.value.copy(error = it.message) }
-            .onSuccess { refresh() }
-    }
-
-    /** 首次进入：有打包产物时自动安装并启动；没有产物时只显示“运行时未打包”，不崩溃。 */
+    /** 首次进入：有打包产物时自动安装并启动；缺资源只显示原因，不崩溃。 */
     fun bootstrap() {
         scope.launch {
-            val current = withContext(Dispatchers.IO) {
-                runCatching { controller.status() }.getOrNull()
-            }
+            val current = runCatching { withContext(Dispatchers.IO) { controller.status() } }.getOrNull()
             if (current == null) {
-                _status.value = EngineStatus(phase = "error", error = "运行时未打包")
+                _status.value = EngineStatus(phase = "error", error = "构建缺资源：安装包内没有 runtime/manifest.json")
                 return@launch
             }
             publish(current)
             if (_status.value.bundledVersion == null) return@launch
             if (_status.value.phase == "notInstalled" || _status.value.installedVersion == null) {
-                val result = install()
-                if (result.isFailure) return@launch
+                if (install().isFailure) return@launch
             }
             val refreshed = runCatching { withContext(Dispatchers.IO) { controller.status() } }.getOrNull()
             if (refreshed != null) publish(refreshed)
@@ -183,21 +142,18 @@ class EngineHost(
     }
 
     private fun publish(map: Map<String, Any?>) {
+        @Suppress("UNCHECKED_CAST")
+        val logs = (map["recentLogs"] as? List<String>) ?: emptyList()
         _status.value = EngineStatus(
             phase = map.string("phase") ?: "notInstalled",
             baseUrl = map.string("baseUrl"),
             token = map.string("token"),
             installedVersion = map.string("installedVersion"),
             bundledVersion = map.string("bundledVersion"),
-            dshVersion = map.string("dshVersion"),
+            agentHostVersion = map.string("agentHostVersion"),
             nodeVersion = map.string("nodeVersion"),
             error = map.string("error"),
-            mode = map.string("mode") ?: "normal",
-            currentExecutionMode = map.string("currentExecutionMode"),
-            directEngineEnabled = map["directEngineEnabled"] == true,
-            directEngineAvailable = map["directEngineAvailable"] == true,
-            tawcEngineEnabled = map["tawcEngineEnabled"] == true,
-            tawcEngineAvailable = map["tawcEngineAvailable"] == true,
+            recentLogs = logs,
         )
     }
 

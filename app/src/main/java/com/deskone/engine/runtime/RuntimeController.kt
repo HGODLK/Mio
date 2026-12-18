@@ -1,33 +1,16 @@
-// Modified for DeskOne: 从 dsh-go 5f65097 移植并适配 DeskOne 运行时宿主。
+// Modified for DeskOne: 从 dsh-go 5f65097 的 RuntimeController 精简为独立 agent-host 的
+// 安装、启动、停止与诊断；不再有 DSH profile、direct launch、tawcroot 或安全模式。
 package com.deskone.engine.runtime
 
-import com.deskone.engine.i18n.AppStrings
-import com.deskone.R
 import android.content.Context
-import com.deskone.engine.files.saf.RootMaintenanceActiveException
-import com.deskone.engine.files.saf.SafSharePrefs
-import com.deskone.engine.performance.PerformancePolicy
-import android.content.Intent
-import android.net.LinkProperties
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import com.deskone.engine.phone.PhoneControl
-import org.json.JSONArray
-import org.json.JSONObject
 import java.io.File
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
-/**
- * Process-wide owner of the local runtime: install state, the DSH process, logs, and the
- * failure detection / safe mode around it.
- * The Flutter plugin and the foreground service both talk to this singleton.
- */
-class RuntimeController private constructor(private val app: Context) : DshProcess.Listener {
-
+class RuntimeController private constructor(private val app: Context) : AgentHostProcess.Listener {
     enum class Phase(val wire: String) {
         NOT_INSTALLED("notInstalled"), INSTALLING("installing"), INSTALLED("installed"),
         STARTING("starting"), RUNNING("running"), STOPPING("stopping"), ERROR("error"),
@@ -38,1330 +21,226 @@ class RuntimeController private constructor(private val app: Context) : DshProce
     }
 
     private val main = Handler(Looper.getMainLooper())
-    private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "dsh-runtime") }
+    private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "deskone-runtime") }
     private val sinks = LinkedHashSet<EventSink>()
-    private val statusPublishLock = Any()
     private val logDir = File(app.filesDir, "runtime/logs")
     private val runtimeLogs = RuntimeLogs(
-        File(logDir, "dsh.log"), SystemClock::elapsedRealtime,
+        File(logDir, "agent-host.log"), SystemClock::elapsedRealtime,
         post = { action -> main.post { action() } },
         deliver = { entries ->
             val event = mapOf("type" to "logs", "entries" to entries.map { it.toMap() })
-            val targets = synchronized(sinks) { sinks.toList() }
-            targets.forEach { it.emit(event) }
+            synchronized(sinks) { sinks.toList() }.forEach { it.emit(event) }
         },
     )
-    private val lkgFile = File(app.filesDir, "runtime/lkg/lkg.json")
-    private val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-    private val safShare = SafSharePrefs.get(app)
-    private val workspaceRecovery = WorkspaceRecoveryMode(prefs.getBoolean(K_WORKSPACE_RECOVERY, false))
-    private val serviceRecovery = RuntimeServiceRecovery(
-        RuntimeServiceRecovery.Snapshot.decode(prefs.getInt(K_SERVICE_RECOVERY, -1)),
-    ) { snapshot ->
-        runCatching {
-            val edit = prefs.edit()
-            if (snapshot == null) edit.remove(K_SERVICE_RECOVERY) else edit.putInt(K_SERVICE_RECOVERY, snapshot.encode())
-            edit.apply()
-            true
-        }.getOrElse {
-            note("[dsh-app] service recovery hint update failed; system recreation disabled")
-            false
-        }
-    }
-
     val manifest: RuntimeManifest by lazy { RuntimeManifest.load(app) }
     private val installer by lazy { RuntimeInstaller(app, manifest, ::note) }
-    private val initialProbe = InitialProbeGate()
-    internal val isInitialProbeReady: Boolean get() = initialProbe.isReady
-    @Volatile private var process: DshProcess? = null
-    @Volatile private var lastLaunch: LaunchDiagnostics? = null
-    /** The start in progress is turning PRoot's fake hard links into real files (see [L2sMigration]). */
-    @Volatile private var tidyingFiles = false
 
     @Volatile var phase: Phase = Phase.NOT_INSTALLED
         private set
     @Volatile private var baseUrl: String? = null
     @Volatile private var token: String? = null
     @Volatile private var error: String? = null
-    @Volatile private var pendingEnv: Map<String, String> = emptyMap()
-    @Volatile private var pendingPhoneStorage = false
-    /** DeskOne 不启用可视回复提示，启动参数固定关闭。 */
-    @Volatile private var pendingVisualReplies = false
-
-    // Safe mode and failure detection. State that must survive the app being killed lives in [prefs].
-    @Volatile private var safeState = SafeState.parse(prefs.getString(K_SAFE_STATE, null))
-    @Volatile private var safeReason: String? = prefs.getString(K_SAFE_REASON, null)
-    @Volatile private var strikes = prefs.getInt(K_STRIKES, 0)
-    /** Latest unexpected exit; the failure card shows it until a later run gets going. */
-    @Volatile private var failure: RunFailure? = readFailure(K_FAILURE)
-
-    /** Latest failure of the main profile (normal mode): what safe mode is there to fix. */
-    @Volatile private var mainFailure: RunFailure? = readFailure(K_MAIN_FAILURE)
-
-    /** Mode of the current (or last) launched process. */
-    @Volatile private var runSafe = false
-    @Volatile private var runGen = 0
-    @Volatile private var stopGen = -1
-    @Volatile private var resetting = false
-    // A phone draft save may stage only within the ready runtime captured by its button press.
-    // Independent of bundled-skill attachment grants; it never borrows their write permission.
-    private val autoRestarts = ArrayDeque<Long>()
-    @Volatile private var readyAt: Long? = null
-    @Volatile private var healthyAt: Long? = null
-
-    /** The main profile as it was when the current normal run booted; becomes the LKG when healthy. */
-    @Volatile private var bootProfile: ProfileSnapshot? = null
-    private val runTail = ArrayDeque<String>()
-    private val networkAccess = NetworkAccess()
-    private val dnsLog = DnsConfigLog()
-
-    /** Start → spawn → listening, logged in one line when DSH comes up. */
-    private val timeline = StartupTimeline.forThisProcess()
-
-    /** The process being started or running is a safe-mode one. */
-    val safeRun: Boolean get() = runSafe
+    @Volatile private var pendingProcess: AgentHostProcess? = null
+    @Volatile private var expectedStop = false
+    private val probed = AtomicBoolean(false)
 
     init {
         worker.execute {
             try {
-                var probedError: String? = null
-                val probedPhase = try {
-                    if (installer.isCurrent()) Phase.INSTALLED else Phase.NOT_INSTALLED
-                } catch (e: Exception) {
-                    probedError = "manifest: ${e.message}"
-                    Phase.ERROR
-                }
+                val current = installer.isCurrent()
+                synchronized(this) { if (phase == Phase.NOT_INSTALLED && error == null) phase = if (current) Phase.INSTALLED else Phase.NOT_INSTALLED }
+            } catch (e: Exception) {
                 synchronized(this) {
-                    if (!initialProbe.isReady && phase == Phase.NOT_INSTALLED && error == null) {
-                        error = probedError
-                        phase = probedPhase
-                    }
+                    if (error == null) { phase = Phase.ERROR; error = "构建产物不可用：${e.message ?: e.javaClass.simpleName}" }
                 }
-            } finally {
-                initialProbe.complete()
-            }
-        }
-        if (safShare.state.rootMaintenanceEnabled) {
-            serviceRecovery.clear()
-            worker.execute {
-                synchronized(this) { safShare.state.beginRootChange() }
-                try {
-                    checkMaintenanceStopped()
-                    safShare.state.confirmRootStopped()
-                } catch (e: Exception) {
-                    note("[dsh-app] root maintenance is waiting for runtime cleanup: ${e.message}")
-                } finally {
-                    safShare.state.endRootChange()
-                    SafSharePrefs.notifyRootsChanged(app)
-                    emitStatus()
-                }
-            }
+            } finally { probed.set(true) }
         }
     }
 
     fun addSink(sink: EventSink) = synchronized(sinks) { sinks += sink }
     fun removeSink(sink: EventSink) = synchronized(sinks) { sinks -= sink }
 
-    internal fun shouldAutoStart(autoStart: Boolean): Boolean {
-        initialProbe.await()
-        return !safShare.state.runtimeBlocked &&
-            LaunchStart.shouldStart(autoStart, phase.wire, safeState.wire, autoSafe(), strikes)
-    }
-
-    internal fun awaitInitialProbe() = initialProbe.await()
-
     fun status(): Map<String, Any?> {
-        initialProbe.await()
-        return statusSnapshot()
-    }
-
-    /** Reads status without blocking on [initialProbe]; safe while holding this controller's monitor. */
-    internal fun statusSnapshot(): Map<String, Any?> {
-        val direct = directEngine()
-        val tawc = tawcEngine()
+        val info = manifest
         return mapOf(
-            "abi" to (runCatching { manifest.abi }.getOrNull() ?: Build.SUPPORTED_ABIS.firstOrNull()),
-            "bundledVersion" to runCatching { manifest.runtimeVersion }.getOrNull(),
-            "installedVersion" to runCatching { installer.installedVersion() }.getOrNull(),
-            "dshVersion" to runCatching { manifest.dshVersion }.getOrNull(),
-            "nodeVersion" to runCatching { manifest.nodeVersion }.getOrNull(),
             "phase" to phase.wire,
             "baseUrl" to baseUrl,
             "token" to token,
             "error" to error,
-            "mode" to if (currentModeSafe()) "safe" else "normal",
-            "safeState" to safeState.wire,
-            "safeReason" to safeReason,
-            "strikes" to strikes,
-            "autoSafe" to autoSafe(),
-            "workspaceRecovery" to workspaceRecovery.enabled,
-            "safShareAvailable" to true,
-            "workspaceShareEnabled" to safShare.state.workspaceEnabled,
-            "rootMaintenanceEnabled" to safShare.state.rootMaintenanceEnabled,
-            "documentsAuthority" to SafSharePrefs.authority(app),
-            "failure" to failure?.toMap(),
-            "mainFailure" to mainFailure?.toMap(),
-            "healthyAt" to healthyAt,
-            "networkBlocked" to networkAccess.isBlocked,
-            "networkBlockedAt" to networkAccess.blockedAt,
-            "directEngineEnabled" to direct.enabled,
-            "directEngineAvailable" to direct.available,
-            "directEngineActive" to (process?.executionMode == "direct"),
-            "directEngineFallbackReason" to lastLaunch?.fallbackReason,
-            "tawcEngineEnabled" to tawc.enabled,
-            "tawcEngineAvailable" to tawc.available,
-            "tawcEngineActive" to (process?.executionMode == "tawcroot"),
-            "tawcRecoveryAvailable" to (failure?.prootCompatibilityFailure == true && !currentModeSafe() &&
-                tawc.saved != true && tawc.available),
-            "currentExecutionMode" to process?.executionMode,
-            "launchSelectedMode" to lastLaunch?.selectedMode,
-            "launchSpawned" to (lastLaunch?.spawned == true),
-            "launchFailureReason" to lastLaunch?.failureReason,
-            "tidyingFiles" to tidyingFiles,
+            "bundledVersion" to info.runtimeVersion,
+            "installedVersion" to runCatching { installer.installedVersion() }.getOrNull(),
+            "agentHostVersion" to info.agentHostVersion,
+            "nodeVersion" to info.nodeVersion,
+            "abi" to info.abi,
+            "recentLogs" to recentLogs(20),
         )
     }
 
-    private fun directEngine() = DirectLaunch.Preference(
-        saved = if (prefs.contains(K_DIRECT_ENGINE)) prefs.getBoolean(K_DIRECT_ENGINE, false) else null,
-        available = directEngineAvailable(),
-        failedRuntime = prefs.getString(K_DIRECT_FAILED, null),
-        runtime = runCatching { manifest.runtimeVersion }.getOrNull(),
-    )
-    private fun tawcEngine(): DirectLaunch.Preference {
-        val available = tawcEngineUnavailable() == null
-        return DirectLaunch.Preference(
-            // On by default where this build can run it, unless Direct was chosen. A start that
-            // never gets DSH up falls back to PRoot for this runtime (K_TAWC_FAILED).
-            saved = if (prefs.contains(K_TAWC_ENGINE)) prefs.getBoolean(K_TAWC_ENGINE, false)
-                else available && !prefs.getBoolean(K_DIRECT_ENGINE, false),
-            available = available,
-            failedRuntime = prefs.getString(K_TAWC_FAILED, null),
-            runtime = runCatching { manifest.runtimeVersion }.getOrNull(),
-        )
+    private fun emitStatus() {
+        val event = mapOf("type" to "status", "status" to runCatching { status() }.getOrNull())
+        if (event["status"] == null) return
+        synchronized(sinks) { sinks.toList() }.forEach { it.emit(event) }
     }
-    private fun tawcEngineUnavailable(): String? =
-        TawcrootLaunch.unavailable(app.applicationInfo.nativeLibraryDir, android.os.Build.VERSION.SDK_INT)
 
-    private fun directEngineAvailable(): Boolean = runCatching {
-        manifest.raw.optJSONObject("directEngine")?.optInt("schema") == 2
-    }.getOrDefault(false)
+    private fun emitProgress(done: Long, total: Long) {
+        val event = mapOf("type" to "progress", "done" to done, "total" to total)
+        synchronized(sinks) { sinks.toList() }.forEach { it.emit(event) }
+    }
 
-    /**
-     * An App-local option, on by default; a running process never changes its execution world.
-     * Any explicit choice also forgets an earlier failed Direct launch, so turning it on tries again.
-     */
-    @Synchronized fun setDirectEngine(enabled: Boolean) {
-        check(process == null && phase !in setOf(Phase.STARTING, Phase.RUNNING, Phase.STOPPING, Phase.INSTALLING) && !resetting) { "stop the engine before changing its launch method" }
-        check(!enabled || directEngineAvailable()) { "this bundled runtime does not support direct launch" }
-        val edit = prefs.edit().putBoolean(K_DIRECT_ENGINE, enabled).remove(K_DIRECT_FAILED)
-        if (enabled) edit.putBoolean(K_TAWC_ENGINE, false)
-        edit.apply()
+    fun install(dropKept: Boolean = false, onDone: (Throwable?) -> Unit) {
+        synchronized(this) {
+            if (phase == Phase.INSTALLING) { onDone(null); return }
+            if (phase == Phase.STARTING || phase == Phase.RUNNING) { onDone(IllegalStateException("请先停止 Agent 主机")); return }
+            phase = Phase.INSTALLING
+            error = null
+        }
         emitStatus()
-    }
-
-    /**
-     * The tawcroot launch, on by default; same rules as [setDirectEngine]. Only one
-     * of the two is on at a time. Turning it on forgets an earlier failed tawcroot start.
-     */
-    @Synchronized fun setTawcEngine(enabled: Boolean) {
-        check(process == null && phase !in setOf(Phase.STARTING, Phase.RUNNING, Phase.STOPPING, Phase.INSTALLING) && !resetting) { "stop the engine before changing its launch method" }
-        check(!enabled || tawcEngineUnavailable() == null) { "this build does not include tawcroot" }
-        val edit = prefs.edit().putBoolean(K_TAWC_ENGINE, enabled).remove(K_TAWC_FAILED)
-        if (enabled) edit.putBoolean(K_DIRECT_ENGINE, false)
-        edit.apply()
-        emitStatus()
-    }
-
-    /** Selects a separate workspace index for the next launch; never opens either index here. */
-    fun setWorkspaceRecovery(enabled: Boolean, onDone: (Throwable?) -> Unit) {
         worker.execute {
             try {
-                try {
-                    checkRecoveryWrite(mainProfileOnly = false)
-                } catch (e: Exception) {
-                    // A failed observation is not proof that the old writer has stopped.
-                    throw if (e is RuntimeNotStoppedException) e
-                    else RuntimeNotStoppedException().apply { initCause(e) }
+                if (!installer.isCurrent()) {
+                    installer.install(dropKept) { done, total -> emitProgress(done, total) }
                 }
-                workspaceRecovery.set(enabled) { next ->
-                    prefs.edit().putBoolean(K_WORKSPACE_RECOVERY, next).commit()
+                synchronized(this) { phase = Phase.INSTALLED; error = null }
+                emitStatus()
+                main.post { onDone(null) }
+            } catch (e: Throwable) {
+                synchronized(this) { phase = Phase.ERROR; error = "解包失败：${e.message ?: e.javaClass.simpleName}" }
+                note("[deskone-host] install failed: ${e.message}")
+                emitStatus()
+                main.post { onDone(e) }
+            }
+        }
+    }
+
+    /** 启动 agent-host；所有启动方式统一走 PRoot + manifest.launch.argv。 */
+    fun start(onDone: (Throwable?) -> Unit = {}) {
+        synchronized(this) {
+            if (phase == Phase.STARTING || phase == Phase.RUNNING) { onDone(null); return }
+            if (phase == Phase.INSTALLING) { onDone(IllegalStateException("运行环境还在解包")); return }
+            phase = Phase.STARTING
+            error = null
+            baseUrl = null
+            token = null
+            expectedStop = false
+        }
+        emitStatus()
+        AgentHostService.begin(app)
+        worker.execute {
+            try {
+                val info = manifest
+                check(installer.isCurrent()) { "运行环境尚未安装" }
+                val process = AgentHostProcess(app, info, installer.rootfs, this)
+                pendingProcess = process
+                process.start()
+                main.post { onDone(null) }
+            } catch (e: Throwable) {
+                fail("启动失败：${e.message ?: e.javaClass.simpleName}")
+                main.post { onDone(e) }
+            }
+        }
+    }
+
+    fun stop() {
+        val process = pendingProcess ?: run {
+            if (phase == Phase.RUNNING || phase == Phase.STARTING) { phase = Phase.INSTALLED; emitStatus() }
+            return
+        }
+        expectedStop = true
+        phase = Phase.STOPPING
+        emitStatus()
+        worker.execute { process.stop(expected = true) }
+    }
+
+    fun reset(keep: Set<ResetKeep> = emptySet(), onDone: (Throwable?) -> Unit) {
+        stop()
+        worker.execute {
+            try {
+                synchronized(this) { phase = Phase.STOPPING }
+                pendingProcess?.stop(expected = true)
+                if (!(pendingProcess?.awaitExit(10_000) ?: true)) error("旧进程没有退出")
+                runtimeLogs.pauseDisk()
+                installer.reset(keep.flatMap { it.paths })
+                runtimeLogs.resumeDisk()
+                synchronized(this) {
+                    pendingProcess = null
+                    phase = Phase.NOT_INSTALLED
+                    error = null
+                    baseUrl = null
+                    token = null
                 }
                 emitStatus()
                 main.post { onDone(null) }
             } catch (e: Throwable) {
+                synchronized(this) { phase = Phase.ERROR; error = "重置失败：${e.message}" }
+                emitStatus()
                 main.post { onDone(e) }
             }
         }
     }
 
-    fun setWorkspaceShare(enabled: Boolean, onDone: (Throwable?) -> Unit) {
-        val closing = if (enabled) null else safShare.state.requestClose("workspace")
-        try {
-            worker.execute {
-                val error = try {
-                    safShare.setWorkspace(enabled)
-                    null
-                } catch (e: Throwable) { e }
-                finally { closing?.close() }
-                val publishError = runCatching { emitStatus() }.exceptionOrNull()
-                main.post { onDone(error ?: publishError) }
-            }
-        } catch (error: Throwable) {
-            closing?.close()
-            main.post { onDone(error) }
-        }
-    }
+    fun recentLogs(lines: Int = 200): List<String> = runtimeLogs.recent(lines)
 
-    fun setRootMaintenance(enabled: Boolean, onDone: (Throwable?) -> Unit) {
-        val closing = if (enabled) null else safShare.state.requestClose("rootfs")
-        try {
-            worker.execute {
-                val error = try {
-                    // Do not hold the controller monitor during the UID sweep or preference IO.
-                    // The barrier refuses starts until the checked state has been committed.
-                    synchronized(this) { safShare.state.beginRootChange() }
-                    try {
-                        safShare.setRootMaintenance(enabled,
-                            checkStopped = ::checkMaintenanceStopped,
-                            onEnabled = { synchronized(this) { serviceRecovery.clear() } },
-                        )
-                    } finally { safShare.state.endRootChange() }
-                    null
-                } catch (e: Throwable) { e }
-                finally { closing?.close() }
-                val publishError = runCatching {
-                    SafSharePrefs.notifyRootsChanged(app)
-                    emitStatus()
-                }.exceptionOrNull()
-                main.post { onDone(error ?: publishError) }
-            }
-        } catch (error: Throwable) {
-            closing?.close()
-            main.post { onDone(error) }
-        }
-    }
+    fun note(line: String) = runtimeLogs.accept(line, "system")
 
-    @Synchronized fun isRootfsSafeForMaintenance(): Boolean =
-        safShare.state.rootMaintenanceReady && maintenanceStopped()
-
-    internal fun rootMaintenanceBlocksRuntime(): Boolean = safShare.state.runtimeBlocked
-
-    private fun maintenanceStopped(): Boolean = process == null && !resetting && phase !in setOf(
-        Phase.STARTING, Phase.RUNNING, Phase.STOPPING, Phase.INSTALLING,
-    )
-
-    private fun checkMaintenanceStopped() {
-        try {
-            checkRecoveryWrite(mainProfileOnly = false)
-            synchronized(this) {
-                if (!maintenanceStopped()) throw RuntimeNotStoppedException()
-            }
-        } catch (e: Exception) {
-            throw if (e is RuntimeNotStoppedException) e
-            else RuntimeNotStoppedException().apply { initCause(e) }
-        }
-    }
-
-    /** While a process is up: its mode; otherwise the mode the next start will use. */
-    private fun currentModeSafe(): Boolean {
-        val active = process != null || phase == Phase.STARTING || phase == Phase.RUNNING || phase == Phase.STOPPING
-        return if (active) runSafe else safeState == SafeState.ON
-    }
-
-    /** [dropKept]: give up what a reset kept but cannot be put back (see [KeepFailed]). */
-    @Synchronized fun install(dropKept: Boolean = false, onDone: (Throwable?) -> Unit) {
-        if (safShare.state.runtimeBlocked) return onDone(RootMaintenanceActiveException())
-        if (phase == Phase.INSTALLING) return onDone(null)
-        val current = runCatching { installer.isCurrent() }.getOrElse { return onDone(it) }
-        if (current && phase != Phase.ERROR && !resetting) {
-            if (phase == Phase.NOT_INSTALLED) setPhase(Phase.INSTALLED)
-            return onDone(null)
-        }
-        if (process != null || resetting || phase in setOf(Phase.STARTING, Phase.RUNNING, Phase.STOPPING)) {
-            return onDone(RuntimeUpgradeBlocked("running"))
-        }
-        setPhase(Phase.INSTALLING)
-        worker.execute {
-            try {
-                log("[dsh-app] unpacking runtime ${manifest.runtimeVersion} (${manifest.abi})", "system")
-                val started = System.currentTimeMillis()
-                if (installer.rootfs.exists() &&
-                    !DshProcess(app, manifest, installer.rootfs, this).killStrays()) {
-                    throw RuntimeUpgradeBlocked("running")
-                }
-                if (dropKept) log("[dsh-app] installing without what could not be kept", "system")
-                safShare.withRootMutation {
-                    installer.install(dropKept) { done, total ->
-                        emit(mapOf("type" to "progress", "step" to "extract", "done" to done, "total" to total))
-                    }
-                }
-                log("[dsh-app] runtime ready in ${(System.currentTimeMillis() - started) / 1000}s", "system")
-                error = null
-                // A new runtime may well fix what failed before.
-                strikes = 0
-                failure = null
-                prefs.edit().putInt(K_STRIKES, 0).remove(K_FAILURE).apply()
-                setPhase(Phase.INSTALLED)
-                main.post { onDone(null) }
-            } catch (e: Throwable) {
-                error = "install failed: ${e.message}"
-                log("[dsh-app] ${error}", "system")
-                setPhase(Phase.ERROR)
-                main.post { onDone(e) }
-            }
-        }
-    }
-
-    /**
-     * Starts the foreground service, which calls [startProcess]. [mode] is "safe", "normal"
-     * (leaving safe mode starts a two-minute trial) or null to keep the current mode.
-     */
-    @Synchronized fun start(
-        env: Map<String, String>,
-        phoneStorage: Boolean = false,
-        mode: String? = null,
-        visualReplies: Boolean = false,
-    ) {
-        safShare.state.requireRuntimeAvailable()
-        // DeskOne 不启用手机文件授权和可视回复提示，忽略外部传入值。
-        pendingPhoneStorage = false
-        pendingVisualReplies = false
-        if (phase == Phase.RUNNING || phase == Phase.STARTING) {
-            serviceRecovery.request(RuntimeServiceRecovery.Snapshot(false, false), pendingEnv.isNotEmpty(), newStart = false)
-            return
-        }
-        pendingEnv = env.toMap()
-        serviceRecovery.request(RuntimeServiceRecovery.Snapshot(false, false), pendingEnv.isNotEmpty())
-        if (pendingEnv.isNotEmpty()) note("[dsh-app] temporary launch environment; system service recreation disabled")
-        val next = SafePolicy.onStartRequest(safeState, mode)
-        if (next != safeState) {
-            setSafeState(next, if (next == SafeState.ON) SafePolicy.REASON_MANUAL else safeReason)
-        }
-        val intent = Intent(app, DshService::class.java).setAction(DshService.ACTION_START)
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) app.startForegroundService(intent) else app.startService(intent)
-        } catch (e: Exception) {
-            serviceRecovery.clear()
-            throw e
-        }
-    }
-
-    @Synchronized internal fun prepareServiceStart(recreated: Boolean): Boolean {
-        if (safShare.state.runtimeBlocked) return false
-        if (resetting || phase == Phase.INSTALLING || phase == Phase.STOPPING) return false
-        val options = serviceRecovery.optionsForStart(recreated) ?: run {
-            if (recreated) note("[dsh-app] service recreation skipped: no recoverable launch options")
-            return false
-        }
-        pendingPhoneStorage = false
-        pendingVisualReplies = false
-        return true
-    }
-
-    internal fun canRecreateService(): Boolean = !safShare.state.runtimeBlocked && serviceRecovery.canRecreate && !resetting &&
-        phase in setOf(Phase.STARTING, Phase.RUNNING)
-
-    @Synchronized internal fun clearServiceRecovery() = serviceRecovery.clear()
-
-    /**
-     * Writes the app's diagnostics snapshot where the engine's agent can read it
-     * (`$DSH_HOME/dsh-app/diagnostics.md`). A few KB on the platform thread, after the
-     * engine came up or when the person asks from 设置 → 诊断. Null when the runtime is
-     * not installed or the write failed.
-     */
-    @Synchronized fun publishDiagnostics(markdown: String, manual: Boolean = false, collectedAt: Any? = null, sections: Any? = null): Map<String, Any?>? = try {
-        if (safShare.state.runtimeBlocked || !installer.isCurrent()) null
-        else {
-            val file = GuestSetup.writeDiagnostics(installer.rootfs, markdown, safe = currentModeSafe(), manual = manual)
-            mapOf("path" to file.absolutePath, "bytes" to file.length())
-        }
-    } catch (_: Exception) {
-        null
-    }
-
-    fun stop() {
-        synchronized(this) { serviceRecovery.clear() }
-        val intent = Intent(app, DshService::class.java).setAction(DshService.ACTION_STOP)
-        app.startService(intent)
-    }
-
-    @Synchronized internal fun startProcess(): Boolean {
-        if (safShare.state.runtimeBlocked) return false
-        if (process != null || phase == Phase.INSTALLING || phase == Phase.STOPPING) return true
-        serviceRecovery.beginRun()
-        lastLaunch = null
-        val problem = try {
-            if (installer.isCurrent()) null else "runtime not installed"
-        } catch (e: Exception) {
-            "runtime check failed: ${e.message}"
-        }
-        if (problem != null) {
-            error = problem
-            setPhase(Phase.ERROR)
-            DshService.stopSelfIfRunning(app, runGen, serviceRecovery.runStopOwner)
-            return false
-        }
-        baseUrl = null
-        token = null
-        error = null
-        val safe = safeState == SafeState.ON
-        runSafe = safe
-        val gen = ++runGen
-        readyAt = null
-        healthyAt = null
-        synchronized(runTail) { runTail.clear() }
-        setPhase(Phase.STARTING)
-        timeline.requested()
-        worker.execute {
-            var launched: DshProcess? = null
-            try {
-                try {
-                    installer.cleanupCommittedUpgrade()
-                } catch (e: Exception) {
-                    // The new engine is ready; a later start can retry only the retired payload.
-                    log("[dsh-app] completed engine cleanup failed: ${e.message}", "system")
-                }
-                noteDns(GuestSetup.writeResolvConf(app, installer.rootfs), DnsConfigSource.START)
-                val storage = pendingPhoneStorage && PhoneStorage.isGranted(app) && PhoneStorage.binds().isNotEmpty()
-                PhoneStorage.syncShortcut(installer.rootfs, storage)
-                // Phone control: bridge up and guest files written before DSH starts; off in safe mode.
-                val phone = PhoneControl.get(app).prepareLaunch(installer.rootfs, safe) { log(it, "system") }
-                val authOverlay = !safe && AppAuthGuest.writeFiles(app, installer.rootfs)
-                if (!safe && !authOverlay) {
-                    log("[dsh-app] subscription sign-in overlay not written; ChatGPT / Claude sign-in is unavailable", "system")
-                }
-                if (pendingPhoneStorage && !storage) log("[dsh-app] phone storage requested but permission not granted", "system")
-                val env = LinkedHashMap<String, String>()
-                env["TZ"] = java.util.TimeZone.getDefault().id
-                env.putAll(pendingEnv)
-                workspaceRecovery.applyEnvironment(env)
-                PerformancePolicy.applyEngineEnvironment(app, env, manifest.launchArgv, manifest.launchEnv)
-                if (safe) {
-                    SafeMode.prepare(installer.rootfs, briefing())
-                    env.putAll(SafeMode.GUEST_ENV)
-                    bootProfile = null
-                    log("[dsh-app] safe mode: booting profile ${SafeMode.PROFILE} rebuilt from the web template, plugins off", "system")
-                } else {
-                    val migrated = ProfilePatchMigration.migrate(installer.rootfs)
-                    if (migrated.isNotEmpty()) {
-                        log("[dsh-app] migrated deprecated DSH 0.3 config key(s): ${migrated.joinToString(", ")}", "system")
-                    }
-                    bootProfile = try {
-                        LastKnownGood.read(installer.rootfs)
-                    } catch (_: Exception) {
-                        null
-                    }
-                }
-                // startProcess advances runGen under this same monitor. Publish only while
-                // this queued launch still owns that generation; once published, its non-null
-                // process prevents another start from advancing the generation underneath it.
-                val p = synchronized(this@RuntimeController) {
-                    if (stopGen >= gen || gen != runGen) null
-                    else DshProcess(
-                        app, manifest, installer.rootfs,
-                        object : DshProcess.Listener by this@RuntimeController {
-                            override fun onLog(line: String, stream: String, storageLine: String) {
-                                if (stream != "system") {
-                                    synchronized(runTail) {
-                                        if (gen == runGen) {
-                                            runTail.addLast(storageLine)
-                                            while (runTail.size > CrashClassifier.TAIL_LINES) runTail.removeFirst()
-                                        }
-                                    }
-                                }
-                                this@RuntimeController.onLog(line, stream, storageLine)
-                            }
-                        },
-                    ).also {
-                        launched = it
-                        lastLaunch = it.launchDiagnostics
-                        process = it
-                    }
-                } ?: run {
-                    PhoneControl.peek()?.onEngineStopped()
-                    return@execute
-                }
-                timeline.spawned()
-                val direct = directEngine()
-                val tawc = tawcEngine()
-                p.start(env, if (storage) PhoneStorage.binds() else emptyList(), safe, phone, direct.requested, direct.failed, authOverlay,
-                    tawcEngine = tawc.saved == true, tawcFailed = tawc.failed)
-                if (phone) PhoneControl.get(app).launched(p.phoneMounted)
-            } catch (e: Throwable) {
-                // Keep ownership while the old UID sweep runs, including a
-                // failure after spawning but before the waiter was allocated.
-                launched?.launchDiagnostics?.failed("startFailed")
-                launched?.let { p -> p.failStart(e.message ?: e.javaClass.simpleName); p.awaitExit() }
-                synchronized(this) {
-                    if (gen != runGen) return@execute
-                    process = null
-                    PhoneControl.peek()?.onEngineStopped()
-                    val failedProcess = launched
-                    if (failedProcess != null &&
-                        SafePolicy.tawcStartExceptionFailed(e, failedProcess.tawc, failedProcess.tawcLaunchAttempted) &&
-                        stopGen < gen && !resetting) {
-                        // A tawcroot start that threw: the same fallback as onExit's, unless
-                        // onExit (through awaitExit) already took it.
-                        val runtime = manifest.runtimeVersion
-                        if (prefs.getString(K_TAWC_FAILED, null) != runtime) {
-                            prefs.edit().putString(K_TAWC_FAILED, runtime).apply()
-                            log("[dsh-app] tawcroot launch failed (${e.message ?: e.javaClass.simpleName}); starting again with compatible launch", "system")
-                            error = null
-                            setPhase(Phase.STARTING)
-                            restartNow("with compatible launch")
-                        }
-                        return@execute
-                    }
-                    val startupError = launched?.startupError
-                    if (startupError == null && stopGen >= gen) {
-                        // A cancelled preparation can throw before a waiter exists.
-                        if (!resetting && phase == Phase.STOPPING) setPhase(Phase.INSTALLED)
-                        return@execute
-                    }
-                    publishStartupFailure(startupError ?: e.message ?: e.javaClass.simpleName, ownerReleased = true)
-                    log("[dsh-app] $error", "system")
-                    if (!resetting) DshService.stopSelfIfRunning(app, gen, serviceRecovery.runStopOwner)
-                }
-            }
-        }
-        return true
-    }
-
-    @Synchronized internal fun stopProcess(expectedGeneration: Int? = null, expectedOwner: String? = null): Boolean {
-        // An automatic stop can arrive after a new request but before its START is consumed.
-        // Check under the same monitor that accepts starts and advances runGen.
-        if (!RuntimeServiceRecovery.acceptsStop(expectedGeneration, runGen, expectedOwner, serviceRecovery.stopOwner)) return false
-        if (phase == Phase.INSTALLING) return false
-        LaunchStart.cancelPending()
-        serviceRecovery.clear()
-        stopGen = runGen
-        val p = process
-        if (p == null) {
-            if (phase == Phase.STARTING) {
-                // The launch is still queued on the worker: finish the stop behind it.
-                setPhase(Phase.STOPPING)
-                worker.execute {
-                    val launched = process
-                    if (launched != null) launched.stop() else if (!resetting && phase == Phase.STOPPING) setPhase(Phase.INSTALLED)
-                }
-            } else if (!resetting && phase != Phase.NOT_INSTALLED && phase != Phase.ERROR) {
-                // Keep ERROR: the service's own stop after a crash must not hide the failure.
-                setPhase(Phase.INSTALLED)
-            }
-            return true
-        }
-        setPhase(Phase.STOPPING)
-        p.stop()
-        return true
-    }
-
-    /** The default network changed: point the guest's resolv.conf at its DNS. */
-    internal fun refreshDns(watch: NetworkAccess.Watch, properties: LinkProperties) {
-        val gen = runGen
-        val servers = GuestSetup.pickDns(properties.dnsServers)
-        worker.execute {
-            if (phase == Phase.RUNNING || phase == Phase.STARTING) {
-                // Check ownership where this queued write executes, not only in the callback.
-                // If a stop/start follows this check, its startup DNS write is later on this worker.
-                if (gen != runGen || stopGen >= gen || !networkAccess.isCurrent(watch)) return@execute
-                noteDns(GuestSetup.writeResolvConf(installer.rootfs, servers), DnsConfigSource.NETWORK)
-            }
-        }
-    }
-
-    private fun noteDns(report: DnsConfigReport, source: DnsConfigSource) {
-        dnsLog.line(report, source, System.currentTimeMillis(), SystemClock.elapsedRealtime())?.let { log(it, "system") }
-    }
-
-    /** The system blocked or restored this app's network (DshService's default network callback). */
-    internal fun onNetworkBlocked(watch: NetworkAccess.Watch, blocked: Boolean, inForeground: Boolean) {
-        val line = networkAccess.onBlocked(watch, blocked, inForeground) ?: return
-        log(line, "system")
-        emitStatus()
-    }
-
-    internal fun onNetworkWatchStarted() = networkAccess.startWatch()
-
-    /** Retire only this registration; a late old service must not reset its replacement. */
-    internal fun onNetworkWatchStopped(watch: NetworkAccess.Watch) = networkAccess.reset(watch)
-
-    /** A line of the app's own into the runtime log. */
-    internal fun note(line: String) = log(line, "system")
-
-    /**
-     * Stops DSH and waits for it to exit, then deletes the runtime with everything in /root except
-     * [keep], which the next install puts back.
-     */
-    @Synchronized fun reset(keep: Set<ResetKeep> = emptySet(), onDone: (Throwable?) -> Unit) {
-        if (safShare.state.runtimeBlocked) return onDone(RootMaintenanceActiveException())
-        serviceRecovery.clear()
-        stopGen = runGen
-        resetting = true
-        setPhase(Phase.STOPPING)
-        worker.execute {
-            try {
-                process?.let { p ->
-                    p.stop()
-                    check(p.awaitExit(15_000)) { "runtime stop incomplete; retry reset after cleanup" }
-                }
-                // A finished waiter may have reported incomplete cleanup. Captured identities
-                // outlive its launcher; do not retire their rootfs while any still remain.
-                val cleanup = DshProcess(app, manifest, installer.rootfs, this).reapStrays()
-                check(cleanup.complete) { "runtime stop incomplete; retry reset after cleanup" }
-                lastLaunch = null
-                try {
-                    check(runtimeLogs.pauseDisk()) { "log reset pause timed out" }
-                    safShare.withRootMutation { installer.reset(keep.flatMap { it.paths }) }
-                } finally {
-                    runtimeLogs.resumeDisk()
-                }
-                if (keep.isNotEmpty()) log("[dsh-app] reset keeps ${keep.joinToString { it.wire }}", "system")
-                // The runtime is gone. Its safe-mode and failure record goes with it, in
-                // memory first: the edit below drops the same keys from the preference
-                // cache even when its commit, or the rollback's, fails.
-                synchronized(this) {
-                    // A fresh start: even kept plugins get a clean slate (auto safe mode still guards it).
-                    strikes = 0
-                    failure = null
-                    mainFailure = null
-                    safeState = SafeState.OFF
-                    safeReason = null
-                }
-                workspaceRecovery.set(false) { next ->
-                    val edit = prefs.edit().remove(K_SAFE_STATE).remove(K_SAFE_REASON).remove(K_STRIKES).remove(K_FAILURE)
-                        .remove(K_MAIN_FAILURE).remove(K_MOVED)
-                    if (next) edit.putBoolean(K_WORKSPACE_RECOVERY, true) else edit.remove(K_WORKSPACE_RECOVERY)
-                    edit.commit()
-                }
-                synchronized(this) {
-                    baseUrl = null
-                    token = null
-                    error = null
-                    resetting = false
-                    setPhase(Phase.NOT_INSTALLED)
-                }
-                main.post { onDone(null) }
-            } catch (e: Throwable) {
-                log("[dsh-app] reset failed: ${e.message}", "system")
-                // Still stopping while the old process hasn't exited (its exit report moves the
-                // phase on); otherwise the runtime is either still whole or gone.
-                val installed = runCatching { installer.isCurrent() }.getOrDefault(false)
-                synchronized(this) {
-                    resetting = false
-                    setPhase(when {
-                        process != null -> Phase.STOPPING
-                        installed -> Phase.INSTALLED
-                        else -> Phase.NOT_INSTALLED
-                    })
-                }
-                main.post { onDone(e) }
-            }
-        }
-    }
-
-    fun recentLogs(lines: Int): List<String> = runtimeLogs.recent(lines)
-    fun logSnapshot(lines: Int): Map<String, Any?> = runtimeLogs.snapshot(lines).toMap()
-
-    // ── Safe mode / last known good (called by RuntimePlugin) ───────────────────────
-
-    fun autoSafe(): Boolean = prefs.getBoolean(K_AUTO_SAFE, true)
-
-    fun setAutoSafe(enabled: Boolean) {
-        prefs.edit().putBoolean(K_AUTO_SAFE, enabled).apply()
-        emitStatus()
-    }
-
-    /** Hides the failure card; the strike count stays. */
-    fun clearFailure() {
-        failure = null
-        prefs.edit().remove(K_FAILURE).apply()
-        emitStatus()
-    }
-
-    /** Output around the failure on the card, else around the main profile's last failure (tokens masked). */
-    fun failureLog(): List<String> {
-        val name = when {
-            failure != null -> LATEST_FAILURE_LOG
-            mainFailure != null -> MAIN_FAILURE_LOG
-            else -> return emptyList()
-        }
-        return try {
-            File(logDir, name).readLines()
-        } catch (_: Exception) {
-            emptyList()
-        }
-    }
-
-    /** What [restoreLastKnownGood] would change: `{available, at, disable, enable, changed, patchChanged, empty}`. */
-    fun lastKnownGoodStatus(onDone: (Map<String, Any?>) -> Unit) {
-        worker.execute {
-            val result: Map<String, Any?> = try {
-                val lkg = LastKnownGood.load(lkgFile)
-                val current = LastKnownGood.read(installer.rootfs)
-                if (lkg == null || current == null) {
-                    mapOf("available" to false, "at" to lkg?.at)
-                } else {
-                    LkgPlan.of(lkg.snapshot, current).toMap() + mapOf("available" to true, "at" to lkg.at)
-                }
-            } catch (e: Exception) {
-                mapOf("available" to false, "error" to e.message)
-            }
-            main.post { onDone(result) }
-        }
-    }
-
-    /** Puts the main profile's bundle list and settings layer back to the last good run's. */
-    fun restoreLastKnownGood(onDone: (Map<String, Any?>?, Throwable?) -> Unit) {
-        worker.execute {
-            try {
-                safShare.state.requireRuntimeAvailable()
-                checkRecoveryWrite(mainProfileOnly = true)
-                val lkg = LastKnownGood.load(lkgFile) ?: throw IllegalStateException(AppStrings.get(app, R.string.safe_no_good_config))
-                val plan = LastKnownGood.restore(installer.rootfs, lkg.snapshot, SafeMode.stamp(),
-                    AppStrings.get(app, R.string.safe_config_missing), AppStrings.get(app, R.string.safe_config_busy))
-                log(
-                    "[dsh-app] restored the last good plugin set from ${SafeMode.formatTime(lkg.at)}: " +
-                        "disabled ${plan.disable}, enabled ${plan.enable}, settings layer ${if (plan.patchChanged) "restored" else "unchanged"}",
-                    "system",
-                )
-                main.post { onDone(plan.toMap(), null) }
-            } catch (e: Throwable) {
-                log("[dsh-app] restoring the last good plugin set failed: ${e.message}", "system")
-                main.post { onDone(null, e) }
-            }
-        }
-    }
-
-    /** Currently enabled third-party bundles in profile `web` (read-only preview). */
-    fun thirdPartyPlugins(onDone: (List<String>) -> Unit) {
-        worker.execute {
-            val names = try {
-                LastKnownGood.readThirdPartyBundles(installer.rootfs)
-            } catch (_: Exception) {
-                emptyList()
-            }
-            main.post { onDone(names) }
-        }
-    }
-
-    /** Disables enabled third-party bundles in profile `web` without uninstalling packages. */
-    fun disableThirdPartyPlugins(onDone: (List<String>?, Throwable?) -> Unit) {
-        worker.execute {
-            try {
-                safShare.state.requireRuntimeAvailable()
-                checkRecoveryWrite(mainProfileOnly = true)
-                val disabled = LastKnownGood.disableThirdPartyBundles(
-                    installer.rootfs,
-                    AppStrings.get(app, R.string.safe_config_missing),
-                    AppStrings.get(app, R.string.safe_config_busy),
-                )
-                if (disabled.isNotEmpty()) {
-                    log("[dsh-app] disabled third-party plugin(s) for recovery: ${disabled.joinToString(", ")}", "system")
-                }
-                main.post { onDone(disabled, null) }
-            } catch (e: Throwable) {
-                log("[dsh-app] disabling third-party plugins failed: ${e.message}", "system")
-                main.post { onDone(null, e) }
-            }
-        }
-    }
-
-    /** Home-level files that would also break the safe profile. */
-    fun safePreflight(onDone: (List<Map<String, Any?>>) -> Unit) {
-        worker.execute {
-            val hazards = try {
-                SafeMode.preflight(installer.rootfs, AppStrings.get(app, R.string.safe_patch_hazard)) { names ->
-                    val lang = AppStrings.context(app).resources.configuration.locales[0].language
-                    val sep = if (lang == "zh" || lang == "ja") "、" else ", "
-                    AppStrings.get(app, R.string.safe_env_hazard, names.joinToString(sep))
-                }.map { it.toMap() }
-            } catch (_: Exception) {
-                emptyList()
-            }
-            main.post { onDone(hazards) }
-        }
-    }
-
-    /** Renames the given preflight files to `.off-<time>`; the briefing tells the agent about it. */
-    fun moveAside(paths: List<String>, onDone: (List<Map<String, Any?>>?, Throwable?) -> Unit) {
-        worker.execute {
-            try {
-                safShare.state.requireRuntimeAvailable()
-                checkRecoveryWrite(mainProfileOnly = false)
-                val outcome = SafeMode.moveAside(installer.rootfs, paths, SafeMode.stamp())
-                val moved = outcome.moved
-                if (moved.isNotEmpty()) {
-                    val record = JSONArray(movedAside() + moved.map { (from, to) -> "$from → $to" })
-                    prefs.edit().putString(K_MOVED, record.toString()).apply()
-                    moved.forEach { (from, to) -> log("[dsh-app] moved $from aside to $to", "system") }
-                }
-                outcome.failure?.let { throw it }
-                main.post { onDone(moved.map { (from, to) -> mapOf("from" to from, "to" to to) }, null) }
-            } catch (e: Throwable) {
-                main.post { onDone(null, e) }
-            }
-        }
-    }
-
-    /** Worker-only: another physical launch or disk action cannot interleave with the write. */
-    private fun checkRecoveryWrite(mainProfileOnly: Boolean) {
-        val state = synchronized(this) {
-            RuntimeRecoveryGate.State(phase, process != null, runSafe, resetting)
-        }
-        RuntimeRecoveryGate.check(state, mainProfileOnly) {
-            // onExit can follow an incomplete sweep; inspect the shared captured identities again.
-            DshProcess(app, manifest, installer.rootfs, this).killStrays()
-        }
-    }
-
-    private fun movedAside(): List<String> = try {
-        val array = JSONArray(prefs.getString(K_MOVED, null) ?: "[]")
-        List(array.length()) { array.getString(it) }
-    } catch (_: Exception) {
-        emptyList()
-    }
-
-    private fun briefing(): SafeMode.Briefing {
-        val lkg = LastKnownGood.load(lkgFile)
-        val log = try {
-            File(logDir, MAIN_FAILURE_LOG).readLines()
-        } catch (_: Exception) {
-            emptyList()
-        }
-        val mainFailure = mainFailure
-        return SafeMode.Briefing(
-            failure = mainFailure,
-            reason = safeReason,
-            moved = movedAside(),
-            lkgAt = lkg?.at,
-            lkgBundles = lkg?.snapshot?.bundles ?: emptyList(),
-            lkgVersions = lkg?.snapshot?.versions ?: emptyMap(),
-            failureLog = if (mainFailure == null) emptyList() else log,
-        )
-    }
-
-    private fun setSafeState(next: SafeState, reason: String?) {
-        safeState = next
-        safeReason = if (next == SafeState.OFF) null else reason
-        val edit = prefs.edit().putString(K_SAFE_STATE, next.wire).putString(K_SAFE_REASON, safeReason)
-        if (next == SafeState.OFF) edit.remove(K_MOVED)
-        edit.apply()
-    }
-
-    /** Called two minutes after the login line if the same run is still up. */
-    private fun onHealthy() {
-        healthyAt = null
-        if (runSafe) return
-        val recovered = safeState == SafeState.PROBATION
-        strikes = 0
-        failure = null
-        mainFailure = null
-        prefs.edit().putInt(K_STRIKES, 0).remove(K_FAILURE).remove(K_MAIN_FAILURE).apply()
-        if (safeState != SafeState.OFF) setSafeState(SafeState.OFF, null)
-        val booted = bootProfile
-        worker.execute {
-            try {
-                if (LastKnownGood.pinBooted(booted) { LastKnownGood.save(lkgFile, it, System.currentTimeMillis()) }) {
-                    log("[dsh-app] DSH has been up for 2 minutes; recorded its plugin set as the last good one", "system")
-                }
-            } catch (e: Exception) {
-                log("[dsh-app] could not record the last good plugin set: ${e.message}", "system")
-            }
-        }
-        if (recovered) notice(AppStrings.get(app, R.string.safe_normal_recovered))
-        emitStatus()
-    }
-
-    /** Bundles enabled or upgraded since the last good run: the first suspects of a new failure. */
-    private fun recentChanges(): List<String> = try {
-        val lkg = LastKnownGood.load(lkgFile)
-        val current = bootProfile ?: LastKnownGood.read(installer.rootfs)
-        if (lkg == null || current == null) {
-            emptyList()
-        } else {
-            val plan = LkgPlan.of(lkg.snapshot, current)
-            (plan.disable + plan.changed).distinct()
-        }
-    } catch (_: Exception) {
-        emptyList()
-    }
-
-    private fun recordFailure(f: RunFailure, tail: List<String>) {
-        // A later kill from outside says nothing about the profile: keep the plugin failure it followed.
-        val main = !f.safeMode && (f.kind != FailureKind.KILLED || mainFailure == null)
-        File(logDir, LATEST_FAILURE_LOG).delete()
-        if (main) File(logDir, MAIN_FAILURE_LOG).delete()
-        failure = f
-        val json = JSONObject(f.toMap()).toString()
-        val edit = prefs.edit().putString(K_FAILURE, json)
-        if (main) {
-            mainFailure = f
-            edit.putString(K_MAIN_FAILURE, json)
-        }
-        edit.apply()
-        try {
-            logDir.mkdirs()
-            val text = tail.joinToString("\n", postfix = "\n") { LogRedactor.redact(it) }
-            File(logDir, LATEST_FAILURE_LOG).writeText(text)
-            if (main) File(logDir, MAIN_FAILURE_LOG).writeText(text)
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun readFailure(key: String): RunFailure? = try {
-        prefs.getString(key, null)?.let { text ->
-            val json = JSONObject(text)
-            val kind = FailureKind.parse(json.optString("kind")) ?: return@let null
-            fun list(name: String): List<String> {
-                val array = json.optJSONArray(name) ?: return emptyList()
-                return List(array.length()) { array.optString(it) }
-            }
-            RunFailure(
-                kind = kind,
-                exitCode = json.optInt("exitCode"),
-                at = json.optLong("at"),
-                safeMode = json.optBoolean("safeMode"),
-                summary = if (json.isNull("summary")) null else json.optString("summary"),
-                requiredRows = list("requiredRows"),
-                suspects = list("suspects"),
-                recent = list("recent"),
-                diagnostics = if (json.isNull("diagnostics")) null else json.optString("diagnostics"),
-                upSeconds = if (json.isNull("upSeconds")) null else json.optLong("upSeconds"),
-                prootCompatibilityFailure = json.optBoolean("prootCompatibilityFailure"),
-            )
-        }
-    } catch (_: Exception) {
-        null
-    }
-
-    private fun notice(text: String) = emit(mapOf("type" to "notice", "text" to text))
-
-    // DshProcess.Listener
-
-    override fun onLog(line: String, stream: String, storageLine: String) {
-        log(line, stream, storageLine)
-    }
-
-    override fun onTidying(active: Boolean) {
-        if (tidyingFiles == active) return
-        tidyingFiles = active
-        emitStatus()
-    }
-
-    override fun onStartupFailure(source: DshProcess) {
-        // failStart holds the process monitor; stopProcess takes controller -> process.
-        // Never take the controller monitor synchronously on that callback thread.
-        main.post {
-            synchronized(this) {
-                if (source !== process) return@synchronized
-                source.launchDiagnostics.failed("startFailed")
-                publishStartupFailure(source.startupError, ownerReleased = false)
-            }
-        }
-    }
-
-    /** Local startup errors supersede only the latest card, not the main-profile history or strikes. */
-    private fun publishStartupFailure(message: String?, ownerReleased: Boolean): Boolean {
-        val next = StartupFailureState.of(message, ownerReleased, resetting) ?: return false
-        error = next.error
-        if (failure != null) {
-            failure = null
-            prefs.edit().remove(K_FAILURE).apply()
-        }
-        setPhase(next.phase)
-        return true
-    }
-
-    @Synchronized override fun onReady(source: DshProcess, baseUrl: String, token: String) {
-        // A late report from a stopped or replaced process.
-        if (source !== process || phase == Phase.STOPPING || source.startupError != null ||
-            stopGen >= runGen || resetting) return
-        DshService.cancelStoppedAlert(app)
-        this.baseUrl = baseUrl
-        this.token = token
-        readyAt = SystemClock.elapsedRealtime()
-        if (failure != null) {
-            // This run got going, so the previous failure card is stale; strikes reset only when healthy.
-            failure = null
-            prefs.edit().remove(K_FAILURE).apply()
-        }
-        if (!runSafe) {
-            // First boot creates the profile after startProcess reads it. Capture it before
-            // RUNNING lets the app change it; a later disk read would not describe this boot.
-            bootProfile = LastKnownGood.bootedAtReady(bootProfile) { LastKnownGood.read(installer.rootfs) }
-        }
-        if (!runSafe) healthyAt = System.currentTimeMillis() + SafePolicy.HEALTHY_MS
-        log("[dsh-app] DSH is listening at $baseUrl${if (runSafe) " (safe mode)" else ""}", "system")
-        timeline.ready()?.let { log(it, "system") }
-        setPhase(Phase.RUNNING)
-        PhoneControl.get(app).onEngineReady()
-        val gen = runGen
-        main.postDelayed({
-            synchronized(this) {
-                if (gen == runGen && phase == Phase.RUNNING && process != null) onHealthy()
-            }
-        }, SafePolicy.HEALTHY_MS)
-    }
-
-    @Synchronized override fun onExit(source: DshProcess, code: Int, expected: Boolean) {
-        if (source !== process) return
-        try {
-            if (source.startupError != null) source.launchDiagnostics.failed("startFailed")
-            else if (!expected && stopGen < runGen) source.launchDiagnostics.failed("exit:$code")
-            process = null
-            PhoneControl.peek()?.onEngineStopped()
+    private fun fail(reason: String) {
+        synchronized(this) {
+            phase = Phase.ERROR
+            error = reason
             baseUrl = null
             token = null
-            healthyAt = null
-            log("[dsh-app] DSH exited with code $code", "system")
-            val tail = synchronized(runTail) { runTail.toList() }
-            var f = CrashClassifier.classify(code, readyAt, SystemClock.elapsedRealtime(), System.currentTimeMillis(), tail, runSafe, source.direct)
-            if (readyAt == null && !expected && stopGen < runGen &&
-                SafePolicy.tawcLaunchFailed(f, source.tawc, source.tawcLaunchAttempted)) {
-                // tawcroot never got DSH up: PRoot from now on with this runtime, no failure card,
-                // no strike. A new runtime, or turning tawcroot on again, gives it another try.
-                prefs.edit().putString(K_TAWC_FAILED, manifest.runtimeVersion).apply()
-                log("[dsh-app] tawcroot launch failed (exit $code${source.startupError?.let { ": $it" } ?: ""}); starting again with compatible launch", "system")
-                // A startup deadline already published its card and STOPPING: this retry replaces both.
-                error = null
-                setPhase(Phase.STARTING)
-                restartNow("with compatible launch")
-                return
-            }
-            val startupError = source.startupError
-            // A token deadline must not hide crash evidence already in the tail (#75); a silent
-            // loader or a STOP that followed still ends as a plain startup failure.
-            val classifyStartup = startupError != null && !expected && stopGen < runGen &&
-                CrashClassifier.classifyAfterTokenTimeout(source.startupTokenTimedOut, f)
-            if (!classifyStartup && publishStartupFailure(startupError, ownerReleased = true)) {
-                // An accepted failure survives a later STOP. Reset still owns its final state.
-                // Neither a deadline nor a local launch error is evidence against a plugin.
-                if (!resetting) DshService.postStoppedAlert(app)
-                DshService.stopSelfIfRunning(app, runGen, serviceRecovery.runStopOwner)
-                return
-            }
-            if (expected || stopGen >= runGen) {
-                if (!resetting && phase == Phase.STOPPING) setPhase(Phase.INSTALLED)
-                DshService.stopSelfIfRunning(app, runGen, serviceRecovery.runStopOwner)
-                return
-            }
-            if (SafePolicy.directLaunchFailed(f, source.direct)) {
-                // Direct can't launch on this device: PRoot from now on with this runtime, no failure card,
-                // no strike. A new runtime, or the user turning Direct on again, gives it another try.
-                prefs.edit().putString(K_DIRECT_FAILED, manifest.runtimeVersion).apply()
-                log("[dsh-app] direct launch failed (${f.summary}); starting again with compatible launch", "system")
-                restartNow("with compatible launch")
-                return
-            }
-            if (!runSafe) f = f.copy(
-                recent = recentChanges(),
-                prootCompatibilityFailure = source.launchDiagnostics.selectedMode == "proot" &&
-                    CrashClassifier.isProotCompatibilityFailure(f, tail),
-            )
-            val outcome = SafePolicy.onFailure(safeState, strikes, f, autoSafe(),
-                AppStrings.get(app, R.string.safe_probation_failed), AppStrings.get(app, R.string.safe_auto_started))
-            val now = SystemClock.elapsedRealtime()
-            val delay = SafePolicy.autoRestartDelay(f.kind, code, readyAt?.let { now - it }, autoRestarts.toList(), now)
-            if (!outcome.restartSafe && delay != null && DshService.isRunning) {
-                // Killed from outside after a good run (memory pressure, a phantom-process sweep): try again.
-                autoRestarts.removeAll { now - it >= 600_000L }
-                autoRestarts.addLast(now)
-                val gen = runGen
-                setPhase(Phase.STARTING)
-                log("[dsh-app] killed from outside; restarting in ${delay / 1000}s", "system")
-                main.postDelayed({
-                    if (gen == runGen && stopGen < gen && phase == Phase.STARTING && process == null && DshService.isRunning) {
-                        startProcess()
-                    }
-                }, delay)
-                return
-            }
-            recordFailure(f, tail)
-            strikes = outcome.strikes
-            prefs.edit().putInt(K_STRIKES, strikes).apply()
-            if (outcome.state != safeState) setSafeState(outcome.state, outcome.reason ?: safeReason)
-            log("[dsh-app] classified as ${f.kind.wire}${if (f.safeMode) " (safe mode)" else ""}; consecutive failures: $strikes", "system")
-            error = startupError?.let { "start failed: $it" } ?: "DSH exited unexpectedly (code $code)"
-            if (outcome.restartSafe) {
-                log("[dsh-app] restarting in safe mode", "system")
-                outcome.notice?.let { notice(it) }
-                restartNow("in safe mode")
-            } else {
-                setPhase(Phase.ERROR)
-                DshService.postStoppedAlert(app)
-                DshService.stopSelfIfRunning(app, runGen, serviceRecovery.runStopOwner)
-            }
-        } finally {
-            runtimeLogs.flush()
         }
-    }
-
-    /** Starts again right away; [startProcess] picks the mode. [how] names it if that fails. */
-    private fun restartNow(how: String) {
-        val gen = runGen
-        main.post {
-            if (gen != runGen || stopGen >= gen) return@post
-            if (DshService.isRunning) {
-                startProcess()
-            } else {
-                phase = Phase.INSTALLED
-                try {
-                    start(pendingEnv, pendingPhoneStorage)
-                } catch (e: Exception) {
-                    log("[dsh-app] could not restart $how: ${e.message}", "system")
-                    setPhase(Phase.ERROR)
-                }
-            }
-        }
-    }
-
-    private fun log(line: String, stream: String, storageLine: String = line) = runtimeLogs.accept(line, stream, storageLine)
-
-    private fun setPhase(next: Phase) {
-        if (next == Phase.ERROR && serviceRecovery.canRecreate) note("[dsh-app] runtime failed; system service recreation disabled")
-        if (next in setOf(Phase.INSTALLED, Phase.NOT_INSTALLED, Phase.INSTALLING, Phase.ERROR)) serviceRecovery.clear()
-        phase = next
+        note("[deskone-host] $reason")
+        AgentHostService.end(app)
         emitStatus()
-        main.post { AndroidBackgroundProtection.peek()?.refresh() }
-        DshService.updateNotification(app)
-        DshService.refreshWakeLock()
     }
 
-    private fun emitStatus() = synchronized(statusPublishLock) {
-        emit(mapOf("type" to "status", "status" to statusSnapshot()))
+    // AgentHostProcess.Listener
+    override fun onLog(line: String, stream: String) = runtimeLogs.accept(line, stream)
+
+    override fun onReady(source: AgentHostProcess, baseUrl: String, token: String) {
+        synchronized(this) {
+            if (expectedStop || source !== pendingProcess) return
+            this.baseUrl = baseUrl
+            this.token = token
+            this.error = null
+            this.phase = Phase.RUNNING
+            note("[deskone-host] ready at $baseUrl")
+        }
+        emitStatus()
     }
 
-    private fun emit(event: Map<String, Any?>) {
-        val targets = synchronized(sinks) { sinks.toList() }
-        if (targets.isEmpty()) return
-        main.post { targets.forEach { it.emit(event) } }
+    override fun onStartupFailure(source: AgentHostProcess) {
+        val message = source.startupError ?: "主机没有报告就绪"
+        synchronized(this) { if (source === pendingProcess) { phase = Phase.ERROR; error = message } }
+        AgentHostService.end(app)
+        emitStatus()
+    }
+
+    override fun onExit(source: AgentHostProcess, code: Int, expected: Boolean) {
+        if (source !== pendingProcess) return
+        val wasStopping = expected || expectedStop || phase == Phase.STOPPING
+        val tail = recentLogs(20)
+        synchronized(this) {
+            pendingProcess = null
+            baseUrl = null
+            token = null
+            if (wasStopping) {
+                phase = Phase.INSTALLED
+                error = null
+            } else {
+                phase = Phase.ERROR
+                error = (source.startupError ?: "进程退出（退出码 $code）") + if (tail.isNotEmpty()) "\n最后 20 行日志：\n" + tail.joinToString("\n") else ""
+            }
+        }
+        AgentHostService.end(app)
+        emitStatus()
     }
 
     companion object {
-        private const val PREFS = "dsh_runtime"
-        private const val K_SAFE_STATE = "safeState"
-        private const val K_SAFE_REASON = "safeReason"
-        private const val K_STRIKES = "strikes"
-        private const val K_FAILURE = "failure"
-        private const val K_MAIN_FAILURE = "mainFailure"
-        private const val K_MOVED = "movedAside"
-        private const val K_AUTO_SAFE = "autoSafe"
-        private const val K_WORKSPACE_RECOVERY = "workspaceRecovery"
-        private const val K_SERVICE_RECOVERY = "serviceRecoveryOptions"
-        private const val K_DIRECT_ENGINE = "directEngine"
-        /** Runtime version Direct failed to launch with (see [SafePolicy.directLaunchFailed]). */
-        private const val K_DIRECT_FAILED = "directEngineFailedRuntime"
-        private const val K_TAWC_ENGINE = "tawcEngine"
-        /** Runtime version tawcroot failed to start DSH with. */
-        private const val K_TAWC_FAILED = "tawcEngineFailedRuntime"
-        private const val MAIN_FAILURE_LOG = "failure-normal.log"
-        private const val LATEST_FAILURE_LOG = "failure-latest.log"
-
         @Volatile private var instance: RuntimeController? = null
-        private val prewarmExecutor by lazy {
-            Executors.newSingleThreadExecutor { r -> Thread(r, "dsh-runtime-init").apply { isDaemon = true } }
+        fun get(app: Context): RuntimeController = instance ?: synchronized(this) {
+            instance ?: RuntimeController(app.applicationContext).also { instance = it }
         }
-
-        /** Current phase without instantiating the controller (null when never created yet). */
         fun peekPhase(): Phase? = instance?.phase
-
-        /** Constructs the controller and completes its initial disk/manifest probe off the main thread. */
-        internal fun withReady(context: Context, onReady: (RuntimeController) -> Unit) {
-            val existing = instance
-            if (existing != null && existing.isInitialProbeReady) {
-                onReady(existing)
-                return
-            }
-            val appContext = context.applicationContext
-            prewarmExecutor.execute {
-                val ctrl = get(appContext)
-                ctrl.initialProbe.await()
-                onReady(ctrl)
-            }
-        }
-
-        fun get(context: Context): RuntimeController =
-            instance ?: synchronized(this) {
-                instance ?: RuntimeController(context.applicationContext).also { instance = it }
-            }
-    }
-}
-
-/**
- * Serializes cold-start disk/manifest readiness off the main thread so first status reads
- * wait for the real probe instead of observing stale NOT_INSTALLED.
- */
-internal class InitialProbeGate {
-    private val lock = Any()
-    private val readyLatch = CountDownLatch(1)
-    @Volatile var isReady: Boolean = false
-        private set
-    private val waiters = ArrayList<() -> Unit>()
-
-    fun complete() {
-        val callbacks = synchronized(lock) {
-            if (isReady) return
-            isReady = true
-            val list = waiters.toList()
-            waiters.clear()
-            list
-        }
-        readyLatch.countDown()
-        callbacks.forEach { it() }
-    }
-
-    fun whenReady(action: () -> Unit) {
-        val immediate = synchronized(lock) {
-            if (isReady) true
-            else {
-                waiters += action
-                false
-            }
-        }
-        if (immediate) action()
-    }
-
-    fun await() {
-        if (isReady) return
-        runCatching { readyLatch.await() }
-    }
-}
-
-/** The same accepted local failure while cleaning, after exit, or while reset still owns the disk. */
-internal data class StartupFailureState(val error: String, val phase: RuntimeController.Phase) {
-    companion object {
-        fun of(message: String?, ownerReleased: Boolean, resetting: Boolean): StartupFailureState? {
-            if (message == null) return null
-            val phase = if (ownerReleased && !resetting) RuntimeController.Phase.ERROR
-                else RuntimeController.Phase.STOPPING
-            return StartupFailureState("start failed: $message", phase)
-        }
-    }
-}
-
-internal class WorkspaceRecoverySaveException(cause: Throwable? = null) :
-    IllegalStateException("could not save workspace recovery mode; retry before starting", cause)
-
-/** Worker-owned changes; status and launch use only the last successfully committed value. */
-internal class WorkspaceRecoveryMode(initial: Boolean) {
-    @Volatile var enabled: Boolean = initial
-        private set
-
-    fun set(next: Boolean, persist: (Boolean) -> Boolean) {
-        val previous = enabled
-        try {
-            if (!persist(next)) throw WorkspaceRecoverySaveException()
-        } catch (error: Exception) {
-            // SharedPreferences updates its memory cache even when commit returns false.
-            // Best-effort rollback avoids a later unrelated edit persisting that failed change.
-            // A failed rollback still does not change this runtime owner's confirmed value.
-            runCatching { persist(previous) }
-            throw if (error is WorkspaceRecoverySaveException) error else WorkspaceRecoverySaveException(error)
-        }
-        enabled = next
-    }
-
-    fun applyEnvironment(environment: MutableMap<String, String>) {
-        environment["DSH_APP_WORKSPACE_RECOVERY"] = if (enabled) "1" else "0"
     }
 }

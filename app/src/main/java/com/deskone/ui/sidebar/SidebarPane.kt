@@ -355,7 +355,7 @@ private fun SidebarContent(
                     menuTarget = null
                 }
                 PopupOption("归档", null, false) {
-                    if (target.backend == AgentBackend.DSH) graph.chat.archiveThread(target.id) else graph.agent.archiveThread(target.id)
+                    graph.agent.archiveThread(target.id)
                     menuTarget = null
                 }
             }
@@ -376,7 +376,7 @@ private fun SidebarContent(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         SettingsChoice("取消", false, { renameTarget = null }, Modifier.weight(1f))
                         SettingsChoice("保存", true, {
-                            if (target.backend == AgentBackend.DSH) graph.chat.renameThread(target.id, renameText) else graph.agent.renameThread(target.id, renameText)
+                            graph.agent.renameThread(target.id, renameText)
                             renameTarget = null
                         }, Modifier.weight(1f))
                     }
@@ -490,7 +490,7 @@ private fun ThreadRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            val secondary = listOfNotNull(subtitle, thread.backend.takeIf { it != AgentBackend.DSH }?.label).joinToString(" · ")
+            val secondary = listOfNotNull(subtitle, thread.backend.takeIf { it != AgentBackend.NONE }?.label).joinToString(" · ")
             if (secondary.isNotEmpty()) {
                 Text(secondary, color = palette.textMuted, fontSize = DeskType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }

@@ -403,13 +403,44 @@ class AgentChannel(private val client: DshClient, private val scope: CoroutineSc
         request("channel-remove", JSONObject().put("channelId", channelId), 2 * 60_000L)
     }
 
-    suspend fun channelTest(channelId: String?, probe: String = "auto"): AgentChannelTestResult {
+    suspend fun channelModels(
+        channelId: String? = null,
+        endpoints: Map<String, String>? = null,
+        key: String? = null,
+        authHeader: String? = null,
+        headers: Map<String, String>? = null,
+    ): List<String> {
+        val args = JSONObject()
+        if (!channelId.isNullOrEmpty()) args.put("channelId", channelId)
+        if (endpoints != null) args.put("endpoints", JSONObject(endpoints))
+        if (!key.isNullOrEmpty()) args.put("key", key)
+        if (!authHeader.isNullOrEmpty()) args.put("authHeader", authHeader)
+        if (!headers.isNullOrEmpty()) args.put("headers", JSONObject(headers))
+        return request("channel-models", args, 45_000L)?.strList("models").orEmpty()
+    }
+
+    suspend fun channelTest(
+        channelId: String? = null,
+        probe: String = "auto",
+        protocol: String? = null,
+        baseUrl: String? = null,
+        key: String? = null,
+        model: String? = null,
+        authHeader: String? = null,
+        headers: Map<String, String>? = null,
+    ): AgentChannelTestResult {
         val args = JSONObject().put("probe", probe)
         if (channelId != null) args.put("channelId", channelId)
+        if (!protocol.isNullOrEmpty()) args.put("protocol", protocol)
+        if (baseUrl != null) args.put("baseUrl", baseUrl)
+        if (!key.isNullOrEmpty()) args.put("key", key)
+        if (!model.isNullOrEmpty()) args.put("model", model)
+        if (!authHeader.isNullOrEmpty()) args.put("authHeader", authHeader)
+        if (!headers.isNullOrEmpty()) args.put("headers", JSONObject(headers))
         return AgentChannelTestResult.fromJson(request("channel-test", args, 40_000L) ?: JSONObject())
     }
 
-    suspend fun dispose() {
+    fun dispose() {
         closed = true
         val ws = socketRef.getAndSet(null)
         val failure = DshClosedException("agent channel closed")

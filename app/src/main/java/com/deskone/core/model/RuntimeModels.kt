@@ -7,7 +7,9 @@ enum class RuntimeMode(val label: String, val wire: String) {
 }
 
 enum class AgentBackend(val label: String, val wire: String) {
-    DSH("DSH", "dsh"),
+    /** 首次启动还没有“上次用过的 Agent”：输入框显示选择入口，不自动下载任何 Agent。 */
+    NONE("选择 Agent", ""),
+    DSH("DSH", "acp:dsh"),
     CLAUDE_CODE("Claude Code", "claude"),
     CODEX("Codex", "codex"),
     ANTIGRAVITY("Antigravity", "acp:agy");
@@ -19,7 +21,7 @@ enum class AgentBackend(val label: String, val wire: String) {
                 wire.startsWith("acp:") -> ANTIGRAVITY
                 wire.startsWith("claude") -> CLAUDE_CODE
                 wire.startsWith("codex") -> CODEX
-                else -> DSH
+                else -> NONE
             }
     }
 }

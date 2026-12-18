@@ -195,16 +195,16 @@ private fun AssistantMessage(graph: AppGraph, thread: ChatThread, message: ChatM
             Spacer(Modifier.height(6.dp))
             SafetyGateCard(
                 gate = gate,
-                onApprove = { if (thread.backend == com.deskone.core.model.AgentBackend.DSH) graph.chat.approveGate(gate.id) else graph.agent.approveGate(thread.id, gate.id) },
-                onDeny = { if (thread.backend == com.deskone.core.model.AgentBackend.DSH) graph.chat.denyGate(gate.id) else graph.agent.denyGate(thread.id, gate.id) },
+                onApprove = { graph.agent.approveGate(thread.id, gate.id) },
+                onDeny = { graph.agent.denyGate(thread.id, gate.id) },
             )
         }
         message.questionGate?.let { gate ->
             Spacer(Modifier.height(6.dp))
             QuestionGateCard(
                 gate = gate,
-                onAnswer = { selected, custom -> if (thread.backend == com.deskone.core.model.AgentBackend.DSH) graph.chat.answerQuestion(gate.eventId, selected, custom) else graph.agent.answerQuestion(thread.id, gate.eventId, selected, custom) },
-                onReject = { if (thread.backend == com.deskone.core.model.AgentBackend.DSH) graph.chat.rejectQuestion(gate.eventId) else graph.agent.rejectQuestion(thread.id, gate.eventId) },
+                onAnswer = { selected, custom -> graph.agent.answerQuestion(thread.id, gate.eventId, selected, custom) },
+                onReject = { graph.agent.rejectQuestion(thread.id, gate.eventId) },
             )
         }
         if (message.content.isNotBlank()) {
