@@ -22,9 +22,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Slideshow
 import androidx.compose.material.icons.rounded.TableChart
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -47,8 +50,6 @@ import com.deskone.core.model.ChatThread
 import com.deskone.state.WorkspaceController
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
 /** 只展示经工作区核验确实存在的交付文件；不存在时明确提示，不画成功卡片。 */
@@ -129,46 +130,49 @@ private fun DeliveryFileCard(
     val palette = LocalDeskPalette.current
     val ext = path.substringAfterLast('.', "").lowercase()
     val name = path.substringAfterLast('/')
-    Column(
-        modifier = Modifier.width(286.dp).clip(RoundedCornerShape(14.dp)).background(palette.low)
-            .border(BorderStroke(1.dp, palette.subtle), RoundedCornerShape(14.dp)).padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+    var menuOpen by remember { mutableStateOf(false) }
+    Row(
+        modifier = Modifier
+            .width(268.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(palette.low)
+            .border(BorderStroke(1.dp, palette.subtle), RoundedCornerShape(14.dp))
+            .clickable(onClick = onOpen)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(palette.high),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(fileIcon(ext), contentDescription = null, tint = palette.textSecondary, modifier = Modifier.size(19.dp))
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(name, color = palette.textPrimary, fontSize = DeskType.body, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val meta = listOf(
+                ext.uppercase().ifBlank { "文件" },
+                formatSize(info.sizeBytes),
+            ).joinToString(" · ")
+            Text(meta, color = palette.textMuted, fontSize = DeskType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Box {
             Box(
-                Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(palette.high).clickable(onClick = onOpen),
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { menuOpen = true },
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(fileIcon(ext), contentDescription = null, tint = palette.textSecondary, modifier = Modifier.size(20.dp))
+                Icon(Icons.Rounded.MoreHoriz, contentDescription = "更多操作", tint = palette.textMuted, modifier = Modifier.size(18.dp))
             }
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text(name, color = palette.textPrimary, fontSize = DeskType.body, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val meta = listOf(
-                    ext.uppercase().ifBlank { "文件" },
-                    formatSize(info.sizeBytes),
-                    SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(info.lastModifiedMs)),
-                ).joinToString(" · ")
-                Text(meta, color = palette.textMuted, fontSize = DeskType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(text = { Text("打开预览", fontSize = DeskType.body) }, onClick = { menuOpen = false; onOpen() })
+                DropdownMenuItem(text = { Text("在文件中定位", fontSize = DeskType.body) }, onClick = { menuOpen = false; onReveal() })
+                DropdownMenuItem(text = { Text("分享", fontSize = DeskType.body) }, onClick = { menuOpen = false; onShare() })
+                DropdownMenuItem(text = { Text("另存为", fontSize = DeskType.body) }, onClick = { menuOpen = false; onExport() })
             }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-            DeliveryAction("打开预览", onOpen, Modifier.weight(1f))
-            DeliveryAction("定位", onReveal)
-            DeliveryAction("分享", onShare)
-            DeliveryAction("另存为", onExport)
-        }
-    }
-}
-
-@Composable
-private fun DeliveryAction(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val palette = LocalDeskPalette.current
-    Box(
-        modifier = modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick).padding(horizontal = 6.dp, vertical = 6.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(label, color = palette.accent, fontSize = DeskType.caption, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 

@@ -161,7 +161,7 @@ fun ToolGroupRow(
             onClick = { userExpanded = !expanded },
             running = running,
             trailing = {
-                if (!running && totalMs > 0L) Text(formatToolDuration(totalMs), color = palette.textMuted, fontSize = DeskType.caption)
+                if (!running && totalMs >= 1000L) Text(formatToolDuration(totalMs), color = palette.textMuted, fontSize = DeskType.caption)
             },
         )
         SpringReveal(visible = expanded) {
@@ -205,7 +205,7 @@ private fun ToolRow(
     val arrow by animateFloatAsState(if (expanded) 180f else 0f, com.deskone.motion.deskTween(180), label = "工具箭头")
     val headerDetail = when {
         targetPath != null -> targetPath
-        command.isNotBlank() -> presentation.summary.ifBlank { command.lineSequence().firstOrNull().orEmpty() }
+        command.isNotBlank() -> compactCommandSummary(presentation.summary.ifBlank { command })
         presentation.summary.isNotBlank() -> presentation.summary
         tool.summary.isNotBlank() -> tool.summary
         else -> null
@@ -268,9 +268,17 @@ private fun ToolTrailing(tool: ToolCallState) {
                 Text("−${diff.deleted}", color = palette.danger, fontSize = DeskType.caption, fontFamily = MonoFamily)
                 Spacer(Modifier.width(8.dp))
             }
-            if (tool.durationMs > 0L) Text(formatToolDuration(tool.durationMs), color = palette.textMuted, fontSize = DeskType.caption)
+            if (tool.durationMs >= 1000L) Text(formatToolDuration(tool.durationMs), color = palette.textMuted, fontSize = DeskType.caption)
         }
     }
+}
+
+/** 收起态命令行摘要：去掉常见 cd 前缀与 heredoc 尾巴，只保留一眼可读的命令主体。 */
+private fun compactCommandSummary(raw: String): String {
+    val firstLine = raw.lineSequence().map { it.trim() }.firstOrNull { it.isNotBlank() }.orEmpty()
+    val stripped = firstLine.replace(Regex("""^cd\s+\S+\s*&&\s*"""), "")
+    val withoutHeredoc = stripped.substringBefore("<<").trim()
+    return withoutHeredoc.ifBlank { stripped }
 }
 
 @Composable

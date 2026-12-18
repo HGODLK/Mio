@@ -278,16 +278,20 @@ fun ComposerPane(
                 Box(Modifier.onGloballyPositioned { plusAnchor = it.boundsInWindow() }) {
                     ComposerIconButton(Icons.Rounded.Add, "添加图片或引用文件") { addExpanded = true }
                 }
-                AnchoredPopup(expanded = addExpanded, onDismiss = { addExpanded = false }, anchorBounds = plusAnchor, alignEnd = false, modifier = Modifier.width(300.dp)) {
+                AnchoredPopup(expanded = addExpanded, onDismiss = { addExpanded = false }, anchorBounds = plusAnchor, alignEnd = false, modifier = Modifier.width(210.dp)) {
                     PopupCard {
-                        PopupHeading("添加")
-                        PopupOption("引用文件", "在输入框里插入 @", false) { onDraftChange((draft + "@").take(16_000)); addExpanded = false }
-                        val reason = when { !supportsImages -> "当前模型不支持图片"; imageBusy -> "正在处理上一张图片"; pendingImages.size >= maxImages -> "最多发送 $maxImages 张图片"; else -> "从系统相册选取，自动压缩" }
-                        PopupOption("选择图片", reason, false, enabled = supportsImages && !imageBusy && pendingImages.size < maxImages) {
+                        PopupOption("引用文件", null, false) { onDraftChange((draft + "@").take(16_000)); addExpanded = false }
+                        val imageDisabledReason = when {
+                            !supportsImages -> "当前模型不支持图片"
+                            imageBusy -> "正在处理上一张图片"
+                            pendingImages.size >= maxImages -> "最多 $maxImages 张图片"
+                            else -> null
+                        }
+                        PopupOption("选择图片", imageDisabledReason, false, enabled = imageDisabledReason == null) {
                             addExpanded = false
                             picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                         }
-                        PopupOption("粘贴图片", if (supportsImages) "从剪贴板读取图片" else "当前模型不支持图片", false, enabled = supportsImages && !imageBusy && pendingImages.size < maxImages) {
+                        PopupOption("粘贴图片", imageDisabledReason, false, enabled = imageDisabledReason == null) {
                             addExpanded = false
                             val uris = clipboardImageUris()
                             if (uris.isEmpty()) imageMessage = "剪贴板里没有图片" else addUris(uris)

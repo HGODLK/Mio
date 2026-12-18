@@ -151,7 +151,7 @@ fun ReasoningBlockRow(block: ReasoningBlock, modifier: Modifier = Modifier) {
             } else {
                 Box(Modifier.weight(1f))
             }
-            if (liveMs > 0L) {
+            if ((running && liveMs > 0L) || (!running && liveMs >= 1000L)) {
                 Text(
                     text = if (running) "已思考 " + formatToolDuration(liveMs) else formatToolDuration(liveMs),
                     color = palette.textMuted,

@@ -176,14 +176,6 @@ fun ChatMessageList(
             }
         }
     }
-    val summary = remember(messages, thread.id) { TurnStatsCalculator.summarize(messages) }
-    val activeTurnIndex by remember(summary, thread.id) {
-        derivedStateOf {
-            if (!listState.canScrollForward) return@derivedStateOf summary.turns.lastOrNull()?.index ?: 0
-            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            summary.turns.lastOrNull { it.startMessageIndex <= lastVisible }?.index ?: 0
-        }
-    }
     val showJumpButton by remember(thread.id) { derivedStateOf { !follow && listState.canScrollForward } }
     val totalItems = messages.size + if (waiting) 1 else 0
     val jumpDescription = if (totalItems == 0) "" else "回到底部"
@@ -192,7 +184,7 @@ fun ChatMessageList(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 30.dp, end = 28.dp, top = 16.dp, bottom = 32.dp),
+            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             items(
@@ -228,19 +220,6 @@ fun ChatMessageList(
                 }
             }
         }
-        TurnStatsRail(
-            summary = summary,
-            activeTurnIndex = activeTurnIndex,
-            onSelectTurn = { turn ->
-                follow = false
-                cancelScroll()
-                scope.launch {
-                    autoScrolling.value = true
-                    try { listState.animateScrollToItem(turn.startMessageIndex) } finally { autoScrolling.value = false }
-                }
-            },
-            modifier = Modifier.align(Alignment.CenterStart).padding(start = 2.dp, top = 4.dp, bottom = 4.dp),
-        )
         AnimatedVisibility(
             visible = showJumpButton,
             enter = fadeIn(deskTween(180)) + slideInVertically(deskTween(180)) { it / 3 },
@@ -373,10 +352,6 @@ private fun AssistantMessageRow(
             translationY = (1f - p) * 6.dp.toPx()
         },
     ) {
-        if (message.durationMs > 0L && !message.streaming) {
-            TurnDurationLine(message.durationMs)
-            Spacer(Modifier.height(4.dp))
-        }
         var index = 0
         while (index < baseBlocks.size) {
             val block = baseBlocks[index]
