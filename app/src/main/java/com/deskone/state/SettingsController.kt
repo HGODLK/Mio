@@ -10,7 +10,6 @@ import com.deskone.core.model.RuntimeStatus
 import com.deskone.core.runtime.RuntimeManager
 import com.deskone.core.storage.AppPreferences
 import com.deskone.data.channel.ChannelRepository
-import com.deskone.data.network.ModelGateway
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,7 +22,6 @@ import kotlinx.coroutines.withContext
 class SettingsController(
     private val preferences: AppPreferences,
     private val channels: ChannelRepository,
-    private val gateway: ModelGateway,
     private val runtime: RuntimeManager,
     private val scope: CoroutineScope,
 ) {
@@ -75,15 +73,11 @@ class SettingsController(
     fun setEffort(profileId: String, level: String) = channels.setEffort(profileId, level)
 
     fun testConnection(profile: ModelProfile, draftKey: String?, existingId: String? = null) {
-        if (_connectionTest.value.running) return
-        val secret = draftKey?.takeIf { it.isNotBlank() } ?: existingId?.let { channels.apiKey(it) }
-        _connectionTest.value = ConnectionTestResult(running = true, message = "正在向 ${profile.provider.shortLabel} 端点发起真实请求…")
-        _statusMessage.value = null
-        scope.launch {
-            val result = runCatching { gateway.testConnection(profile, secret) }
-                .getOrElse { ConnectionTestResult(running = false, success = false, message = "测试异常：${it.message ?: "未知错误"}") }
-            _connectionTest.value = result
-        }
+        _connectionTest.value = ConnectionTestResult(
+            running = false,
+            success = false,
+            message = "模型请求改由 DSH 引擎处理，引擎连接完成后再验证模型。",
+        )
     }
 
     fun clearConnectionTest() {

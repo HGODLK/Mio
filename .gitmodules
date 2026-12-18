@@ -1,0 +1,3 @@
+[submodule "third_party/dsh-go"]
+	path = third_party/dsh-go
+	url = https://github.com/ccch1mneyyy/dsh-go.git

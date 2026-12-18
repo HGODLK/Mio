@@ -31,3 +31,12 @@ object HttpSupport {
         .header("User-Agent", "DeskOne/0.0.1 Android")
         .header("Accept", "application/json, text/event-stream")
 }
+
+internal object Redactor {
+    fun message(raw: String, secret: String? = null, limit: Int = 16 * 1024): String {
+        var text = raw.take(limit)
+        if (!secret.isNullOrBlank()) text = text.replace(secret, "[redacted]")
+        return text.replace(Regex("""(?i)(bearer\s+)[A-Za-z0-9._~+/=-]+"""), "$1[redacted]")
+            .replace(Regex("""(?i)(api[-_]?key\s*[:=]\s*)[^\s,;"']+"""), "$1[redacted]")
+    }
+}

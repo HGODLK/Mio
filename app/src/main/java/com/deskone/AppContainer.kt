@@ -8,13 +8,9 @@ import com.deskone.core.storage.ConversationStore
 import com.deskone.core.storage.SecretStore
 import com.deskone.data.browser.BrowserController
 import com.deskone.data.channel.ChannelRepository
-import com.deskone.data.network.HttpSupport
-import com.deskone.data.network.ModelGateway
-import com.deskone.data.network.ModelGatewayImpl
 import com.deskone.data.terminal.TerminalController
-import com.deskone.data.tools.LocalToolExecutor
 import com.deskone.data.workspace.WorkspaceRepository
-import com.deskone.state.ChatCoordinator
+import com.deskone.state.DshChatController
 import com.deskone.state.OfficeController
 import com.deskone.state.SettingsController
 import com.deskone.state.ShellController
@@ -39,9 +35,8 @@ data class AppGraph(
     val workspace: WorkspaceController,
     val office: OfficeController,
     val terminal: TerminalController,
-    val chat: ChatCoordinator,
+    val chat: DshChatController,
     val channels: ChannelRepository,
-    val gateway: ModelGateway,
     val browser: BrowserController,
 )
 
@@ -52,8 +47,6 @@ class AppContainer(private val app: Application) {
     private val secrets = SecretStore(app)
     private val workspaceRepository = WorkspaceRepository(app)
     private val channelRepository = ChannelRepository(preferences, secrets)
-    private val httpClient = HttpSupport.client()
-    private val modelGateway = ModelGatewayImpl(httpClient)
     private val cdpProxy = CdpLoopbackProxy()
     val browserController = BrowserController(cdpProxy)
 
@@ -92,17 +85,8 @@ class AppContainer(private val app: Application) {
                 val officeController = OfficeController(app, workspaceRepository, scope)
                 val terminalController = TerminalController(workspaceRepository, scope)
                 val runtimeManager = RuntimeManager(app, preferences, workspaceRepository)
-                val settingsController = SettingsController(preferences, channelRepository, modelGateway, runtimeManager, scope)
-                val toolExecutor = LocalToolExecutor(workspaceRepository)
-                val chatCoordinator = ChatCoordinator(
-                    scope = scope,
-                    threads = threadRepository,
-                    channels = channelRepository,
-                    preferences = preferences,
-                    gateway = modelGateway,
-                    toolExecutor = toolExecutor,
-                    workspaceController = workspaceController,
-                )
+                val settingsController = SettingsController(preferences, channelRepository, runtimeManager, scope)
+                val chatCoordinator = DshChatController(scope, threadRepository)
                 threadRepository.onProjectChanged = { project ->
                     workspaceController.setProject(project)
                     officeController.setProject(project)
@@ -121,7 +105,6 @@ class AppContainer(private val app: Application) {
                     terminal = terminalController,
                     chat = chatCoordinator,
                     channels = channelRepository,
-                    gateway = modelGateway,
                     browser = browserController,
                 )
                 _bootstrap.value = BootstrapState(ready = true)
