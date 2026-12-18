@@ -47,7 +47,7 @@ fun MarkdownText(
     source: String,
     modifier: Modifier = Modifier,
     baseColor: Color = LocalDeskPalette.current.textPrimary,
-    fontSize: Int = 14,
+    fontSize: Int = 15,
 ) {
     val palette = LocalDeskPalette.current
     val blocks = rememberMarkdown(source)
@@ -55,14 +55,14 @@ fun MarkdownText(
         blocks.forEach { block ->
             when (block) {
                 is MdBlock.Heading -> Text(
-                    text = inlineMarkdown(block.text, palette.accent),
+                    text = inlineMarkdown(block.text, palette.textEmph, palette.high),
                     color = baseColor,
                     fontSize = when (block.level) { 1 -> DeskType.headline; 2 -> DeskType.title; else -> DeskType.reading },
                     lineHeight = when (block.level) { 1 -> 28.sp; 2 -> 24.sp; else -> 24.sp },
                     fontWeight = FontWeight.SemiBold,
                 )
                 is MdBlock.Paragraph -> Text(
-                    text = inlineMarkdown(block.text, palette.accent),
+                    text = inlineMarkdown(block.text, palette.textEmph, palette.high),
                     color = baseColor,
                     fontSize = fontSize.sp,
                     lineHeight = (fontSize + 7).sp,
@@ -78,7 +78,7 @@ fun MarkdownText(
                                 modifier = Modifier.width(24.dp),
                             )
                             Text(
-                                text = inlineMarkdown(item, palette.accent),
+                                text = inlineMarkdown(item, palette.textEmph, palette.high),
                                 color = baseColor,
                                 fontSize = fontSize.sp,
                                 lineHeight = (fontSize + 7).sp,
@@ -97,7 +97,7 @@ fun MarkdownText(
                     Box(Modifier.width(3.dp).height(20.dp).background(palette.accent, RoundedCornerShape(2.dp)))
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        text = inlineMarkdown(block.text, palette.accent),
+                        text = inlineMarkdown(block.text, palette.textEmph, palette.high),
                         color = palette.textSecondary,
                         fontSize = (fontSize - 1).sp,
                         lineHeight = (fontSize + 5).sp,
@@ -108,8 +108,7 @@ fun MarkdownText(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(palette.lowest)
-                        ,
+                        .background(palette.low),
                 ) {
                     if (block.language.isNotBlank()) {
                         Text(
@@ -161,7 +160,7 @@ private fun MarkdownTable(rows: List<List<String>>, header: Color, border: Color
                                 .padding(horizontal = 10.dp, vertical = 7.dp),
                         ) {
                             Text(
-                                text = inlineMarkdown(row.getOrNull(column).orEmpty(), LocalDeskPalette.current.accent),
+                                text = inlineMarkdown(row.getOrNull(column).orEmpty(), LocalDeskPalette.current.textEmph, LocalDeskPalette.current.high),
                                 color = textColor,
                                 fontSize = DeskType.detail,
                                 fontWeight = if (rowIndex == 0) FontWeight.SemiBold else FontWeight.Normal,
@@ -252,7 +251,7 @@ private fun looksLikeTableRow(line: String): Boolean = line.contains('|') && lin
 private fun isTableSeparator(line: String): Boolean = line.trim().trim('|').split('|').all { Regex("^\\s*:?-{3,}:?\\s*$").matches(it) }
 private fun parseTableRow(line: String): List<String> = line.trim().trim('|').split('|').map { it.trim() }
 
-fun inlineMarkdown(text: String, codeColor: Color): AnnotatedString = buildAnnotatedString {
+fun inlineMarkdown(text: String, codeColor: Color, codeBackground: Color = Color.Unspecified): AnnotatedString = buildAnnotatedString {
     var i = 0
     while (i < text.length) {
         when {
@@ -266,7 +265,7 @@ fun inlineMarkdown(text: String, codeColor: Color): AnnotatedString = buildAnnot
             text[i] == '`' -> {
                 val end = text.indexOf('`', i + 1)
                 if (end > i) {
-                    withStyle(SpanStyle(fontFamily = FontFamily.Monospace, color = codeColor)) { append(text.substring(i + 1, end)) }
+                    withStyle(SpanStyle(fontFamily = FontFamily.Monospace, color = codeColor, background = codeBackground)) { append(text.substring(i + 1, end)) }
                     i = end + 1
                 } else { append(text[i]); i++ }
             }

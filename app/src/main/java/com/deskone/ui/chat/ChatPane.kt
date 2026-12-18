@@ -142,6 +142,7 @@ fun ChatPane(
                 ChatMessageList(
                     graph = graph,
                     thread = thread,
+                    projectName = project.name,
                     onOpenCode = { path ->
                         graph.shell.selectTab(WorkbenchTab.CODE)
                         graph.workspace.openFile(path)

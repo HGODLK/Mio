@@ -73,6 +73,7 @@ class ConversationStore(context: Context) {
         .put("error", message.error)
         .put("modelId", message.modelId)
         .put("createdAt", message.createdAt)
+        .put("durationMs", message.durationMs)
         .put("toolCalls", JSONArray().apply { message.toolCalls.forEach { put(toolToJson(it)) } })
         .put("safetyGate", message.safetyGate?.let(::gateToJson) ?: JSONObject.NULL)
 
@@ -93,6 +94,7 @@ class ConversationStore(context: Context) {
             error = json.optString("error").ifBlank { null },
             modelId = json.optString("modelId"),
             createdAt = json.optLong("createdAt"),
+            durationMs = json.optLong("durationMs"),
         )
     }
 
@@ -104,6 +106,7 @@ class ConversationStore(context: Context) {
         .put("summary", tool.summary)
         .put("result", tool.result)
         .put("targetPath", tool.targetPath)
+        .put("durationMs", tool.durationMs)
         .put("diff", tool.diff?.let(::diffToJson) ?: JSONObject.NULL)
 
     private fun toolFromJson(json: JSONObject) = ToolCallState(
@@ -115,6 +118,7 @@ class ConversationStore(context: Context) {
         result = json.optString("result"),
         diff = json.optJSONObject("diff")?.let(::diffFromJson),
         targetPath = json.optString("targetPath").ifBlank { null },
+        durationMs = json.optLong("durationMs"),
     )
 
     private fun gateToJson(gate: SafetyGateState) = JSONObject()
