@@ -29,12 +29,15 @@ import androidx.compose.material.icons.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,10 +54,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.unit.sp
 import com.deskone.AppGraph
+import com.deskone.core.model.ChatThread
 import com.deskone.core.model.Project
 import com.deskone.motion.deskSpring
+import com.deskone.ui.settings.SettingsChoice
+import com.deskone.ui.settings.SettingsField
 import com.deskone.state.SettingsSection
 import com.deskone.theme.LocalDeskPalette
 import kotlin.math.roundToInt
@@ -149,10 +156,13 @@ private fun SidebarContent(
 ) {
     val palette = LocalDeskPalette.current
     val threads by graph.threads.threads.collectAsState()
+    val projects by graph.threads.projects.collectAsState()
     val selectedProjectId by graph.threads.selectedProjectId.collectAsState()
     val selectedThreadId by graph.threads.selectedThreadId.collectAsState()
     val backend by graph.settings.agentBackend.collectAsState()
     val expanded = remember { mutableStateMapOf<String, Boolean>() }
+    var renameTarget by remember { mutableStateOf<ChatThread?>(null) }
+    var renameText by remember { mutableStateOf("") }
 
     Column(modifier.background(palette.sidebar)) {
         Row(
@@ -192,7 +202,7 @@ private fun SidebarContent(
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(start = 8.dp, bottom = 6.dp),
             )
-            graph.threads.projects.forEach { project ->
+            projects.forEach { project ->
                 val isCurrent = project.id == selectedProjectId
                 val isExpanded = expanded[project.id] ?: true
                 Row(
@@ -233,7 +243,7 @@ private fun SidebarContent(
                     )
                 }
                 if (isExpanded) {
-                    val projectThreads = threads.filter { it.projectId == project.id }.sortedByDescending { it.updatedAt }
+                    val projectThreads = threads.filter { it.projectId == project.id && !it.archived }.sortedByDescending { it.updatedAt }
                     if (projectThreads.isEmpty()) {
                         Text("暂无对话", color = palette.textMuted, fontSize = DeskType.caption, modifier = Modifier.padding(start = 34.dp, top = 5.dp, bottom = 8.dp))
                     }
@@ -261,6 +271,25 @@ private fun SidebarContent(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
+                            if (selected) {
+                                Text(
+                                    "改名",
+                                    color = palette.textMuted,
+                                    fontSize = DeskType.caption,
+                                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
+                                        renameTarget = thread
+                                        renameText = thread.title
+                                    }.padding(horizontal = 5.dp, vertical = 3.dp),
+                                )
+                                Text(
+                                    "归档",
+                                    color = palette.textMuted,
+                                    fontSize = DeskType.caption,
+                                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
+                                        graph.chat.archiveThread(thread.id)
+                                    }.padding(horizontal = 5.dp, vertical = 3.dp),
+                                )
+                            }
                         }
                     }
                     Spacer(Modifier.height(8.dp))
@@ -286,6 +315,28 @@ private fun SidebarContent(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+        }
+    }
+    renameTarget?.let { target ->
+        Dialog(onDismissRequest = { renameTarget = null }) {
+            Surface(shape = RoundedCornerShape(20.dp), color = palette.container, border = null, shadowElevation = 24.dp) {
+                Column(Modifier.width(360.dp).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("重命名会话", color = palette.textPrimary, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold)
+                    SettingsField(
+                        label = "标题",
+                        value = renameText,
+                        onValueChange = { renameText = it },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        SettingsChoice("取消", false, { renameTarget = null }, Modifier.weight(1f))
+                        SettingsChoice("保存", true, {
+                            graph.chat.renameThread(target.id, renameText)
+                            renameTarget = null
+                        }, Modifier.weight(1f))
+                    }
+                }
             }
         }
     }

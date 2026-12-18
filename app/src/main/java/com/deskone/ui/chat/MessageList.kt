@@ -175,6 +175,14 @@ private fun AssistantMessage(graph: AppGraph, message: ChatMessage, projectName:
                 onDeny = { graph.chat.denyGate(gate.id) },
             )
         }
+        message.questionGate?.let { gate ->
+            Spacer(Modifier.height(6.dp))
+            QuestionGateCard(
+                gate = gate,
+                onAnswer = { selected, custom -> graph.chat.answerQuestion(gate.eventId, selected, custom) },
+                onReject = { graph.chat.rejectQuestion(gate.eventId) },
+            )
+        }
         if (message.content.isNotBlank()) {
             if (hasProcess) Spacer(Modifier.height(10.dp))
             SelectionContainer {

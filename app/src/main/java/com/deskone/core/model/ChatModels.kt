@@ -36,6 +36,21 @@ enum class ToolCallStatus { RUNNING, WAITING_APPROVAL, SUCCESS, DENIED, FAILED }
 
 enum class GateStatus { PENDING, APPROVED, DENIED }
 
+data class QuestionOptionState(
+    val label: String,
+    val description: String? = null,
+)
+
+data class QuestionGateState(
+    val eventId: String,
+    val sessionId: String,
+    val question: String,
+    val detail: String? = null,
+    val options: List<QuestionOptionState> = emptyList(),
+    val status: GateStatus = GateStatus.PENDING,
+    val selected: List<String> = emptyList(),
+)
+
 data class SafetyGateState(
     val id: String,
     val toolCallId: String,
@@ -55,6 +70,7 @@ data class ChatMessage(
     val thinkingRunning: Boolean = false,
     val toolCalls: List<ToolCallState> = emptyList(),
     val safetyGate: SafetyGateState? = null,
+    val questionGate: QuestionGateState? = null,
     val streaming: Boolean = false,
     val error: String? = null,
     val modelId: String = "",
@@ -71,10 +87,15 @@ data class ChatThread(
     val contextTrayVisible: Boolean = true,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
+    val backend: AgentBackend = AgentBackend.DSH,
+    val remoteSessionId: String? = null,
+    val archived: Boolean = false,
 )
 
 data class Project(
     val id: String,
     val name: String,
     val relativePath: String,
+    val workspaceId: String? = null,
+    val guestPath: String? = null,
 )

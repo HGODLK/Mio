@@ -51,6 +51,8 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.deskone.AppGraph
+import com.deskone.core.model.AgentBackend
+import com.deskone.theme.DeskRadius
 import com.deskone.core.model.ChatThread
 import com.deskone.motion.deskSpring
 import com.deskone.state.SettingsSection
@@ -77,6 +79,7 @@ fun ComposerPane(
 ) {
     val palette = LocalDeskPalette.current
     val safetyGate by graph.settings.safetyGateEnabled.collectAsState()
+    val agentBackend by graph.settings.agentBackend.collectAsState()
     val activeThreadId by graph.chat.activeThreadId.collectAsState()
     val streaming = activeThreadId == thread.id || thread.messages.lastOrNull()?.streaming == true
 
@@ -110,6 +113,32 @@ fun ComposerPane(
                 shadowElevation = 10.dp,
             ) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 7.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        AgentBackend.entries.forEach { backend ->
+                            val selected = backend == agentBackend
+                            Box(
+                                modifier = Modifier
+                                    .height(26.dp)
+                                    .clip(RoundedCornerShape(DeskRadius.control))
+                                    .background(if (selected) palette.accentSoft else palette.low)
+                                    .clickable { graph.settings.selectAgentBackend(backend) }
+                                    .padding(horizontal = 9.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = backend.label,
+                                    color = if (selected) palette.accent else palette.textSecondary,
+                                    fontSize = DeskType.caption,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
                     BasicTextField(
                         value = draft,
                         onValueChange = onDraftChange,

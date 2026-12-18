@@ -13,7 +13,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 enum class WorkbenchTab(val label: String) { BROWSER("浏览器"), CODE("代码"), OFFICE("Office") }
-enum class SettingsSection(val label: String) { MODEL("模型渠道"), RUNTIME("运行引擎"), SECURITY("安全与外观"), ABOUT("关于") }
+enum class SettingsSection(val label: String) { MODEL("模型渠道"), RUNTIME("运行引擎"), AGENTS("外部 Agent"), SECURITY("安全与外观"), ABOUT("关于") }
 
 data class ShellUiState(
     val layoutRatio: DeskRatio? = null,

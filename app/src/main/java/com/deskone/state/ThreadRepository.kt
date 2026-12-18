@@ -1,10 +1,12 @@
 package com.deskone.state
 
+import com.deskone.core.model.AgentBackend
 import com.deskone.core.model.ChatMessage
 import com.deskone.core.model.ChatThread
 import com.deskone.core.model.Project
 import com.deskone.core.storage.AppPreferences
 import com.deskone.core.storage.ConversationStore
+import com.deskone.dsh.SessionSummary
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -16,18 +18,23 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.UUID
 
-/** 项目分组与线程选择、会话更新和防抖持久化。 */
+/** 项目分组、DSH 远程会话与本地占位线程的选择和持久化。 */
 class ThreadRepository(
     private val prefs: AppPreferences,
     private val store: ConversationStore,
-    val projects: List<Project>,
+    initialProjects: List<Project>,
     private val scope: CoroutineScope,
     initialThreads: List<ChatThread>,
 ) {
+    private val _projects = MutableStateFlow(initialProjects.ifEmpty { listOf(defaultProject()) })
+    val projects: StateFlow<List<Project>> = _projects.asStateFlow()
+
     private val _threads = MutableStateFlow(initialThreads)
     val threads: StateFlow<List<ChatThread>> = _threads.asStateFlow()
 
-    private val initialProjectId = prefs.selectedProjectId?.takeIf { id -> projects.any { it.id == id } } ?: projects.first().id
+    private val initialProjectId = prefs.selectedProjectId
+        ?.takeIf { id -> _projects.value.any { it.id == id } }
+        ?: _projects.value.first().id
     private val _selectedProjectId = MutableStateFlow(initialProjectId)
     val selectedProjectId: StateFlow<String> = _selectedProjectId.asStateFlow()
 
@@ -41,23 +48,78 @@ class ThreadRepository(
         selectInitialThread()
     }
 
-    fun currentProject(): Project = project(_selectedProjectId.value) ?: projects.first()
-    fun project(id: String): Project? = projects.firstOrNull { it.id == id }
+    fun currentProject(): Project = project(_selectedProjectId.value) ?: _projects.value.first()
+    fun project(id: String): Project? = _projects.value.firstOrNull { it.id == id }
     fun thread(id: String): ChatThread? = _threads.value.firstOrNull { it.id == id }
     fun currentThread(): ChatThread? = thread(_selectedThreadId.value)
+
+    fun setProjects(projects: List<Project>) {
+        val next = projects.ifEmpty { listOf(defaultProject()) }
+        if (next == _projects.value) return
+        _projects.value = next
+        val selected = next.firstOrNull { it.id == _selectedProjectId.value } ?: next.first()
+        if (selected.id != _selectedProjectId.value) {
+            _selectedProjectId.value = selected.id
+            prefs.selectedProjectId = selected.id
+            onProjectChanged(selected)
+        }
+    }
+
+    /** 用 DSH session/list 的结果同步远程会话，同时保留尚未发送的本地草稿线程。 */
+    fun mergeRemoteSessions(sessions: List<SessionSummary>, archivedIds: Set<String> = emptySet()) {
+        val existingBySession = _threads.value.filter { it.remoteSessionId != null }
+            .associateBy { it.remoteSessionId!! }
+        val localThreads = _threads.value.filter { it.remoteSessionId == null && it.backend == AgentBackend.DSH }
+        val remoteThreads = sessions.filterNot { it.isSubagent }.map { session ->
+            val existing = existingBySession[session.sessionId]
+            val projectId = matchingProject(session.cwd)?.id ?: _selectedProjectId.value
+            existing?.copy(
+                projectId = projectId,
+                title = session.title?.takeIf { it.isNotBlank() } ?: existing.title,
+                updatedAt = session.updatedAt.coerceAtLeast(existing.updatedAt),
+                backend = AgentBackend.DSH,
+                remoteSessionId = session.sessionId,
+                archived = session.sessionId in archivedIds,
+            ) ?: ChatThread(
+                id = "dsh-${session.sessionId}",
+                projectId = projectId,
+                title = session.title?.takeIf { it.isNotBlank() } ?: "新对话",
+                contextTrayVisible = false,
+                createdAt = session.updatedAt,
+                updatedAt = session.updatedAt,
+                backend = AgentBackend.DSH,
+                remoteSessionId = session.sessionId,
+                archived = session.sessionId in archivedIds,
+            )
+        }
+        val otherBackend = _threads.value.filter { it.backend != AgentBackend.DSH }
+        val merged = (localThreads + remoteThreads + otherBackend).sortedByDescending { it.updatedAt }
+        _threads.value = merged
+        val selected = _selectedThreadId.value.takeIf { id -> merged.any { it.id == id && !it.archived } }
+            ?: merged.firstOrNull { !it.archived }?.id
+            ?: merged.firstOrNull()?.id
+        if (selected != null) selectThreadInternal(selected)
+        schedulePersist()
+    }
+
+    private fun matchingProject(cwd: String?): Project? {
+        if (cwd.isNullOrBlank()) return null
+        return _projects.value.firstOrNull { it.guestPath == cwd }
+            ?: _projects.value.firstOrNull { cwd.startsWith((it.guestPath ?: "/nonexistent") + "/") }
+    }
 
     fun selectProject(projectId: String) {
         val project = project(projectId) ?: return
         _selectedProjectId.value = project.id
         prefs.selectedProjectId = project.id
-        val candidate = _threads.value.filter { it.projectId == project.id }.maxByOrNull { it.updatedAt }
-            ?: createThread(project.id)
+        val candidate = _threads.value.filter { it.projectId == project.id && !it.archived }
+            .maxByOrNull { it.updatedAt } ?: createThread(project.id)
         selectThreadInternal(candidate.id)
         onProjectChanged(project)
     }
 
     fun newThread(): ChatThread {
-        val thread = createThread(_selectedProjectId.value)
+        val thread = createThread(_selectedProjectId.value, backend = prefs.agentBackend)
         selectThreadInternal(thread.id)
         return thread
     }
@@ -65,11 +127,23 @@ class ThreadRepository(
     fun selectThread(threadId: String) {
         val target = thread(threadId) ?: return
         if (target.projectId != _selectedProjectId.value) {
-            _selectedProjectId.value = target.projectId
-            prefs.selectedProjectId = target.projectId
-            project(target.projectId)?.let(onProjectChanged)
+            project(target.projectId)?.let {
+                _selectedProjectId.value = it.id
+                prefs.selectedProjectId = it.id
+                onProjectChanged(it)
+            }
         }
         selectThreadInternal(threadId)
+    }
+
+    fun renameThread(threadId: String, title: String) {
+        updateThread(threadId, persistNow = true) { it.copy(title = title.ifBlank { it.title }, updatedAt = System.currentTimeMillis()) }
+    }
+
+    fun archiveThread(threadId: String) {
+        updateThread(threadId, persistNow = true) { it.copy(archived = true) }
+        val next = _threads.value.filter { !it.archived }.maxByOrNull { it.updatedAt }
+        if (next != null) selectThreadInternal(next.id)
     }
 
     fun updateThread(threadId: String, persistNow: Boolean = false, transform: (ChatThread) -> ChatThread) {
@@ -105,9 +179,9 @@ class ThreadRepository(
 
     private fun selectInitialThread() {
         val projectId = _selectedProjectId.value
-        val preferred = prefs.selectedThreadId?.let(::thread)?.takeIf { it.projectId == projectId }
+        val preferred = prefs.selectedThreadId?.let(::thread)?.takeIf { it.projectId == projectId && !it.archived }
         val candidate = preferred
-            ?: _threads.value.filter { it.projectId == projectId }.maxByOrNull { it.updatedAt }
+            ?: _threads.value.filter { it.projectId == projectId && !it.archived }.maxByOrNull { it.updatedAt }
             ?: createThread(projectId)
         selectThreadInternal(candidate.id)
     }
@@ -117,7 +191,7 @@ class ThreadRepository(
         prefs.selectedThreadId = threadId
     }
 
-    private fun createThread(projectId: String): ChatThread {
+    private fun createThread(projectId: String, backend: AgentBackend = AgentBackend.DSH): ChatThread {
         val now = System.currentTimeMillis()
         val created = ChatThread(
             id = UUID.randomUUID().toString(),
@@ -126,6 +200,7 @@ class ThreadRepository(
             contextTrayVisible = true,
             createdAt = now,
             updatedAt = now,
+            backend = backend,
         )
         _threads.update { listOf(created) + it }
         schedulePersist()
@@ -142,4 +217,8 @@ class ThreadRepository(
     }
 
     private suspend fun withContextIo(block: () -> Unit) = kotlinx.coroutines.withContext(Dispatchers.IO) { block() }
+
+    private companion object {
+        fun defaultProject() = Project("root-workspace", "工作区", "/root/workspace", guestPath = "/root/workspace")
+    }
 }

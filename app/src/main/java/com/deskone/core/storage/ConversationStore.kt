@@ -1,7 +1,10 @@
 package com.deskone.core.storage
 
 import android.content.Context
+import com.deskone.core.model.AgentBackend
 import com.deskone.core.model.ChatMessage
+import com.deskone.core.model.QuestionGateState
+import com.deskone.core.model.QuestionOptionState
 import com.deskone.core.model.ChatThread
 import com.deskone.core.model.DiffLine
 import com.deskone.core.model.DiffLineType
@@ -46,6 +49,9 @@ class ConversationStore(context: Context) {
         .put("contextTrayVisible", thread.contextTrayVisible)
         .put("createdAt", thread.createdAt)
         .put("updatedAt", thread.updatedAt)
+        .put("backend", thread.backend.name)
+        .put("remoteSessionId", thread.remoteSessionId)
+        .put("archived", thread.archived)
         .put("messages", JSONArray().apply { thread.messages.forEach { put(messageToJson(it)) } })
 
     private fun threadFromJson(json: JSONObject): ChatThread {
@@ -60,6 +66,9 @@ class ConversationStore(context: Context) {
             contextTrayVisible = json.optBoolean("contextTrayVisible", messages.isEmpty()),
             createdAt = json.optLong("createdAt"),
             updatedAt = json.optLong("updatedAt"),
+            backend = runCatching { AgentBackend.valueOf(json.optString("backend")) }.getOrDefault(AgentBackend.DSH),
+            remoteSessionId = json.optString("remoteSessionId").ifBlank { null },
+            archived = json.optBoolean("archived", false),
         )
     }
 
@@ -76,12 +85,14 @@ class ConversationStore(context: Context) {
         .put("durationMs", message.durationMs)
         .put("toolCalls", JSONArray().apply { message.toolCalls.forEach { put(toolToJson(it)) } })
         .put("safetyGate", message.safetyGate?.let(::gateToJson) ?: JSONObject.NULL)
+        .put("questionGate", message.questionGate?.let(::questionGateToJson) ?: JSONObject.NULL)
 
     private fun messageFromJson(json: JSONObject): ChatMessage {
         val tools = json.optJSONArray("toolCalls")?.let { array ->
             List(array.length()) { toolFromJson(array.getJSONObject(it)) }
         }.orEmpty()
         val gate = json.optJSONObject("safetyGate")?.let(::gateFromJson)
+        val questionGate = json.optJSONObject("questionGate")?.let(::questionGateFromJson)
         return ChatMessage(
             id = json.optString("id"),
             role = runCatching { MessageRole.valueOf(json.optString("role")) }.getOrDefault(MessageRole.ASSISTANT),
@@ -91,6 +102,7 @@ class ConversationStore(context: Context) {
             streaming = false,
             toolCalls = tools,
             safetyGate = gate,
+            questionGate = questionGate,
             error = json.optString("error").ifBlank { null },
             modelId = json.optString("modelId"),
             createdAt = json.optLong("createdAt"),
@@ -129,6 +141,36 @@ class ConversationStore(context: Context) {
         .put("reason", gate.reason)
         .put("status", gate.status.name)
         .put("diff", gate.diff?.let(::diffToJson) ?: JSONObject.NULL)
+
+    private fun questionGateToJson(gate: QuestionGateState) = JSONObject()
+        .put("eventId", gate.eventId)
+        .put("sessionId", gate.sessionId)
+        .put("question", gate.question)
+        .put("detail", gate.detail)
+        .put("options", JSONArray().apply { gate.options.forEach { put(JSONObject().put("label", it.label).put("description", it.description)) } })
+        .put("status", gate.status.name)
+        .put("selected", JSONArray(gate.selected))
+
+    private fun questionGateFromJson(json: JSONObject): QuestionGateState {
+        val options = json.optJSONArray("options")?.let { array ->
+            List(array.length()) { index ->
+                val item = array.optJSONObject(index) ?: JSONObject()
+                QuestionOptionState(item.optString("label"), item.optString("description").ifBlank { null })
+            }
+        }.orEmpty()
+        val selected = json.optJSONArray("selected")?.let { array ->
+            List(array.length()) { array.optString(it) }.filter { it.isNotEmpty() }
+        }.orEmpty()
+        return QuestionGateState(
+            eventId = json.optString("eventId"),
+            sessionId = json.optString("sessionId"),
+            question = json.optString("question"),
+            detail = json.optString("detail").ifBlank { null },
+            options = options,
+            status = runCatching { GateStatus.valueOf(json.optString("status")) }.getOrDefault(GateStatus.PENDING),
+            selected = selected,
+        )
+    }
 
     private fun gateFromJson(json: JSONObject) = SafetyGateState(
         id = json.optString("id"),

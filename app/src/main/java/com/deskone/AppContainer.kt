@@ -2,15 +2,17 @@ package com.deskone
 
 import android.app.Application
 import com.deskone.cdp.CdpLoopbackProxy
+import com.deskone.core.model.Project
 import com.deskone.core.storage.AppPreferences
 import com.deskone.core.storage.ConversationStore
 import com.deskone.core.storage.SecretStore
 import com.deskone.data.browser.BrowserController
-import com.deskone.data.channel.ChannelRepository
 import com.deskone.data.terminal.TerminalController
 import com.deskone.data.workspace.WorkspaceRepository
+import com.deskone.dsh.Workspace
 import com.deskone.engine.EngineHost
 import com.deskone.state.DshChatController
+import com.deskone.state.DshEngineSession
 import com.deskone.state.OfficeController
 import com.deskone.state.SettingsController
 import com.deskone.state.ShellController
@@ -31,12 +33,12 @@ data class BootstrapState(val ready: Boolean = false, val error: String? = null)
 data class AppGraph(
     val shell: ShellController,
     val settings: SettingsController,
+    val engine: DshEngineSession,
     val threads: ThreadRepository,
     val workspace: WorkspaceController,
     val office: OfficeController,
     val terminal: TerminalController,
     val chat: DshChatController,
-    val channels: ChannelRepository,
     val browser: BrowserController,
 )
 
@@ -46,7 +48,6 @@ class AppContainer(private val app: Application) {
     val preferences = AppPreferences(app)
     private val secrets = SecretStore(app)
     private val workspaceRepository = WorkspaceRepository(app)
-    private val channelRepository = ChannelRepository(preferences, secrets)
     private val cdpProxy = CdpLoopbackProxy()
     val browserController = BrowserController(cdpProxy)
 
@@ -77,7 +78,7 @@ class AppContainer(private val app: Application) {
                 val threadRepository = ThreadRepository(
                     prefs = preferences,
                     store = conversationStore,
-                    projects = workspaceRepository.projects,
+                    initialProjects = workspaceRepository.projects,
                     scope = scope,
                     initialThreads = initialThreads,
                 )
@@ -85,8 +86,9 @@ class AppContainer(private val app: Application) {
                 val officeController = OfficeController(app, workspaceRepository, scope)
                 val terminalController = TerminalController(workspaceRepository, scope)
                 val engineHost = EngineHost(app, scope)
-                val settingsController = SettingsController(app, preferences, channelRepository, engineHost, scope)
-                val chatCoordinator = DshChatController(scope, threadRepository)
+                val engine = DshEngineSession(engineHost, secrets, preferences, scope)
+                val settingsController = SettingsController(app, preferences, engineHost, engine, scope)
+                val chatController = DshChatController(scope, threadRepository, engine)
                 threadRepository.onProjectChanged = { project ->
                     workspaceController.setProject(project)
                     officeController.setProject(project)
@@ -96,15 +98,33 @@ class AppContainer(private val app: Application) {
                 workspaceController.setProject(initialProject)
                 officeController.setProject(initialProject)
                 terminalController.setProject(initialProject)
+                settingsController.refreshMemory()
+
+                scope.launch {
+                    engine.workspaces.collect { workspaces ->
+                        threadRepository.setProjects(projectsFromWorkspaces(workspaces))
+                    }
+                }
+                scope.launch {
+                    engine.sessions.collect { sessions ->
+                        threadRepository.mergeRemoteSessions(sessions, engine.archivedSessionIds.value)
+                    }
+                }
+                scope.launch {
+                    engine.archivedSessionIds.collect { archived ->
+                        threadRepository.mergeRemoteSessions(engine.sessions.value, archived)
+                    }
+                }
+
                 graph = AppGraph(
                     shell = shell,
                     settings = settingsController,
+                    engine = engine,
                     threads = threadRepository,
                     workspace = workspaceController,
                     office = officeController,
                     terminal = terminalController,
-                    chat = chatCoordinator,
-                    channels = channelRepository,
+                    chat = chatController,
                     browser = browserController,
                 )
                 _bootstrap.value = BootstrapState(ready = true)
@@ -113,6 +133,20 @@ class AppContainer(private val app: Application) {
                 _bootstrap.value = BootstrapState(ready = false, error = "初始化失败：${error.message ?: "未知错误"}")
             }
         }
+    }
+
+    private fun projectsFromWorkspaces(workspaces: List<Workspace>): List<Project> {
+        val fromServer = workspaces.map { workspace ->
+            Project(
+                id = "dsh-${workspace.workspaceId}",
+                name = workspace.title.ifBlank { workspace.path.substringAfterLast('/').ifBlank { "工作区" } },
+                relativePath = workspace.path,
+                workspaceId = workspace.workspaceId,
+                guestPath = workspace.path,
+            )
+        }
+        val default = Project("root-workspace", "工作区", "/root/workspace", guestPath = "/root/workspace")
+        return listOf(default) + fromServer.filterNot { it.guestPath == default.guestPath }
     }
 
     fun retry() {

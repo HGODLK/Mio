@@ -5,6 +5,9 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.os.SystemClock
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,6 +31,9 @@ import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.HelpOutline
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Terminal
@@ -49,7 +55,10 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -57,9 +66,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.deskone.core.model.ChatMessage
 import com.deskone.core.model.GateStatus
+import com.deskone.core.model.QuestionGateState
 import com.deskone.core.model.SafetyGateState
 import com.deskone.core.model.ToolCallState
 import com.deskone.core.model.ToolCallStatus
+import com.deskone.dsh.DshToolPresenter
+import com.deskone.theme.DeskRadius
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.theme.MonoFamily
@@ -304,10 +316,11 @@ fun ToolRow(
     var expanded by remember(tool.id) { mutableStateOf(false) }
     val hasDetail = tool.diff != null || tool.result.isNotBlank() || tool.summary.isNotBlank()
     Column(Modifier.fillMaxWidth()) {
+        val presentation = DshToolPresenter.describe(tool.name, tool.argumentsJson)
         ActivityLine(
             icon = toolIcon(tool.name),
-            label = toolVerb(tool.name),
-            detail = tool.targetPath ?: tool.summary.takeIf { it.isNotBlank() },
+            label = presentation.verb,
+            detail = presentation.targetPath ?: presentation.summary.takeIf { it.isNotBlank() } ?: tool.summary.takeIf { it.isNotBlank() },
             detailMono = tool.targetPath != null,
             expanded = if (hasDetail) expanded else null,
             onClick = if (hasDetail) ({ expanded = !expanded }) else null,
@@ -469,7 +482,82 @@ fun SafetyGateCard(
 }
 
 @Composable
-private fun GateButton(text: String, background: Color, color: Color, onClick: () -> Unit, modifier: Modifier) {
+fun QuestionGateCard(
+    gate: QuestionGateState,
+    onAnswer: (List<String>, String?) -> Unit,
+    onReject: () -> Unit,
+) {
+    val palette = LocalDeskPalette.current
+    if (gate.status != GateStatus.PENDING) {
+        ActivityLine(
+            icon = Icons.Rounded.HelpOutline,
+            label = if (gate.status == GateStatus.APPROVED) "已回答" else "已拒绝回答",
+            detail = gate.question,
+            expanded = null,
+            onClick = null,
+        )
+        return
+    }
+    var custom by remember(gate.eventId) { mutableStateOf("") }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(DeskRadius.card))
+            .background(palette.approval.copy(alpha = 0.08f))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.HelpOutline, contentDescription = null, tint = palette.approval, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(gate.question, color = palette.textPrimary, fontSize = DeskType.body, fontWeight = FontWeight.SemiBold)
+        }
+        gate.detail?.takeIf { it.isNotBlank() }?.let { detail ->
+            Text(detail, color = palette.textSecondary, fontSize = DeskType.detail, lineHeight = 20.sp)
+        }
+        if (gate.options.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                gate.options.forEach { option ->
+                    GateButton(
+                        text = option.label,
+                        background = palette.high,
+                        color = palette.textPrimary,
+                        onClick = { onAnswer(listOf(option.label), null) },
+                    )
+                }
+            }
+        } else {
+            BasicTextField(
+                value = custom,
+                onValueChange = { custom = it },
+                singleLine = true,
+                textStyle = TextStyle(color = palette.textPrimary, fontSize = DeskType.detail),
+                cursorBrush = SolidColor(palette.accent),
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(DeskRadius.control)).background(palette.low).padding(horizontal = 10.dp, vertical = 9.dp),
+                decorationBox = { inner ->
+                    Box {
+                        if (custom.isEmpty()) Text("输入回答", color = palette.textMuted, fontSize = DeskType.detail)
+                        inner()
+                    }
+                },
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            GateButton("拒绝", background = palette.high, color = palette.textPrimary, onClick = onReject, modifier = Modifier.weight(1f))
+            if (gate.options.isEmpty()) {
+                GateButton("回答", background = palette.accent, color = palette.onAccent, onClick = {
+                    if (custom.isNotBlank()) onAnswer(emptyList(), custom.trim())
+                }, modifier = Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun GateButton(text: String, background: Color, color: Color, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
             .heightIn(min = 40.dp)
@@ -481,29 +569,38 @@ private fun GateButton(text: String, background: Color, color: Color, onClick: (
 }
 
 private fun toolVerb(name: String): String = when (name) {
-    "list_files" -> "浏览"
-    "read_file" -> "读取"
-    "write_file" -> "编辑"
-    else -> name
+    "bash", "pwsh", "terminal" -> "运行"
+    "read" -> "读取"
+    "write" -> "写入"
+    "edit", "str_replace_editor" -> "编辑"
+    "grep", "glob" -> "搜索"
+    "web_search" -> "搜索网页"
+    "web_fetch" -> "打开网页"
+    "todo_write" -> "更新计划"
+    else -> name.ifBlank { "调用工具" }
 }
 
 private fun toolIcon(name: String): ImageVector = when (name) {
-    "list_files" -> Icons.Rounded.FolderOpen
-    "read_file" -> Icons.Rounded.Description
-    "write_file" -> Icons.Rounded.Edit
+    "bash", "pwsh", "terminal" -> Icons.Rounded.Terminal
+    "read", "read_image" -> Icons.Rounded.Description
+    "write", "edit", "str_replace_editor" -> Icons.Rounded.Edit
+    "grep", "glob" -> Icons.Rounded.Search
+    "web_search", "web_fetch" -> Icons.Rounded.Language
+    "todo_write" -> Icons.Rounded.DoneAll
     else -> Icons.Rounded.Terminal
 }
 
-/** 汇总一轮里的工具调用，例如“浏览了目录，读取了 2 个文件，修改了 1 个文件”。 */
+/** 汇总一轮里的工具调用；DSH 的命令工具显示成“执行了 N 条命令”。 */
 private fun summarizeTools(tools: List<ToolCallState>): String {
+    val verbs = tools.map { DshToolPresenter.describe(it.name, it.argumentsJson).verb }
+    val commands = verbs.count { it == "运行" }
+    val edits = verbs.count { it == "编辑" || it == "写入" }
+    val searches = verbs.count { it == "搜索" || it == "搜索网页" || it == "打开网页" }
+    val others = tools.size - commands - edits - searches
     val parts = mutableListOf<String>()
-    val lists = tools.count { it.name == "list_files" }
-    val reads = tools.count { it.name == "read_file" }
-    val writes = tools.count { it.name == "write_file" }
-    val others = tools.size - lists - reads - writes
-    if (lists > 0) parts += if (lists == 1) "浏览了目录" else "浏览了 $lists 个目录"
-    if (reads > 0) parts += "读取了 $reads 个文件"
-    if (writes > 0) parts += "修改了 $writes 个文件"
+    if (commands > 0) parts += "执行了 $commands 条命令"
+    if (edits > 0) parts += "修改了 $edits 个文件"
+    if (searches > 0) parts += "搜索了 $searches 次"
     if (others > 0) parts += "调用了 $others 个工具"
     return parts.joinToString("，")
 }

@@ -9,7 +9,8 @@ enum class RuntimeMode(val label: String, val wire: String) {
 enum class AgentBackend(val label: String, val wire: String) {
     DSH("DSH", "dsh"),
     CLAUDE_CODE("Claude Code", "claude"),
-    ANTIGRAVITY("Antigravity", "agy"),
+    CODEX("Codex", "codex"),
+    ANTIGRAVITY("Antigravity", "acp:agy"),
 }
 
 data class RuntimeStatus(

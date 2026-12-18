@@ -6,38 +6,35 @@ import com.deskone.core.model.GitChangeSet
 import com.deskone.core.model.OfficeDocument
 import com.deskone.core.model.Project
 import com.deskone.core.model.WorkspaceFile
+import com.deskone.engine.files.GuestFiles
 import java.io.File
 import java.security.MessageDigest
 
-/** 工作区文件系统入口。所有路径都限制在应用私有工作区目录内。 */
-class WorkspaceRepository(context: Context) {
+/** 工作区文件系统入口；DSH 工作区直接映射到 rootfs 的客人路径。 */
+class WorkspaceRepository(private val context: Context) {
     private val baseDir = File(context.filesDir, "workspaces")
+    private val rootfs get() = GuestFiles.rootfs(context)
 
     val projects: List<Project> = listOf(
-        Project("deskone-demo", "DeskOne 示例工作区", "deskone-demo"),
-        Project("scratchpad", "草稿纸", "scratchpad"),
+        Project("root-workspace", "工作区", "/root/workspace", guestPath = "/root/workspace"),
     )
 
     fun ensureWorkspaces(): List<Project> {
-        projects.forEach { project ->
-            val root = root(project)
-            if (!File(root, ".git").isDirectory) {
-                if (project.id == "deskone-demo") SampleWorkspaceFactory.populateDemo(root)
-                else SampleWorkspaceFactory.populateScratchpad(root)
-                val created = GitWorkspaceService(root).initializeIfNeeded("初始化 ${project.name}")
-                if (created && project.id == "deskone-demo") SampleWorkspaceFactory.applyDemoEdits(root)
-            }
-        }
+        projects.forEach { project -> root(project).mkdirs() }
         return projects
     }
 
-    fun root(project: Project): File = File(baseDir, project.relativePath)
+    fun root(project: Project): File {
+        val guest = project.guestPath ?: project.relativePath
+        if (guest.startsWith("/")) return File(rootfs, guest.removePrefix("/"))
+        return File(baseDir, project.relativePath)
+    }
 
     fun listFiles(project: Project): List<WorkspaceFile> {
         val root = root(project)
         if (!root.isDirectory) return emptyList()
         return root.walkTopDown()
-            .onEnter { it.name != ".git" && it.name != "build" }
+            .onEnter { it.name !in SKIP_DIRS && it != root }
             .filter { it.isFile }
             .map { file ->
                 WorkspaceFile(
@@ -109,6 +106,7 @@ class WorkspaceRepository(context: Context) {
     }
 
     private companion object {
+        val SKIP_DIRS = setOf(".git", "node_modules", "build", ".dsh", ".gradle")
         val TEXT_EXTENSIONS = setOf(
             "kt", "kts", "java", "xml", "json", "md", "markdown", "txt", "html", "htm", "css", "js", "ts",
             "csv", "tsv", "yml", "yaml", "gradle", "properties", "sh", "py", "c", "h", "cpp", "hpp",

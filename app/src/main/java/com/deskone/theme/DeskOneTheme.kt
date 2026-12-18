@@ -20,6 +20,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
@@ -109,6 +110,14 @@ object DeskType {
     val display: TextUnit = 24.sp
     /** 统计大数字。 */
     val hero: TextUnit = 28.sp
+}
+
+/** 与 MusicOne 一致的主题圆角：控件 12dp、卡片 20dp、弹层 28dp、胶囊 99dp。 */
+object DeskRadius {
+    val control = 12.dp
+    val card = 20.dp
+    val sheet = 28.dp
+    val pill = 99.dp
 }
 
 private val DeskTypography = Typography(

@@ -1,6 +1,5 @@
 package com.deskone.ui.chat
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,26 +41,23 @@ import androidx.compose.ui.unit.sp
 import com.deskone.AppGraph
 import com.deskone.core.model.effortTitle
 import com.deskone.state.SettingsSection
+import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.theme.MonoFamily
 import com.deskone.ui.components.AnchoredPopup
 import com.deskone.ui.components.SpringAppear
-import androidx.compose.material3.Icon
-import com.deskone.theme.DeskType
 
 @Composable
 fun ModelPicker(graph: AppGraph) {
     val palette = LocalDeskPalette.current
-    val profiles by graph.channels.profiles.collectAsState()
-    val selectedId by graph.channels.selectedId.collectAsState()
-    val effort by graph.channels.selectedEffort.collectAsState()
-    val profile = profiles.firstOrNull { it.id == selectedId } ?: profiles.firstOrNull()
+    val models by graph.settings.models.collectAsState()
+    val selectedKey by graph.settings.selectedModelKey.collectAsState()
+    val effort by graph.settings.selectedEffort.collectAsState()
+    val current = models.firstOrNull { it.key == selectedKey } ?: models.firstOrNull()
     var expanded by remember { mutableStateOf(false) }
     var anchor by remember { mutableStateOf(Rect.Zero) }
 
-    Box(
-        modifier = Modifier.onGloballyPositioned { anchor = it.boundsInWindow() },
-    ) {
+    Box(modifier = Modifier.onGloballyPositioned { anchor = it.boundsInWindow() }) {
         Row(
             modifier = Modifier
                 .height(32.dp)
@@ -71,18 +68,18 @@ fun ModelPicker(graph: AppGraph) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = profile?.modelId ?: "未配置模型",
+                text = current?.displayName ?: "未配置模型",
                 color = palette.textSecondary,
                 fontSize = DeskType.detail,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.width(132.dp),
             )
-            Spacer(Modifier.width(6.dp))
-            Box(
-                modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(palette.accentSoft).padding(horizontal = 6.dp, vertical = 2.dp),
-            ) {
-                Text(effortTitle(effort), color = palette.accent, fontSize = DeskType.caption, fontWeight = FontWeight.SemiBold)
+            if (effort.isNotBlank()) {
+                Spacer(Modifier.width(6.dp))
+                Box(Modifier.clip(RoundedCornerShape(8.dp)).background(palette.accentSoft).padding(horizontal = 6.dp, vertical = 2.dp)) {
+                    Text(effortTitle(effort), color = palette.accent, fontSize = DeskType.caption, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
     }
@@ -100,113 +97,98 @@ fun ModelPicker(graph: AppGraph) {
 @Composable
 private fun ModelPopoverCard(graph: AppGraph, onClose: () -> Unit) {
     val palette = LocalDeskPalette.current
-    val profiles by graph.channels.profiles.collectAsState()
-    val selectedId by graph.channels.selectedId.collectAsState()
-    val effort by graph.channels.selectedEffort.collectAsState()
-    val profile = profiles.firstOrNull { it.id == selectedId } ?: profiles.firstOrNull()
+    val models by graph.settings.models.collectAsState()
+    val selectedKey by graph.settings.selectedModelKey.collectAsState()
+    val effort by graph.settings.selectedEffort.collectAsState()
+    val current = models.firstOrNull { it.key == selectedKey } ?: models.firstOrNull()
     var page by remember { mutableStateOf(0) }
 
-    LaunchedEffect(selectedId) { page = 0 }
+    LaunchedEffect(selectedKey) { page = 0 }
 
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = palette.container,
-        border = BorderStroke(1.dp, palette.strong),
+        border = null,
         shadowElevation = 18.dp,
     ) {
         SpringAppear {
-            if (page == 0 && profile != null) {
-                val levels = profile.reasoningLevels
-                val selectedIndex = levels.indexOf(effort).takeIf { it >= 0 } ?: levels.indexOf("high").coerceAtLeast(0)
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 17.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(
-                        text = effortTitle(effort),
-                        color = palette.textPrimary,
-                        fontSize = DeskType.hero,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        text = effort,
-                        color = palette.accent,
-                        fontSize = DeskType.caption,
-                        fontFamily = MonoFamily,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { page = 1 }.padding(horizontal = 8.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(profile.modelId, color = palette.textSecondary, fontSize = DeskType.detail, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Spacer(Modifier.width(5.dp))
-                        Text("›", color = palette.textMuted, fontSize = DeskType.title)
+            if (page == 0) {
+                Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                    if (current == null) {
+                        Text("DSH 模型目录为空", color = palette.textPrimary, fontSize = DeskType.body, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "请先在 设置 → 模型渠道 中填写 DeepSeek API Key。",
+                            color = palette.textMuted,
+                            fontSize = DeskType.detail,
+                            lineHeight = 20.sp,
+                        )
+                    } else {
+                        Text(current.providerName, color = palette.textMuted, fontSize = DeskType.caption)
+                        Spacer(Modifier.height(4.dp))
+                        Text(current.displayName, color = palette.textPrimary, fontSize = DeskType.body, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { page = 1 }.padding(horizontal = 4.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(current.modelId, color = palette.textSecondary, fontSize = DeskType.detail, fontFamily = MonoFamily, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Spacer(Modifier.width(5.dp))
+                            Text("›", color = palette.textMuted, fontSize = DeskType.title)
+                        }
+                        if (current.reasoningLevels.isNotEmpty()) {
+                            Spacer(Modifier.height(10.dp))
+                            val selectedIndex = current.reasoningLevels.indexOf(effort).takeIf { it >= 0 } ?: 0
+                            ReasoningSlider(
+                                levels = current.reasoningLevels,
+                                selectedIndex = selectedIndex,
+                                onLevelSelected = { index -> graph.settings.setEffort(current.reasoningLevels[index]) },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text("拖动调节思考强度", color = palette.textMuted, fontSize = DeskType.caption)
+                        }
                     }
-                    Spacer(Modifier.height(10.dp))
-                    ReasoningSlider(
-                        levels = levels,
-                        selectedIndex = selectedIndex,
-                        onLevelSelected = { index -> graph.settings.setEffort(profile.id, levels[index]) },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        text = "拖动蓝色胶囊调节思考强度 · ${profile.contextWindow / 1000}K 上下文",
-                        color = palette.textMuted,
-                        fontSize = DeskType.caption,
-                    )
                 }
-            } else if (page == 1) {
+            } else {
                 Column(Modifier.fillMaxWidth().padding(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp)) {
-                        Text(
-                            "‹ 返回",
-                            color = palette.accent,
-                            fontSize = DeskType.detail,
-                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { page = 0 }.padding(horizontal = 6.dp, vertical = 4.dp),
-                        )
+                        Text("‹ 返回", color = palette.accent, fontSize = DeskType.detail,
+                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { page = 0 }.padding(horizontal = 6.dp, vertical = 4.dp))
                         Spacer(Modifier.width(5.dp))
                         Text("选择模型", color = palette.textPrimary, fontSize = DeskType.body, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                        Text(
-                            "管理渠道",
-                            color = palette.textMuted,
-                            fontSize = DeskType.caption,
+                        Text("管理模型", color = palette.textMuted, fontSize = DeskType.caption,
                             modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
                                 graph.shell.openSettings(SettingsSection.MODEL)
                                 onClose()
-                            }.padding(horizontal = 6.dp, vertical = 4.dp),
-                        )
+                            }.padding(horizontal = 6.dp, vertical = 4.dp))
                     }
                     Spacer(Modifier.height(5.dp))
                     Column(
                         modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp).verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
-                        profiles.forEach { item ->
-                            val active = item.id == selectedId
+                        models.forEach { item ->
+                            val active = item.key == selectedKey
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                                     .background(if (active) palette.high else Color.Transparent)
                                     .clickable {
-                                        graph.settings.selectModel(item.id)
+                                        graph.settings.selectModel(item.key)
                                         page = 0
                                     }
                                     .padding(horizontal = 9.dp, vertical = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(Modifier.weight(1f)) {
-                                    Text(item.modelId, color = palette.textPrimary, fontSize = DeskType.detail, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("${item.provider.shortLabel} · ${item.name}", color = palette.textMuted, fontSize = DeskType.micro, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(item.displayName, color = palette.textPrimary, fontSize = DeskType.detail,
+                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${item.providerName} · ${item.modelId}", color = palette.textMuted, fontSize = DeskType.micro, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 if (active) Icon(Icons.Rounded.Check, contentDescription = "当前模型", tint = palette.accent, modifier = Modifier.width(16.dp))
                             }
                         }
                     }
-                    Spacer(Modifier.height(6.dp))
-                    Text("测试渠道与 Key 请在 设置 → 模型渠道 中录入", color = palette.textMuted, fontSize = DeskType.micro, modifier = Modifier.padding(horizontal = 5.dp))
                 }
             }
         }
