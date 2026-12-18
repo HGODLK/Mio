@@ -24,9 +24,12 @@ fun defaultEffortFor(model: EngineModelOption, saved: String?): String {
 
 /** 思考强度在界面上的中文名字。 */
 fun effortTitle(level: String): String = when (level.lowercase()) {
-    "low", "minimal" -> "低"
+    "off" -> "关闭"
+    "minimal" -> "最小"
+    "low" -> "低"
     "medium" -> "中"
     "high" -> "高"
-    "max", "xhigh" -> "最大"
+    "xhigh" -> "超高"
+    "max" -> "最大"
     else -> level
 }

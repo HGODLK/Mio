@@ -167,11 +167,11 @@ fun ChatPane(
                 thread = thread,
                 draft = draft,
                 onDraftChange = { draft = it },
-                onSend = {
+                onSend = { images ->
                     val text = draft.trim()
-                    if (text.isNotEmpty()) {
+                    if (text.isNotEmpty() || images.isNotEmpty()) {
                         draft = ""
-                        graph.agent.send(thread.id, text)
+                        graph.agent.send(thread.id, text, images)
                     }
                 },
             )
