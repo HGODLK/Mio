@@ -1,5 +1,7 @@
 package com.deskone.state
 
+import android.app.ActivityManager
+import android.content.Context
 import android.net.Uri
 import com.deskone.core.model.AgentBackend
 import com.deskone.core.model.ConnectionTestResult
@@ -7,34 +9,37 @@ import com.deskone.core.model.MemoryStatus
 import com.deskone.core.model.ModelProfile
 import com.deskone.core.model.RuntimeMode
 import com.deskone.core.model.RuntimeStatus
-import com.deskone.core.runtime.RuntimeManager
 import com.deskone.core.storage.AppPreferences
 import com.deskone.data.channel.ChannelRepository
+import com.deskone.engine.EngineHost
+import com.deskone.engine.EngineStatus
+import com.deskone.engine.runtime.ResetKeep
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
-/** 设置弹窗的轻量状态与动作：渠道、Key 测试、运行引擎、安全与主题。 */
+/** 设置弹窗的轻量状态与动作：DSH 引擎、模型列表、安全与主题。 */
 class SettingsController(
+    private val context: Context,
     private val preferences: AppPreferences,
     private val channels: ChannelRepository,
-    private val runtime: RuntimeManager,
+    private val engineHost: EngineHost,
     private val scope: CoroutineScope,
 ) {
     val profiles: StateFlow<List<ModelProfile>> = channels.profiles
     val selectedModelId: StateFlow<String> = channels.selectedId
+    val engineStatus: StateFlow<EngineStatus> = engineHost.status
+    val installProgress: StateFlow<Float?> = engineHost.installProgress
 
     private val _connectionTest = MutableStateFlow(ConnectionTestResult())
     val connectionTest: StateFlow<ConnectionTestResult> = _connectionTest.asStateFlow()
 
-    private val _runtimeStatus = MutableStateFlow(runtime.refreshStatus())
+    private val _runtimeStatus = MutableStateFlow(RuntimeStatus())
     val runtimeStatus: StateFlow<RuntimeStatus> = _runtimeStatus.asStateFlow()
 
-    private val _memoryStatus = MutableStateFlow(runtime.memoryStatus())
+    private val _memoryStatus = MutableStateFlow(emptyMemoryStatus())
     val memoryStatus: StateFlow<MemoryStatus> = _memoryStatus.asStateFlow()
 
     private val _agentBackend = MutableStateFlow(preferences.agentBackend)
@@ -49,9 +54,25 @@ class SettingsController(
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
+    init {
+        scope.launch {
+            engineHost.status.collect { status ->
+                _runtimeStatus.value = RuntimeStatus(
+                    selectedMode = when {
+                        status.currentExecutionMode == "tawcroot" || status.tawcEngineEnabled -> RuntimeMode.TAWCROOT
+                        status.currentExecutionMode == "direct" || status.directEngineEnabled -> RuntimeMode.DIRECT_LAUNCH
+                        else -> RuntimeMode.PROOT
+                    },
+                    manifestPresent = status.runtimeBundled,
+                    lastStartMessage = status.error ?: status.phase,
+                )
+            }
+        }
+    }
+
     fun saveProfile(profile: ModelProfile, newKey: String?, clearKey: Boolean = false): ModelProfile? {
         val saved = runCatching { channels.saveProfile(profile, newKey, clearKey) }
-            .onFailure { _statusMessage.value = "保存渠道失败：${it.message}" }
+            .onFailure { _statusMessage.value = "保存模型失败：${it.message}" }
             .getOrNull() ?: return null
         _statusMessage.value = "已保存并切换到 ${saved.name}"
         _connectionTest.value = ConnectionTestResult()
@@ -60,7 +81,7 @@ class SettingsController(
 
     fun deleteProfile(id: String): Boolean {
         val removed = channels.deleteProfile(id)
-        _statusMessage.value = if (removed) "已删除渠道" else "至少保留一个模型渠道"
+        _statusMessage.value = if (removed) "已删除模型" else "至少保留一个模型"
         return removed
     }
 
@@ -76,7 +97,7 @@ class SettingsController(
         _connectionTest.value = ConnectionTestResult(
             running = false,
             success = false,
-            message = "模型请求改由 DSH 引擎处理，引擎连接完成后再验证模型。",
+            message = "模型请求由 DSH 引擎处理；引擎就绪后请在模型列表中选择并测试。",
         )
     }
 
@@ -85,8 +106,26 @@ class SettingsController(
     }
 
     fun selectRuntimeMode(mode: RuntimeMode) {
-        _runtimeStatus.value = runtime.selectMode(mode)
-        _statusMessage.value = "运行引擎已切换为 ${mode.label}"
+        runCatching {
+            when (mode) {
+                RuntimeMode.DIRECT_LAUNCH -> {
+                    engineHost.setTawcEngine(false)
+                    engineHost.setDirectEngine(true)
+                }
+                RuntimeMode.TAWCROOT -> {
+                    engineHost.setDirectEngine(false)
+                    engineHost.setTawcEngine(true)
+                }
+                RuntimeMode.PROOT -> {
+                    engineHost.setDirectEngine(false)
+                    engineHost.setTawcEngine(false)
+                }
+            }
+        }.onSuccess {
+            _statusMessage.value = "启动方式已切换为 ${mode.label}"
+        }.onFailure {
+            _statusMessage.value = "切换失败：${it.message ?: "请先停止引擎"}"
+        }
     }
 
     fun selectAgentBackend(backend: AgentBackend) {
@@ -105,31 +144,61 @@ class SettingsController(
     }
 
     fun importRootfs(uri: Uri, displayName: String) {
-        _statusMessage.value = "正在复制 rootfs 归档…"
-        scope.launch {
-            val result = runCatching { withContext(Dispatchers.IO) { runtime.importRootfs(uri, displayName) } }
-            result.onSuccess {
-                _runtimeStatus.value = it
-                _statusMessage.value = "已导入 ${it.importedArchive ?: "rootfs"}（${it.importedArchiveBytes / 1024} KB）"
-            }.onFailure { _statusMessage.value = "导入失败：${it.message ?: "未知错误"}" }
-        }
+        _statusMessage.value = "运行时随 APK 打包，不需要手动导入 rootfs。"
     }
 
     fun setRootfsDirectory(path: String) {
-        _runtimeStatus.value = runtime.setRootfsDirectory(path)
-        _statusMessage.value = if (path.isBlank()) "已清空 rootfs 目录" else "已记录 rootfs 目录"
+        _statusMessage.value = "运行时目录由 DeskOne 自动管理。"
     }
 
     fun startRuntime() {
-        _runtimeStatus.value = runtime.tryStart()
-        _statusMessage.value = _runtimeStatus.value.lastStartMessage
+        engineHost.start()
+        _statusMessage.value = "正在启动 DSH 引擎"
     }
 
+    fun stopRuntime() {
+        engineHost.stop()
+        _statusMessage.value = "正在停止 DSH 引擎"
+    }
+
+    fun installRuntime() {
+        scope.launch {
+            _statusMessage.value = "正在安装运行时"
+            val result = engineHost.install()
+            _statusMessage.value = result.exceptionOrNull()?.let { "安装失败：${it.message}" } ?: "运行时已安装"
+        }
+    }
+
+    fun resetRuntime(keep: Set<ResetKeep> = emptySet()) {
+        scope.launch {
+            _statusMessage.value = "正在重置运行时"
+            val result = engineHost.reset(keep)
+            _statusMessage.value = result.exceptionOrNull()?.let { "重置失败：${it.message}" } ?: "运行时已重置"
+        }
+    }
+
+    fun recentLogs(lines: Int = 200): List<String> = engineHost.recentLogs(lines)
+
     fun refreshMemory() {
-        _memoryStatus.value = runtime.memoryStatus()
+        _memoryStatus.value = readMemoryStatus()
     }
 
     fun clearStatus() {
         _statusMessage.value = null
     }
+
+    private fun readMemoryStatus(): MemoryStatus {
+        val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return emptyMemoryStatus()
+        val info = ActivityManager.MemoryInfo()
+        manager.getMemoryInfo(info)
+        val pid = android.os.Process.myPid()
+        val pss = manager.runningAppProcesses?.firstOrNull { it.pid == pid }?.pid?.let { 0L } ?: 0L
+        return MemoryStatus(
+            usedBytes = (info.totalMem - info.availMem).coerceAtLeast(0L),
+            totalBytes = info.totalMem,
+            appPidBytes = pss,
+        )
+    }
+
+    private fun emptyMemoryStatus(): MemoryStatus = MemoryStatus()
 }

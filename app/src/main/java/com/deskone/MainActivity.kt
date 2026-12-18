@@ -26,8 +26,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        inForeground = true
+    }
+
+    override fun onStop() {
+        inForeground = false
+        super.onStop()
+    }
+
     override fun onDestroy() {
         if (isFinishing) container.browserController.detach(destroy = true)
         super.onDestroy()
+    }
+
+    companion object {
+        @Volatile
+        var inForeground: Boolean = false
     }
 }

@@ -2,7 +2,6 @@ package com.deskone
 
 import android.app.Application
 import com.deskone.cdp.CdpLoopbackProxy
-import com.deskone.core.runtime.RuntimeManager
 import com.deskone.core.storage.AppPreferences
 import com.deskone.core.storage.ConversationStore
 import com.deskone.core.storage.SecretStore
@@ -10,6 +9,7 @@ import com.deskone.data.browser.BrowserController
 import com.deskone.data.channel.ChannelRepository
 import com.deskone.data.terminal.TerminalController
 import com.deskone.data.workspace.WorkspaceRepository
+import com.deskone.engine.EngineHost
 import com.deskone.state.DshChatController
 import com.deskone.state.OfficeController
 import com.deskone.state.SettingsController
@@ -84,8 +84,8 @@ class AppContainer(private val app: Application) {
                 val workspaceController = WorkspaceController(workspaceRepository, scope)
                 val officeController = OfficeController(app, workspaceRepository, scope)
                 val terminalController = TerminalController(workspaceRepository, scope)
-                val runtimeManager = RuntimeManager(app, preferences, workspaceRepository)
-                val settingsController = SettingsController(preferences, channelRepository, runtimeManager, scope)
+                val engineHost = EngineHost(app, scope)
+                val settingsController = SettingsController(app, preferences, channelRepository, engineHost, scope)
                 val chatCoordinator = DshChatController(scope, threadRepository)
                 threadRepository.onProjectChanged = { project ->
                     workspaceController.setProject(project)
@@ -108,6 +108,7 @@ class AppContainer(private val app: Application) {
                     browser = browserController,
                 )
                 _bootstrap.value = BootstrapState(ready = true)
+                engineHost.bootstrap()
             } catch (error: Exception) {
                 _bootstrap.value = BootstrapState(ready = false, error = "初始化失败：${error.message ?: "未知错误"}")
             }

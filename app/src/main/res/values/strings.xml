@@ -1,3 +1,33 @@
 <resources>
     <string name="app_name">DeskOne</string>
+
+    <string name="install_alert_channel">运行环境</string>
+    <string name="install_failed_text">点按查看</string>
+    <string name="install_failed_title">运行环境安装未完成</string>
+    <string name="install_ready_text">点按继续</string>
+    <string name="install_ready_title">运行环境已就绪</string>
+    <string name="service_channel">本地 DSH 引擎</string>
+    <string name="service_channel_description">本地 DeepSeek Harness 运行时的运行状态</string>
+    <string name="service_preparing">正在准备运行环境</string>
+    <string name="service_running">本地 DSH 运行中</string>
+    <string name="service_running_safe">本地 DSH 安全模式运行中（插件未加载）</string>
+    <string name="service_starting">正在启动本地 DSH…</string>
+    <string name="service_starting_safe">正在以安全模式启动本地 DSH…</string>
+    <string name="service_stop">停止引擎</string>
+    <string name="service_stop_phone">停止手机操控</string>
+    <string name="service_stopped_channel">引擎停止提醒</string>
+    <string name="service_stopped_title">本地 DSH 已停止</string>
+    <string name="service_stopping">正在停止…</string>
+    <string name="service_title">本地 DSH</string>
+    <string name="service_updating">正在更新运行环境</string>
+    <string name="safe_auto_started">DSH 连续两次启动失败，已用安全模式启动。你的对话都在。</string>
+    <string name="safe_config_busy">插件配置正被别的程序修改，稍后再试</string>
+    <string name="safe_config_missing">找不到主配置 profiles/web/package.json</string>
+    <string name="safe_env_hazard">设置了 %1$s，DSH 不允许在 .env 里设置这些变量，会拒绝启动。</string>
+    <string name="safe_no_good_config">还没有记录过正常运行时的配置</string>
+    <string name="safe_normal_recovered">主配置已经正常运行 2 分钟，已恢复正常模式。</string>
+    <string name="safe_patch_hazard">全局补丁文件：对所有配置（包括安全模式）都生效，可能就是它让 DSH 起不来。</string>
+    <string name="safe_probation_failed">正常模式还是起不来，已回到安全模式。</string>
+    <string name="service_package_checksum_failed">运行时包校验失败（sha256 不匹配），请重新安装 App</string>
+    <string name="service_storage_insufficient">存储空间不足：需要约 %1$s MB，当前可用 %2$s MB</string>
 </resources>

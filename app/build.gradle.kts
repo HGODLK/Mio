@@ -1,3 +1,6 @@
+val runtimeOut = rootProject.file("third_party/dsh-go/runtime/out")
+val runtimeAbi = providers.gradleProperty("deskoneRuntimeAbi").orElse("arm64-v8a")
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -15,6 +18,17 @@ android {
         versionName = "0.0.1-冰美式"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
+        ndk {
+            abiFilters += runtimeAbi.get()
+        }
+    }
+
+    sourceSets {
+        getByName("main") {
+            val abi = runtimeAbi.get()
+            assets.srcDir(File(runtimeOut, "$abi/assets"))
+            jniLibs.srcDir(File(runtimeOut, "$abi/jniLibs"))
+        }
     }
 
     compileOptions {
@@ -30,6 +44,16 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+        jniLibs {
+            useLegacyPackaging = true
+            keepDebugSymbols += listOf(
+                "**/libproot.so",
+                "**/libproot-loader.so",
+                "**/libtalloc.so",
+                "**/libandroid-shmem.so",
+                "**/libtawcroot.so",
+            )
         }
     }
 
@@ -55,6 +79,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.eclipse.jgit:org.eclipse.jgit:5.13.3.202401111512-r")
+    implementation("org.tukaani:xz:1.10")
     implementation("org.slf4j:slf4j-nop:1.7.36")
 
     debugImplementation("androidx.compose.ui:ui-tooling:1.11.4")
