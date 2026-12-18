@@ -76,6 +76,8 @@ import com.deskone.state.SettingsSection
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.ui.chat.PopupCard
+import com.deskone.ui.components.DeskGlass
+import com.deskone.ui.components.DialogBackdropBlur
 import com.deskone.ui.chat.PopupOption
 import com.deskone.ui.components.AnchoredPopup
 import com.deskone.ui.components.DeskIconButton
@@ -107,7 +109,7 @@ fun SidebarDocked(graph: AppGraph, modifier: Modifier = Modifier) {
                 layout(width, placeable.height) { placeable.place(0, 0) }
             }
             .clipToBounds()
-            .background(palette.sidebar),
+            .background(palette.lowest),
     ) {
         if (progress.value > 0f) {
             SidebarContent(
@@ -118,6 +120,7 @@ fun SidebarDocked(graph: AppGraph, modifier: Modifier = Modifier) {
                     .graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) },
                 onCollapse = { graph.shell.setSidebar(false) },
                 onNavigate = {},
+                glassPriority = 1,
             )
         }
         if (progress.value < 1f) {
@@ -162,6 +165,7 @@ fun SidebarOverlay(graph: AppGraph, onDismiss: () -> Unit) {
                 .graphicsLayer { translationX = -(1f - progress.value.coerceIn(0f, 1f)) * drawerPx },
             onCollapse = onDismiss,
             onNavigate = onDismiss,
+            glassPriority = 20,
         )
     }
 }
@@ -172,6 +176,7 @@ private fun SidebarContent(
     modifier: Modifier,
     onCollapse: (() -> Unit)?,
     onNavigate: () -> Unit,
+    glassPriority: Int = 1,
 ) {
     val palette = LocalDeskPalette.current
     val threads by graph.threads.threads.collectAsState()
@@ -198,7 +203,12 @@ private fun SidebarContent(
         menuAnchor = bounds
     }
 
-    Column(modifier.background(palette.sidebar)) {
+    DeskGlass(
+        modifier = modifier.fillMaxHeight(),
+        shape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp),
+        priority = glassPriority,
+    ) {
+        Column(Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier.fillMaxWidth().height(52.dp).padding(start = 8.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -364,8 +374,9 @@ private fun SidebarContent(
 
     renameTarget?.let { target ->
         Dialog(onDismissRequest = { renameTarget = null }) {
-            Surface(shape = RoundedCornerShape(20.dp), color = palette.container, border = null, shadowElevation = 24.dp) {
-                Column(Modifier.width(360.dp).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            DialogBackdropBlur()
+            DeskGlass(modifier = Modifier.width(360.dp), priority = 21) {
+                Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("重命名会话", color = palette.textPrimary, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold)
                     SettingsField(
                         label = "标题",
@@ -382,6 +393,7 @@ private fun SidebarContent(
                     }
                 }
             }
+        }
         }
     }
 }

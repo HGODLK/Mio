@@ -70,6 +70,7 @@ import com.deskone.theme.DeskOneTheme
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.ui.chat.ChatPane
 import com.deskone.ui.components.DeskCard
+import com.deskone.ui.components.deskBlurLayer
 import com.deskone.ui.settings.SettingsDialog
 import com.deskone.ui.sidebar.SidebarDocked
 import com.deskone.ui.sidebar.SidebarOverlay
@@ -151,20 +152,24 @@ private fun DeskOneReady(graph: AppGraph, lightTheme: Boolean) {
         }
 
         Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-            Row(Modifier.fillMaxSize()) {
-                if (!mode.sidebarOverlay) {
-                    SidebarDocked(graph, Modifier.fillMaxHeight())
-                }
-                Box(Modifier.weight(1f).fillMaxHeight()) {
-                    if (mode.workbenchDocked) {
-                        DockedContent(graph, mode, workbenchVisible = shell.workbenchOpen)
-                    } else {
-                        PhoneContent(graph, mode, workbenchOpen = shell.workbenchOpen)
+            // 抽屉侧栏打开时，对真正的底层工作区做一次 26dp RenderEffect 模糊；
+            // 侧栏自身在模糊层之外再叠 DeskGlass，预算保证同屏最多两层实时模糊。
+            Box(Modifier.fillMaxSize().deskBlurLayer(active = overlayOpen, priority = 10)) {
+                Row(Modifier.fillMaxSize()) {
+                    if (!mode.sidebarOverlay) {
+                        SidebarDocked(graph, Modifier.fillMaxHeight())
                     }
-                    if (mode.sidebarOverlay) {
-                        SidebarOverlay(graph, onDismiss = { graph.shell.setSidebar(false) })
+                    Box(Modifier.weight(1f).fillMaxHeight()) {
+                        if (mode.workbenchDocked) {
+                            DockedContent(graph, mode, workbenchVisible = shell.workbenchOpen)
+                        } else {
+                            PhoneContent(graph, mode, workbenchOpen = shell.workbenchOpen)
+                        }
                     }
                 }
+            }
+            if (mode.sidebarOverlay) {
+                SidebarOverlay(graph, onDismiss = { graph.shell.setSidebar(false) })
             }
             shell.toast?.let { toast ->
                 Box(Modifier.fillMaxSize().padding(bottom = 24.dp), contentAlignment = Alignment.BottomCenter) {

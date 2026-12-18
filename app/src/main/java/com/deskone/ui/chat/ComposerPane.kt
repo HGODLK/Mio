@@ -46,7 +46,6 @@ import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -98,6 +97,7 @@ import com.deskone.state.VisualPolicy
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.ui.components.AnchoredPopup
+import com.deskone.ui.components.DeskGlass
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -196,7 +196,7 @@ fun ComposerPane(
         }
     }
 
-    Surface(
+    DeskGlass(
         modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp)
             .onPreviewKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown && event.isCtrlPressed && event.key == Key.V) {
@@ -208,10 +208,8 @@ fun ComposerPane(
                 shouldStartDragAndDrop = { event -> !imageBusy && imageUris(event.toAndroidDragEvent().clipData).isNotEmpty() },
                 target = dropTarget,
             ),
-        shape = RoundedCornerShape(20.dp),
-        color = palette.composer,
-        border = if (dropHover.value) BorderStroke(1.dp, palette.accent) else null,
-        shadowElevation = 6.dp,
+        shape = RoundedCornerShape(com.deskone.ui.components.DeskGlassDefaults.CornerRadius),
+        priority = 1,
     ) {
         Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 10.dp, top = 12.dp, bottom = 8.dp)) {
             if (pendingImages.isNotEmpty()) {
@@ -458,8 +456,7 @@ private fun AgentModelPicker(graph: AppGraph, thread: ChatThread, caps: AgentSes
 
 @Composable
 internal fun PopupCard(content: @Composable () -> Unit) {
-    val palette = LocalDeskPalette.current
-    Surface(shape = RoundedCornerShape(16.dp), color = palette.container, border = null, shadowElevation = 16.dp) {
+    DeskGlass(modifier = Modifier.fillMaxWidth().padding(2.dp), priority = 20) {
         Column(Modifier.fillMaxWidth().padding(6.dp)) { content() }
     }
 }

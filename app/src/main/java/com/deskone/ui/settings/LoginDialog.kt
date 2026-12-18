@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -38,6 +37,8 @@ import com.deskone.core.model.AgentBackend
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.theme.MonoFamily
+import com.deskone.ui.components.DeskGlass
+import com.deskone.ui.components.DialogBackdropBlur
 
 /**
  * 手动登录弹窗。网页一律交给系统浏览器（Intent.ACTION_VIEW）；Codex 显示设备码并自动轮询，
@@ -66,7 +67,8 @@ internal fun LoginDialog(graph: AppGraph) {
     }
 
     Dialog(onDismissRequest = { if (!busy) graph.agent.dismissAuth() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(shape = RoundedCornerShape(28.dp), color = palette.container, shadowElevation = 24.dp, tonalElevation = 0.dp, modifier = Modifier.widthIn(max = 480.dp).padding(20.dp)) {
+        DialogBackdropBlur()
+        DeskGlass(shape = RoundedCornerShape(28.dp), priority = 21, modifier = Modifier.widthIn(max = 480.dp).padding(20.dp)) {
             Column(Modifier.fillMaxWidth().padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("登录 $backend", color = palette.textPrimary, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold)
                 when {

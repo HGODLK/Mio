@@ -58,6 +58,8 @@ import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.theme.MonoFamily
 import com.deskone.ui.components.DeskIconButton
+import com.deskone.ui.components.DeskGlass
+import com.deskone.ui.components.DialogBackdropBlur
 import java.util.Locale
 
 private sealed interface SettingsDetail {
@@ -81,19 +83,17 @@ fun SettingsDialog(graph: AppGraph, onDismiss: () -> Unit) {
     }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        DialogBackdropBlur()
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val wide = maxWidth >= 700.dp
             val cardWidth = if (wide) minOf(960.dp, maxWidth * 0.86f) else maxWidth * 0.94f
             val cardHeight = if (maxHeight < 600.dp) maxHeight * 0.94f else maxHeight * 0.88f
             Box(Modifier.fillMaxSize()) {
-                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.48f)).clickable(interactionSource = null, indication = null, onClick = onDismiss))
-                Surface(
-                    modifier = Modifier.align(Alignment.Center).width(cardWidth).height(cardHeight),
-                    shape = RoundedCornerShape(28.dp), color = palette.base, border = null, shadowElevation = 24.dp, tonalElevation = 0.dp,
-                ) {
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.34f)).clickable(interactionSource = null, indication = null, onClick = onDismiss))
+                DeskGlass(modifier = Modifier.align(Alignment.Center).width(cardWidth).height(cardHeight), shape = RoundedCornerShape(28.dp), priority = 20) {
                     if (wide) {
                         Row(Modifier.fillMaxSize()) {
-                            SettingsNav(section, { graph.shell.openSettings(it) }, Modifier.width(220.dp).fillMaxHeight().background(palette.low))
+                            SettingsNav(section, { graph.shell.openSettings(it) }, Modifier.width(220.dp).fillMaxHeight().background(palette.low.copy(alpha = 0.38f)))
                             SettingsContent(graph, section, detail, { detail = it }, onDismiss, Modifier.weight(1f).fillMaxHeight())
                         }
                     } else {
