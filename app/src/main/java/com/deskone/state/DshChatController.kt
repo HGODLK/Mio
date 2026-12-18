@@ -43,7 +43,7 @@ class DshChatController(
         scope.launch {
             threads.selectedThreadId.collect { threadId ->
                 val thread = threads.thread(threadId) ?: return@collect
-                if (thread.remoteSessionId != null) ensureWatcher(thread.id, thread.remoteSessionId)
+                if (thread.backend == com.deskone.core.model.AgentBackend.DSH && thread.remoteSessionId != null) ensureWatcher(thread.id, thread.remoteSessionId)
             }
         }
     }
@@ -152,7 +152,7 @@ class DshChatController(
         when (event) {
             is HostEvent.ApprovalRequested -> {
                 val request = event.request
-                val thread = threads.threads.value.firstOrNull { it.remoteSessionId == request.sessionId } ?: return
+                val thread = threads.threads.value.firstOrNull { it.backend == com.deskone.core.model.AgentBackend.DSH && it.remoteSessionId == request.sessionId } ?: return
                 pendingApprovals[request.eventId] = request
                 approvalThreads[request.eventId] = thread.id
                 transcripts.getOrPut(thread.id) { DshTranscript() }.applyApproval(request)
@@ -160,7 +160,7 @@ class DshChatController(
             }
             is HostEvent.UserQuestionRequested -> {
                 val request = event.request
-                val thread = threads.threads.value.firstOrNull { it.remoteSessionId == request.sessionId } ?: return
+                val thread = threads.threads.value.firstOrNull { it.backend == com.deskone.core.model.AgentBackend.DSH && it.remoteSessionId == request.sessionId } ?: return
                 pendingQuestions[request.eventId] = request
                 questionThreads[request.eventId] = thread.id
                 updateThreadFromTranscript(thread.id, transcripts.getOrPut(thread.id) { DshTranscript() })

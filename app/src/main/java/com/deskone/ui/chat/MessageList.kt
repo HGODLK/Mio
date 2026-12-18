@@ -131,7 +131,7 @@ fun ChatMessageList(
                     }
                 }
             } else {
-                AssistantMessage(graph, message, projectName, onOpenCode)
+                AssistantMessage(graph, thread, message, projectName, onOpenCode)
             }
         }
         }
@@ -151,7 +151,7 @@ fun ChatMessageList(
 }
 
 @Composable
-private fun AssistantMessage(graph: AppGraph, message: ChatMessage, projectName: String, onOpenCode: (String) -> Unit) {
+private fun AssistantMessage(graph: AppGraph, thread: ChatThread, message: ChatMessage, projectName: String, onOpenCode: (String) -> Unit) {
     val palette = LocalDeskPalette.current
     val hasProcess = message.thinking.isNotEmpty() || message.thinkingRunning || message.toolCalls.isNotEmpty()
     Column(Modifier.fillMaxWidth()) {
@@ -171,16 +171,16 @@ private fun AssistantMessage(graph: AppGraph, message: ChatMessage, projectName:
             Spacer(Modifier.height(6.dp))
             SafetyGateCard(
                 gate = gate,
-                onApprove = { graph.chat.approveGate(gate.id) },
-                onDeny = { graph.chat.denyGate(gate.id) },
+                onApprove = { if (thread.backend == com.deskone.core.model.AgentBackend.DSH) graph.chat.approveGate(gate.id) else graph.agent.approveGate(thread.id, gate.id) },
+                onDeny = { if (thread.backend == com.deskone.core.model.AgentBackend.DSH) graph.chat.denyGate(gate.id) else graph.agent.denyGate(thread.id, gate.id) },
             )
         }
         message.questionGate?.let { gate ->
             Spacer(Modifier.height(6.dp))
             QuestionGateCard(
                 gate = gate,
-                onAnswer = { selected, custom -> graph.chat.answerQuestion(gate.eventId, selected, custom) },
-                onReject = { graph.chat.rejectQuestion(gate.eventId) },
+                onAnswer = { selected, custom -> if (thread.backend == com.deskone.core.model.AgentBackend.DSH) graph.chat.answerQuestion(gate.eventId, selected, custom) else graph.agent.answerQuestion(thread.id, gate.eventId, selected, custom) },
+                onReject = { if (thread.backend == com.deskone.core.model.AgentBackend.DSH) graph.chat.rejectQuestion(gate.eventId) else graph.agent.rejectQuestion(thread.id, gate.eventId) },
             )
         }
         if (message.content.isNotBlank()) {

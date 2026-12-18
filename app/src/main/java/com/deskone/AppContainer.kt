@@ -11,6 +11,7 @@ import com.deskone.data.terminal.TerminalController
 import com.deskone.data.workspace.WorkspaceRepository
 import com.deskone.dsh.Workspace
 import com.deskone.engine.EngineHost
+import com.deskone.state.AgentChatController
 import com.deskone.state.DshChatController
 import com.deskone.state.DshEngineSession
 import com.deskone.state.OfficeController
@@ -39,6 +40,7 @@ data class AppGraph(
     val office: OfficeController,
     val terminal: TerminalController,
     val chat: DshChatController,
+    val agent: AgentChatController,
     val browser: BrowserController,
 )
 
@@ -89,6 +91,7 @@ class AppContainer(private val app: Application) {
                 val engine = DshEngineSession(engineHost, secrets, preferences, scope)
                 val settingsController = SettingsController(app, preferences, engineHost, engine, scope)
                 val chatController = DshChatController(scope, threadRepository, engine)
+                val agentController = AgentChatController(scope, threadRepository, engine)
                 threadRepository.onProjectChanged = { project ->
                     workspaceController.setProject(project)
                     officeController.setProject(project)
@@ -125,6 +128,7 @@ class AppContainer(private val app: Application) {
                     office = officeController,
                     terminal = terminalController,
                     chat = chatController,
+                    agent = agentController,
                     browser = browserController,
                 )
                 _bootstrap.value = BootstrapState(ready = true)

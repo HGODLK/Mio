@@ -35,6 +35,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.deskone.AppGraph
+import com.deskone.core.model.AgentBackend
 import com.deskone.core.model.DeskLayoutMode
 import com.deskone.state.WorkbenchTab
 import com.deskone.theme.LocalDeskPalette
@@ -160,7 +161,7 @@ fun ChatPane(
                     val text = draft.trim()
                     if (text.isNotEmpty()) {
                         draft = ""
-                        graph.chat.send(thread.id, text)
+                        if (thread.backend == AgentBackend.DSH) graph.chat.send(thread.id, text) else graph.agent.send(thread.id, text)
                     }
                 },
                 onOpenCode = { graph.shell.selectTab(WorkbenchTab.CODE) },

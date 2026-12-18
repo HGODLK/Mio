@@ -62,6 +62,7 @@ import com.deskone.core.model.Project
 import com.deskone.motion.deskSpring
 import com.deskone.ui.settings.SettingsChoice
 import com.deskone.ui.settings.SettingsField
+import com.deskone.core.model.AgentBackend
 import com.deskone.state.SettingsSection
 import com.deskone.theme.LocalDeskPalette
 import kotlin.math.roundToInt
@@ -263,6 +264,19 @@ private fun SidebarContent(
                                 Box(Modifier.size(5.dp).background(palette.accent, RoundedCornerShape(99.dp)))
                                 Spacer(Modifier.width(7.dp))
                             }
+                             if (thread.backend != com.deskone.core.model.AgentBackend.DSH) {
+                                 Text(
+                                     text = backendBadge(thread.backend),
+                                     color = palette.textMuted,
+                                     fontSize = DeskType.caption,
+                                     fontWeight = FontWeight.SemiBold,
+                                     modifier = Modifier
+                                         .padding(end = 6.dp)
+                                         .clip(RoundedCornerShape(6.dp))
+                                         .background(palette.low)
+                                         .padding(horizontal = 5.dp, vertical = 2.dp),
+                                 )
+                             }
                             Text(
                                 text = thread.title,
                                 color = if (selected) palette.textPrimary else palette.textSecondary,
@@ -286,7 +300,7 @@ private fun SidebarContent(
                                     color = palette.textMuted,
                                     fontSize = DeskType.caption,
                                     modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
-                                        graph.chat.archiveThread(thread.id)
+                                        if (thread.backend == com.deskone.core.model.AgentBackend.DSH) graph.chat.archiveThread(thread.id) else graph.agent.archiveThread(thread.id)
                                     }.padding(horizontal = 5.dp, vertical = 3.dp),
                                 )
                             }
@@ -332,7 +346,7 @@ private fun SidebarContent(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         SettingsChoice("取消", false, { renameTarget = null }, Modifier.weight(1f))
                         SettingsChoice("保存", true, {
-                            graph.chat.renameThread(target.id, renameText)
+                            if (target.backend == com.deskone.core.model.AgentBackend.DSH) graph.chat.renameThread(target.id, renameText) else graph.agent.renameThread(target.id, renameText)
                             renameTarget = null
                         }, Modifier.weight(1f))
                     }
@@ -376,4 +390,12 @@ private fun RailAction(icon: androidx.compose.ui.graphics.vector.ImageVector, la
     ) {
         Icon(icon, contentDescription = label, tint = LocalDeskPalette.current.textSecondary, modifier = Modifier.size(19.dp))
     }
+}
+
+/** 外部 Agent 会话在侧栏里的小标记，用文字代替图标。 */
+private fun backendBadge(backend: AgentBackend): String = when (backend) {
+    AgentBackend.CLAUDE_CODE -> "CC"
+    AgentBackend.CODEX -> "CX"
+    AgentBackend.ANTIGRAVITY -> "ACP"
+    AgentBackend.DSH -> "DSH"
 }

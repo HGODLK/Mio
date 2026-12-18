@@ -118,10 +118,44 @@ class ThreadRepository(
         onProjectChanged(project)
     }
 
-    fun newThread(): ChatThread {
-        val thread = createThread(_selectedProjectId.value, backend = prefs.agentBackend)
+    fun newThread(backend: AgentBackend = prefs.agentBackend): ChatThread {
+        val thread = createThread(_selectedProjectId.value, backend = backend)
         selectThreadInternal(thread.id)
         return thread
+    }
+
+    /** 切换当前对话的 Agent：空对话直接改后端，已有内容的对话新开一条。 */
+    fun switchBackend(threadId: String, backend: AgentBackend) {
+        val thread = thread(threadId) ?: return
+        if (thread.backend == backend) return
+        if (thread.remoteSessionId == null && thread.messages.isEmpty()) {
+            updateThread(threadId, persistNow = true) { it.copy(backend = backend) }
+            return
+        }
+        newThread(backend)
+    }
+
+    /** 把 Host 上仍在运行的外部 Agent 会话并进线程列表；不覆盖 DSH 会话，也不删掉本地已记下的。 */
+    fun mergeAgentSessions(live: List<com.deskone.dsh.AgentLiveSession>) {
+        if (live.isEmpty()) return
+        val current = _threads.value
+        val known = current.filter { it.backend != AgentBackend.DSH }.mapNotNull { it.remoteSessionId }.toSet()
+        val added = live.filter { it.key.isNotEmpty() && it.key !in known }.map { session ->
+            val backend = AgentBackend.fromWire(session.backendId)
+            ChatThread(
+                id = "agent-${session.key}",
+                projectId = matchingProject(session.cwd)?.id ?: _selectedProjectId.value,
+                title = session.title?.takeIf { it.isNotBlank() } ?: backend.label,
+                contextTrayVisible = false,
+                createdAt = session.startedAt ?: System.currentTimeMillis(),
+                updatedAt = session.lastActive ?: System.currentTimeMillis(),
+                backend = backend,
+                remoteSessionId = session.key,
+            )
+        }
+        if (added.isEmpty()) return
+        _threads.value = (current + added).sortedByDescending { it.updatedAt }
+        schedulePersist()
     }
 
     fun selectThread(threadId: String) {

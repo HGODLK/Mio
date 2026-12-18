@@ -82,10 +82,8 @@ class DshConnection(
             .build()
     }
 
-    fun webSocketUrl(path: String): HttpUrl {
-        val http = resolve(path)
-        return http.newBuilder().scheme(if (http.isHttps) "wss" else "ws").build()
-    }
+        /** OkHttp 的 newWebSocket 只接受 http/https URL，握手时自动升级成 WebSocket。 */
+    fun webSocketUrl(path: String): HttpUrl = resolve(path)
 
     suspend fun login(token: String): DshCookie = loginMutex.withLock {
         val url = resolve("/").newBuilder().addQueryParameter("token", token).build()
@@ -157,6 +155,95 @@ class DshConnection(
         return response
     }
 
+    /** GET 一个文本接口（外部 Agent 的 HTTP 路由）；401 时用当前启动 token 重新登录一次。 */
+    suspend fun getText(
+        path: String,
+        query: Map<String, String> = emptyMap(),
+        timeoutMs: Long? = null,
+    ): DshHttpResponse {
+        if (cookie == null) ensureAuthenticated()
+        var response = getOnce(path, query, timeoutMs)
+        if (response.statusCode == 401) {
+            val token = launchToken ?: throw DshHttpException(401, "not authenticated for $path", response.body)
+            login(token)
+            response = getOnce(path, query, timeoutMs)
+        }
+        return response
+    }
+
+    /** GET 二进制内容（外部 Agent 事件里的图片）；401 同样重登一次。 */
+    suspend fun getBytes(
+        path: String,
+        query: Map<String, String> = emptyMap(),
+        timeoutMs: Long? = null,
+        maxBytes: Long = 26L shl 20,
+    ): ByteArray {
+        if (cookie == null) ensureAuthenticated()
+        var result = getBytesOnce(path, query, timeoutMs, maxBytes)
+        if (result.first == 401) {
+            val token = launchToken ?: throw DshHttpException(401, "not authenticated for $path")
+            login(token)
+            result = getBytesOnce(path, query, timeoutMs, maxBytes)
+        }
+        val (status, bytes) = result
+        if (status != 200) throw DshRemoteException("agent-backends/http-$status", "$path answered $status")
+        return bytes
+    }
+
+    private suspend fun getOnce(path: String, query: Map<String, String>, timeoutMs: Long?): DshHttpResponse {
+        val request = Request.Builder()
+            .url(queryUrl(path, query))
+            .header("Host", authority)
+            .apply { cookie?.let { header("Cookie", it.header) } }
+            .header("Accept", "application/json")
+            .get()
+            .build()
+        val call = client.newBuilder().apply {
+            if (timeoutMs != null) callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+        }.build().newCall(request)
+        val response = withContext(Dispatchers.IO) {
+            runCatching { call.execute() }.getOrElse { throw DshTransportException("HTTP request failed: ${it.message}", it) }
+        }
+        return response.use { toResponse(it) }
+    }
+
+    private suspend fun getBytesOnce(path: String, query: Map<String, String>, timeoutMs: Long?, maxBytes: Long): Pair<Int, ByteArray> {
+        val request = Request.Builder()
+            .url(queryUrl(path, query))
+            .header("Host", authority)
+            .apply { cookie?.let { header("Cookie", it.header) } }
+            .header("Accept", "*/*")
+            .get()
+            .build()
+        val call = client.newBuilder().apply {
+            if (timeoutMs != null) callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+        }.build().newCall(request)
+        val response = withContext(Dispatchers.IO) {
+            runCatching { call.execute() }.getOrElse { throw DshTransportException("HTTP request failed: ${it.message}", it) }
+        }
+        return response.use {
+            val status = it.code
+            val body = it.body
+            val declared = body?.contentLength() ?: -1L
+            if (status == 200 && declared in 0..maxBytes) {
+                val bytes = withContext(Dispatchers.IO) { body!!.bytes() }
+                if (bytes.size.toLong() <= maxBytes) return status to bytes
+                throw DshProtocolException("response exceeds $maxBytes bytes: $path")
+            }
+            if (status == 200) {
+                val bytes = withContext(Dispatchers.IO) { body?.bytes() ?: ByteArray(0) }
+                if (bytes.size.toLong() <= maxBytes) return status to bytes
+                throw DshProtocolException("response exceeds $maxBytes bytes: $path")
+            }
+            status to ByteArray(0)
+        }
+    }
+
+    private fun queryUrl(path: String, query: Map<String, String>): HttpUrl {
+        val base = resolve(path)
+        if (query.isEmpty()) return base
+        return base.newBuilder().apply { query.forEach { (k, v) -> addQueryParameter(k, v) } }.build()
+    }
     suspend fun postBytes(
         path: String,
         bytes: ByteArray,
@@ -225,6 +312,20 @@ class DshConnection(
                 })
             }
         }
+    }
+
+    /** 用当前 cookie 打开一条 WebSocket，帧交给调用方的 listener。 */
+    suspend fun openWebSocket(path: String, listener: WebSocketListener, pingIntervalMs: Long? = null): WebSocket {
+        if (cookie == null) ensureAuthenticated()
+        val request = Request.Builder()
+            .url(webSocketUrl(path))
+            .header("Host", authority)
+            .apply { cookie?.let { header("Cookie", it.header) } }
+            .get()
+            .build()
+        return client.newBuilder().apply {
+            if (pingIntervalMs != null) pingInterval(pingIntervalMs, TimeUnit.MILLISECONDS)
+        }.build().newWebSocket(request, listener)
     }
 
     fun isDirectLoopback(): Boolean {

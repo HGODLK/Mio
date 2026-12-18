@@ -10,7 +10,18 @@ enum class AgentBackend(val label: String, val wire: String) {
     DSH("DSH", "dsh"),
     CLAUDE_CODE("Claude Code", "claude"),
     CODEX("Codex", "codex"),
-    ANTIGRAVITY("Antigravity", "acp:agy"),
+    ANTIGRAVITY("Antigravity", "acp:agy");
+
+    companion object {
+        /** 按 Host 的后端 id 找界面上对应的那一项；不认识的 ACP 后端按 ACP 一类显示。 */
+        fun fromWire(wire: String): AgentBackend = entries.firstOrNull { it.wire == wire }
+            ?: when {
+                wire.startsWith("acp:") -> ANTIGRAVITY
+                wire.startsWith("claude") -> CLAUDE_CODE
+                wire.startsWith("codex") -> CODEX
+                else -> DSH
+            }
+    }
 }
 
 data class RuntimeStatus(

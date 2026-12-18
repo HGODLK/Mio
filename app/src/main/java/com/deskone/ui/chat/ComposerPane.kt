@@ -81,7 +81,8 @@ fun ComposerPane(
     val safetyGate by graph.settings.safetyGateEnabled.collectAsState()
     val agentBackend by graph.settings.agentBackend.collectAsState()
     val activeThreadId by graph.chat.activeThreadId.collectAsState()
-    val streaming = activeThreadId == thread.id || thread.messages.lastOrNull()?.streaming == true
+    val agentThreadId by graph.agent.activeThreadId.collectAsState()
+    val streaming = activeThreadId == thread.id || agentThreadId == thread.id || thread.messages.lastOrNull()?.streaming == true
 
     ComposerStack(
         trayVisible = thread.contextTrayVisible,
@@ -118,22 +119,58 @@ fun ComposerPane(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        val snapshot by graph.agent.snapshot.collectAsState()
+                        val installProgress by graph.agent.installProgress.collectAsState()
+                        val busyBackends by graph.agent.busy.collectAsState()
                         AgentBackend.entries.forEach { backend ->
-                            val selected = backend == agentBackend
+                            val selected = backend == thread.backend
+                            val info = snapshot.backends.firstOrNull { it.id == backend.wire }
+                            val progress = installProgress[backend.wire]
+                            val suffix = when {
+                                backend == AgentBackend.DSH -> ""
+                                backend.wire in busyBackends || progress != null -> " · 安装中"
+                                info == null -> ""
+                                !info.installed -> " · 未安装"
+                                info.authMissing -> " · 未登录"
+                                else -> ""
+                            }
                             Box(
                                 modifier = Modifier
                                     .height(26.dp)
                                     .clip(RoundedCornerShape(DeskRadius.control))
                                     .background(if (selected) palette.accentSoft else palette.low)
-                                    .clickable { graph.settings.selectAgentBackend(backend) }
+                                    .clickable {
+                                        graph.settings.selectAgentBackend(backend)
+                                        graph.threads.switchBackend(thread.id, backend)
+                                    }
                                     .padding(horizontal = 9.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
-                                    text = backend.label,
+                                    text = backend.label + suffix,
                                     color = if (selected) palette.accent else palette.textSecondary,
                                     fontSize = DeskType.caption,
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                        val currentInfo = snapshot.backends.firstOrNull { it.id == thread.backend.wire }
+                        if (thread.backend != AgentBackend.DSH && currentInfo != null && !currentInfo.installed && !currentInfo.stale) {
+                            Box(
+                                modifier = Modifier
+                                    .height(26.dp)
+                                    .clip(RoundedCornerShape(DeskRadius.control))
+                                    .background(palette.accent)
+                                    .clickable(enabled = busyBackends.isEmpty()) { graph.agent.installBackend(thread.backend.wire) }
+                                    .padding(horizontal = 9.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "安装 ${thread.backend.label}",
+                                    color = palette.onAccent,
+                                    fontSize = DeskType.caption,
+                                    fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                 )
                             }
@@ -204,7 +241,7 @@ fun ComposerPane(
                                 .size(34.dp)
                                 .clip(CircleShape)
                                 .background(if (streaming) palette.high else if (draft.isNotBlank()) palette.sendBg else palette.high)
-                                .clickable(enabled = canSend) { if (streaming) graph.chat.stop() else onSend() },
+                                .clickable(enabled = canSend) { if (streaming) { if (thread.backend == AgentBackend.DSH) graph.chat.stop() else graph.agent.stop() } else onSend() },
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
