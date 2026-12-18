@@ -57,6 +57,11 @@ import com.deskone.state.SettingsSection
 import com.deskone.theme.LocalDeskPalette
 import kotlin.math.roundToInt
 import com.deskone.theme.DeskType
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Computer
 
 /** 双层叠片 Composer：上层上下文托盘进入对话后弹簧收起，下层为输入与模型控制。 */
 @Composable
@@ -90,10 +95,10 @@ fun ComposerPane(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                TrayChip("💻 此计算机") { graph.shell.openSettings(SettingsSection.RUNTIME) }
-                TrayChip("📁 ${graph.threads.currentProject().name}") { onOpenCode() }
-                TrayChip("🌐 WebView :9222") { onOpenBrowser() }
-                TrayChip("···") { onOpenOffice() }
+                TrayChip(Icons.Rounded.Computer, "此设备") { graph.shell.openSettings(SettingsSection.RUNTIME) }
+                TrayChip(Icons.Rounded.Folder, graph.threads.currentProject().name) { onOpenCode() }
+                TrayChip(Icons.Rounded.Language, "浏览器") { onOpenBrowser() }
+                TrayChip(Icons.Rounded.Description, "文档") { onOpenOffice() }
             }
         },
         composer = {
@@ -188,20 +193,27 @@ fun ComposerPane(
 }
 
 @Composable
-private fun TrayChip(text: String, onClick: () -> Unit) {
+private fun TrayChip(icon: ImageVector, text: String, onClick: () -> Unit) {
     val palette = LocalDeskPalette.current
-    Text(
-        text = text,
-        color = palette.textSecondary,
-        fontSize = DeskType.caption,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
+    Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
+            .height(28.dp)
+            .clip(RoundedCornerShape(12.dp))
             .background(palette.low)
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-    )
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(14.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = text,
+            color = palette.textSecondary,
+            fontSize = DeskType.caption,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 }
 
 @Composable

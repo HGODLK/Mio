@@ -109,11 +109,11 @@ fun DeskPill(
     maxLines: Int = 1,
 ) {
     val base = modifier
-        .clip(RoundedCornerShape(8.dp))
+        .clip(RoundedCornerShape(12.dp))
         .background(background)
-        .then(if (border != Color.Transparent) Modifier.border(1.dp, border, RoundedCornerShape(8.dp)) else Modifier)
+        .then(if (border != Color.Transparent) Modifier.border(1.dp, border, RoundedCornerShape(12.dp)) else Modifier)
         .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-        .padding(horizontal = 9.dp, vertical = 4.dp)
+        .padding(horizontal = 12.dp, vertical = 6.dp)
     Text(
         text = text,
         color = color,

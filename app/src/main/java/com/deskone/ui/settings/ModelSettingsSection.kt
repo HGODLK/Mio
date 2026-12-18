@@ -350,17 +350,16 @@ internal fun SettingsChoice(
     val palette = LocalDeskPalette.current
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (selected) palette.accentSoft else palette.low)
-            .border(1.dp, if (selected) palette.accent.copy(alpha = 0.65f) else palette.subtle, RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) palette.accentSoft else palette.high)
             .clickable(onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 8.dp),
+            .padding(horizontal = 14.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
             color = if (selected) palette.accent else palette.textSecondary,
-            fontSize = DeskType.caption,
+            fontSize = DeskType.body,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

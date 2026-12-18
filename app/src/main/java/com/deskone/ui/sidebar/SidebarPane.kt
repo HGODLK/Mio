@@ -161,7 +161,6 @@ private fun SidebarContent(
         ) {
             Column(Modifier.weight(1f)) {
                 Text("DeskOne", color = palette.textPrimary, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold)
-                Text("v0.0.1 实验版", color = palette.textMuted, fontSize = DeskType.caption)
             }
             if (onCollapse != null) {
                 com.deskone.ui.components.DeskIconButton(
@@ -279,9 +278,9 @@ private fun SidebarContent(
         ) {
             Icon(Icons.Rounded.Settings, contentDescription = "设置", tint = palette.textSecondary, modifier = Modifier.size(18.dp))
             Column(Modifier.weight(1f)) {
-                Text("设置与模型渠道", color = palette.textSecondary, fontSize = DeskType.detail, fontWeight = FontWeight.Medium)
+                Text("设置", color = palette.textSecondary, fontSize = DeskType.body, fontWeight = FontWeight.Medium)
                 Text(
-                    "${backend.label} · 基于 dsh-go (AGPL-3.0)",
+                    backend.label,
                     color = palette.textMuted,
                     fontSize = DeskType.caption,
                     maxLines = 1,
