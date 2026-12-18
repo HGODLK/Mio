@@ -108,6 +108,7 @@ fun SettingsDialog(graph: AppGraph, onDismiss: () -> Unit) {
             }
         }
     }
+    LoginDialog(graph)
 }
 
 @Composable
@@ -190,32 +191,18 @@ private fun GeneralSettingsSection(graph: AppGraph) {
 
 @Composable
 private fun ModelsOverviewSection(graph: AppGraph, onDetail: (SettingsDetail?) -> Unit) {
-    val snapshot by graph.agent.snapshot.collectAsState()
-    val installing by graph.agent.installProgress.collectAsState()
-    val current by graph.settings.agentBackend.collectAsState()
-    val engine by graph.engine.status.collectAsState()
-    LaunchedEffect(Unit) { graph.agent.refreshBackends() }
     SettingsPage {
-        SettingsGroupTitle("Agent")
+        AgentRows(graph)
+        ToolchainRows(graph)
+        SettingsGroupTitle("服务商", Modifier.padding(top = 12.dp))
         SettingsCard {
-            AgentBackend.entries.filter { it != AgentBackend.NONE }.forEachIndexed { index, backend ->
-                if (index > 0) SettingsCardDivider()
-                val info = snapshot.backends.firstOrNull { it.id == backend.wire }
-                SettingsRow(
-                    title = backend.label + if (current == backend) " · 上次使用" else "",
-                    subtitle = when {
-                        installing[backend.wire] != null -> "正在安装 · ${installing[backend.wire]?.stage.orEmpty()}"
-                        info == null -> if (engine.ready) "主机未报告此 Agent" else "运行时就绪后检测"
-                        !info.installed -> "未安装" + (info.installVersion?.let { " · 可下载 $it" } ?: "")
-                        info.authMissing -> "已安装" + (info.version?.let { " $it" } ?: "") + " · 未登录"
-                        info.authOk -> "已安装 ${info.version.orEmpty()} · 已登录"
-                        else -> "已安装 ${info.version.orEmpty()} · 登录状态 ${info.auth ?: info.oauth ?: "未知"}"
-                    },
-                    onClick = { onDetail(SettingsDetail.Agent(backend)) }, trailing = { ChevronMark() },
-                )
-            }
+            SettingsRow(
+                title = "服务商管理",
+                subtitle = "添加、编辑 API 服务商并绑定到 Agent",
+                onClick = { graph.shell.openProviders() },
+                trailing = { ChevronMark() },
+            )
         }
-        Text("平时在输入框右下角切换 Agent、模型和思考强度；这里管下载、登录、工具链与服务商。", color = LocalDeskPalette.current.textMuted, fontSize = DeskType.caption, modifier = Modifier.padding(start = 16.dp, top = 8.dp))
     }
 }
 

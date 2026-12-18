@@ -479,8 +479,8 @@ class AgentChatController(
                 if (_authView.value?.backend == backend) _authView.value = view
                 if (backend == "codex" && view.loginId != null && !isTerminal(view.state)) {
                     pollCodexLogin(opened, backend, view.loginId)
-                } else if (!view.error.isNullOrBlank()) {
-                    finishLogin(_authView.value ?: view)
+                } else if (isTerminal(view.state) || !view.error.isNullOrBlank()) {
+                    finishLogin(view)
                 }
             } catch (error: Throwable) {
                 _authView.update { current ->

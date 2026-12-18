@@ -72,6 +72,7 @@ class ShellController(
         _state.update { it.copy(settingsOpen = true, settingsSection = section) }
 
     fun openRuntimeLogs() = _state.update { it.copy(settingsOpen = true, settingsSection = SettingsSection.ABOUT, detailRequest = "runtime") }
+    fun openProviders() = _state.update { it.copy(settingsOpen = true, settingsSection = SettingsSection.MODELS, detailRequest = "providers") }
     fun consumeDetailRequest() = _state.update { it.copy(detailRequest = null) }
 
     fun closeSettings() = _state.update { it.copy(settingsOpen = false) }

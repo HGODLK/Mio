@@ -39,8 +39,9 @@ object AgentHostLaunch {
         tmpDir: String,
         manifest: RuntimeManifest,
         extraEnv: Map<String, String> = emptyMap(),
+        guestArgv: List<String> = manifest.launchArgv,
     ): List<String> {
-        require(manifest.launchArgv.isNotEmpty()) { "runtime manifest has no launch.argv" }
+        require(guestArgv.isNotEmpty()) { "runtime manifest has no launch.argv" }
         val root = rootfs.canonicalPath
         val tmp = File(tmpDir).absolutePath
         val argv = ArrayList<String>()
@@ -60,7 +61,7 @@ object AgentHostLaunch {
         argv += listOf("-b", "/apex")
         argv += listOf("/usr/bin/env", "-i")
         guestEnv(rootfs, extraEnv).forEach { (key, value) -> argv += "$key=$value" }
-        manifest.launchArgv.forEach { arg ->
+        guestArgv.forEach { arg ->
             // agent-host 的 manifest 使用 --port 0，让主机自己选回环端口并在 stdout/host.json 报告。
             val chosen = if (arg == "{PORT}") "0" else arg
             argv += expand(chosen, rootfs, nativeLibDir, tmp)
