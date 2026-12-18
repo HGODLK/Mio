@@ -23,6 +23,15 @@ class AppPreferences(context: Context) {
             ?.let { raw -> AgentBackend.entries.firstOrNull { it.name == raw } } ?: AgentBackend.DSH
         set(value) = prefs.edit().putString(KEY_AGENT_BACKEND, value.name).apply()
 
+    /** 清理旧版模型渠道留下的偏好（渠道列表、选中的模型、每个渠道的思考强度）；其他设置保留。 */
+    fun purgeLegacyModelChannel() {
+        val stale = legacyModelPreferenceKeys(prefs.all.keys)
+        if (stale.isEmpty()) return
+        val editor = prefs.edit()
+        stale.forEach { editor.remove(it) }
+        editor.apply()
+    }
+
     var selectedProjectId: String?
         get() = prefs.getString(KEY_PROJECT_ID, null)
         set(value) = prefs.edit().putString(KEY_PROJECT_ID, value).apply()
@@ -59,3 +68,7 @@ class AppPreferences(context: Context) {
         const val KEY_COMMIT_MESSAGE = "commit_message"
     }
 }
+
+/** 旧版模型渠道在 deskone_settings 里留下的键；新版只从 DSH 读模型与凭据。 */
+internal fun legacyModelPreferenceKeys(keys: Collection<String>): List<String> =
+    keys.filter { it == "model_profiles" || it == "selected_model" || it.startsWith("effort_") }

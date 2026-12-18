@@ -73,6 +73,9 @@ class AppContainer(private val app: Application) {
             try {
                 val conversationStore = ConversationStore(app)
                 val initialThreads = withContext(Dispatchers.IO) {
+                    // 旧版 DeskOne 自己存的模型 Key 与模型渠道已废弃，升级时一并清掉。
+                    secrets.purgeLegacyModelKeys()
+                    preferences.purgeLegacyModelChannel()
                     workspaceRepository.ensureWorkspaces()
                     conversationStore.load()
                 }

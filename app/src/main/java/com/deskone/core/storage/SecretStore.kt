@@ -51,6 +51,15 @@ class SecretStore(context: Context) {
 
     fun remove(id: String) = prefs.edit().remove(id).apply()
 
+    /** 删除旧版遗留的模型 Key（channel_key_*）；当前使用的 DSH cookie 等其他条目不受影响。 */
+    fun purgeLegacyModelKeys() {
+        val stale = legacyModelSecretKeys(prefs.all.keys)
+        if (stale.isEmpty()) return
+        val editor = prefs.edit()
+        stale.forEach { editor.remove(it) }
+        editor.apply()
+    }
+
     private fun masterKey(): SecretKey {
         val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (keyStore.getKey(ALIAS, null) as? SecretKey)?.let { return it }
@@ -89,3 +98,8 @@ class SecretStore(context: Context) {
         const val ALIAS = "deskone_master_key_v1"
     }
 }
+
+/** 旧版 DeskOne 自己存的模型 Key 用的前缀；新版全部改存 DSH 凭据库，这些密文不再需要。 */
+internal fun legacyModelSecretKeys(keys: Collection<String>): List<String> = keys.filter { it.startsWith(LEGACY_MODEL_KEY_PREFIX) }
+
+internal const val LEGACY_MODEL_KEY_PREFIX = "channel_key_"
