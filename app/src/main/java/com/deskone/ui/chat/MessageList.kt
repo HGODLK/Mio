@@ -268,7 +268,6 @@ private fun UserMessageRow(
     onEdit: () -> Unit,
 ) {
     val palette = LocalDeskPalette.current
-    val clipboard = LocalClipboardManager.current
     val progress = remember(message.id) { Animatable(if (isNew) 0f else 1f) }
     LaunchedEffect(isNew, message.id) {
         if (isNew) progress.animateTo(1f, deskTween(260))
@@ -311,7 +310,10 @@ private fun UserMessageRow(
                     MessageTextAction("编辑后重发", accent = true, onClick = onEdit)
                 }
             }
-            SendState.SENT -> Unit
+            SendState.SENT -> MessageActionIconBar(
+                copyText = message.content,
+                copyDescription = "复制消息",
+            )
         }
     }
 }
@@ -345,7 +347,20 @@ private fun AssistantMessageRow(
     val modelLabel = remember(message.modelId, modelNames) { ModelLabels.display(message.modelId, modelNames) }
     val hasReasoningRunning = baseBlocks.any { it is ReasoningBlock && it.running }
     val hasToolRunning = baseBlocks.any { it is ToolCallBlock && it.tool.status == ToolCallStatus.RUNNING }
+    val hasToolAttention = baseBlocks.any {
+        it is ToolCallBlock && (it.tool.status == ToolCallStatus.WAITING_APPROVAL || it.tool.status == ToolCallStatus.FAILED)
+    }
+    val reasoningCount = baseBlocks.count { it is ReasoningBlock }
+    val toolCount = baseBlocks.count { it is ToolCallBlock }
+    val hasProcess = reasoningCount + toolCount > 0
+    val processRunning = hasReasoningRunning || hasToolRunning
+    var processExpandedOverride by remember(message.id) { mutableStateOf<Boolean?>(null) }
+    val processExpanded = processExpandedOverride ?: (processRunning || hasToolAttention || (reasoningCount + toolCount <= 1))
     val hasText = baseBlocks.any { it is TextBlock && it.text.isNotBlank() }
+    val replyCopyText = remember(baseBlocks, message.content) {
+        baseBlocks.filterIsInstance<TextBlock>().map { it.text }.filter { it.isNotBlank() }.joinToString("\n\n")
+            .ifBlank { message.content }
+    }
     var rawErrorExpanded by remember(message.id) { mutableStateOf(false) }
 
     Column(
@@ -355,11 +370,21 @@ private fun AssistantMessageRow(
             translationY = (1f - p) * 6.dp.toPx()
         },
     ) {
+        if (hasProcess) {
+            TurnProcessToggleRow(
+                reasoningCount = reasoningCount,
+                toolCount = toolCount,
+                running = processRunning,
+                expanded = processExpanded,
+                onToggle = { processExpandedOverride = !processExpanded },
+            )
+            Spacer(Modifier.height(if (processExpanded) 6.dp else 8.dp))
+        }
         var index = 0
         while (index < baseBlocks.size) {
             val block = baseBlocks[index]
             when (block) {
-                is ReasoningBlock -> key(block.id) {
+                is ReasoningBlock -> if (processExpanded) key(block.id) {
                     ReasoningBlockRow(block)
                     Spacer(Modifier.height(4.dp))
                 }
@@ -377,23 +402,24 @@ private fun AssistantMessageRow(
                     }
                 }
                 is ToolCallBlock -> {
-                    val start = index
                     val tools = ArrayList<com.deskone.core.model.ToolCallState>()
                     while (index < baseBlocks.size && baseBlocks[index] is ToolCallBlock) {
                         tools += (baseBlocks[index] as ToolCallBlock).tool
                         index++
                     }
-                    val groupId = "tools:${tools.first().id}"
-                    key(groupId) {
-                        ToolGroupRow(
-                            groupId = groupId,
-                            tools = tools,
-                            gate = inlineGate?.takeIf { gate -> tools.any { it.id == gate.toolCallId } || gate.toolCallId.isBlank() },
-                            projectName = projectName,
-                            onOpenFile = onOpenFile,
-                            onApprove = { graph.agent.approveGate(thread.id, it) },
-                            onDeny = { graph.agent.denyGate(thread.id, it) },
-                        )
+                    if (processExpanded) {
+                        val groupId = "tools:${tools.first().id}"
+                        key(groupId) {
+                            ToolGroupRow(
+                                groupId = groupId,
+                                tools = tools,
+                                gate = inlineGate?.takeIf { gate -> tools.any { it.id == gate.toolCallId } || gate.toolCallId.isBlank() },
+                                projectName = projectName,
+                                onOpenFile = onOpenFile,
+                                onApprove = { graph.agent.approveGate(thread.id, it) },
+                                onDeny = { graph.agent.denyGate(thread.id, it) },
+                            )
+                        }
                     }
                     continue
                 }
@@ -444,16 +470,28 @@ private fun AssistantMessageRow(
                 "输入 ${message.inputTokens ?: 0} · 输出 ${message.outputTokens ?: 0} tokens"
             } else null
             val meta = listOfNotNull(modelLabel.takeIf { it.isNotBlank() }, tokenText).joinToString(" · ")
-            if (meta.isNotBlank()) {
+            if (replyCopyText.isNotBlank() || meta.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
-                Text(
-                    text = meta,
-                    color = palette.textMuted,
-                    fontSize = DeskType.caption,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.align(Alignment.End),
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    MessageActionIconBar(
+                        copyText = replyCopyText,
+                        copyDescription = "复制回复",
+                    )
+                    Spacer(Modifier.weight(1f))
+                    if (meta.isNotBlank()) {
+                        Text(
+                            text = meta,
+                            color = palette.textMuted,
+                            fontSize = DeskType.caption,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
         }
     }
