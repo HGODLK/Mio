@@ -124,52 +124,36 @@ class SafWorkspaceSyncManager(
                     val baseHash = base[path]
                     val sourceHash = source?.let { digestStream(context.contentResolver.openInputStream(it.uri) ?: error("无法读取源文件 $path")) }
                     val workHash = work?.let { digestFile(it) }
-                    when {
-                        source == null && work == null -> {
+                    when (SafSyncDecision.decide(source != null, work != null, sourceHash, workHash, baseHash, readOnly)) {
+                        SafSyncAction.NONE -> base.remove(path)
+                        SafSyncAction.PULL -> {
+                            if (source != null) {
+                                pullFile(source, safeWork(workRoot, path))
+                                pulled++
+                                sourceHash?.let { base[path] = it }
+                            }
+                        }
+                        SafSyncAction.PUSH -> if (work != null) {
+                            ensurePush(root, path, work)
+                            pushed++
+                            workHash?.let { base[path] = it }
+                        }
+                        SafSyncAction.PUSH_BLOCKED_READ_ONLY -> readOnlyBlocked = true
+                        SafSyncAction.DELETE_WORK -> {
+                            // 外部已删除且工作副本未改：只镜像删除工作副本，绝不动源目录。
+                            work?.delete()
                             base.remove(path)
                         }
-                        source == null && work != null -> {
-                            when {
-                                baseHash == null -> {
-                                    if (readOnly) readOnlyBlocked = true
-                                    else { ensurePush(root, path, work); pushed++; base[path] = workHash!! }
-                                }
-                                workHash == baseHash -> {
-                                    // 外部已删除且工作副本未改，镜像删除工作副本，绝不动源目录。
-                                    work.delete()
-                                    base.remove(path)
-                                }
-                                else -> {
-                                    conflicts += path
-                                    update(id) { it.copy(message = "源目录文件已不存在但工作副本有改动，已保留本地版本") }
-                                }
-                            }
+                        SafSyncAction.UPDATE_BASE -> if (source != null) {
+                            sourceHash?.let { base[path] = it }
+                        } else {
+                            base.remove(path)
                         }
-                        source != null && work == null -> {
-                            when {
-                                baseHash == null -> { pullFile(source, safeWork(workRoot, path)); pulled++; base[path] = sourceHash!! }
-                                sourceHash == baseHash -> conflicts += path
-                                else -> conflicts += path
-                            }
-                        }
-                        source != null && work != null -> {
-                            when {
-                                sourceHash == workHash -> base[path] = sourceHash!!
-                                baseHash == null -> {
-                                    // 基线未知时两边都有不同内容：不假设哪边更新，保留外部版本副本并交给用户决定。
-                                    conflicts += path
-                                    preserveConflictCopy(workRoot, path, source)
-                                }
-                                workHash == baseHash -> { pullFile(source, work); pulled++; base[path] = sourceHash!! }
-                                sourceHash == baseHash -> {
-                                    if (readOnly) readOnlyBlocked = true
-                                    else { writeSource(source, work); pushed++; base[path] = workHash!! }
-                                }
-                                else -> {
-                                    // 两边相对基线都有修改：不覆盖任何一边，在工作副本另存源版本供比对。
-                                    conflicts += path
-                                    preserveConflictCopy(workRoot, path, source)
-                                }
+                        SafSyncAction.CONFLICT -> {
+                            conflicts += path
+                            if (source != null && work != null) preserveConflictCopy(workRoot, path, source)
+                            else if (source == null && work != null) {
+                                update(id) { it.copy(message = "源目录文件已不存在但工作副本有改动，已保留本地版本") }
                             }
                         }
                     }
