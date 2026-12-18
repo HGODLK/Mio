@@ -102,10 +102,8 @@ fun ChatMessageList(
     val modelNames = remember(providers) {
         providers.flatMap { it.models }.associate { it.id.trim() to it.displayName.ifBlank { ModelLabels.pretty(it.id) } }
     }
-    remember(thread.id) {
-        ChatAnimationMemory.prime(thread.id, messages.map { it.id })
-        Unit
-    }
+    val animationMemoryReady = remember(thread.id) { ChatAnimationMemory.prime(thread.id, messages.map { it.id }) }
+    if (!animationMemoryReady) return
     val saved = remember(thread.id) { ChatScrollMemory.get(thread.id) }
     val listState = remember(thread.id) { LazyListState(saved?.index ?: 0, saved?.offset ?: 0) }
     val scope = rememberCoroutineScope()

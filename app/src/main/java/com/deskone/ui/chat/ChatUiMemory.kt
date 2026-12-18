@@ -17,9 +17,10 @@ internal object ChatScrollMemory {
 internal object ChatAnimationMemory {
     private val seen = ConcurrentHashMap<String, MutableSet<String>>()
 
-    fun prime(threadId: String, ids: List<String>) {
+    fun prime(threadId: String, ids: List<String>): Boolean {
         val set = seen.computeIfAbsent(threadId) { Collections.synchronizedSet(HashSet()) }
         synchronized(set) { set.addAll(ids) }
+        return true
     }
 
     fun isNew(threadId: String, id: String): Boolean {

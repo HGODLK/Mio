@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -101,7 +100,7 @@ fun SpreadsheetPreview(
     }
     val rowHeaderWidth: Dp = 44.dp
     val totalWidth = widths.fold(rowHeaderWidth) { acc, width -> acc + width }
-    BoxWithConstraints(modifier) {
+    Box(modifier) {
         Box(Modifier.fillMaxSize().horizontalScroll(rememberScrollState())) {
             Column(Modifier.width(totalWidth).fillMaxHeight()) {
                 Row(Modifier.fillMaxWidth().height(28.dp).background(palette.low)) {
