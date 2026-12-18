@@ -63,6 +63,7 @@ import com.deskone.theme.LocalDeskPalette
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import com.deskone.theme.DeskType
 
 @Composable
 fun DeskIconButton(
@@ -79,8 +80,8 @@ fun DeskIconButton(
     Box(
         modifier = modifier
             .size(size)
-            .clip(RoundedCornerShape(9.dp))
-            .background(if (selected) palette.blueSoft else Color.Transparent)
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (selected) palette.accentSoft else Color.Transparent)
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -89,7 +90,7 @@ fun DeskIconButton(
             contentDescription = contentDescription,
             tint = when {
                 !enabled -> palette.textMuted.copy(alpha = 0.45f)
-                selected -> palette.blue
+                selected -> palette.accent
                 else -> palette.textSecondary
             },
             modifier = Modifier.size(iconSize),
@@ -108,16 +109,16 @@ fun DeskPill(
     maxLines: Int = 1,
 ) {
     val base = modifier
-        .clip(RoundedCornerShape(8.dp))
+        .clip(RoundedCornerShape(12.dp))
         .background(background)
-        .then(if (border != Color.Transparent) Modifier.border(1.dp, border, RoundedCornerShape(8.dp)) else Modifier)
+        .then(if (border != Color.Transparent) Modifier.border(1.dp, border, RoundedCornerShape(12.dp)) else Modifier)
         .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-        .padding(horizontal = 9.dp, vertical = 4.dp)
+        .padding(horizontal = 12.dp, vertical = 6.dp)
     Text(
         text = text,
         color = color,
-        fontSize = 11.sp,
-        lineHeight = 15.sp,
+        fontSize = DeskType.caption,
+        lineHeight = 18.sp,
         fontWeight = FontWeight.Medium,
         maxLines = maxLines,
         overflow = TextOverflow.Ellipsis,
@@ -129,7 +130,7 @@ fun DeskPill(
 fun DeskCard(
     modifier: Modifier = Modifier,
     color: Color = LocalDeskPalette.current.container,
-    borderColor: Color = LocalDeskPalette.current.subtle,
+    borderColor: Color = Color.Transparent,
     corner: Dp = 16.dp,
     content: @Composable () -> Unit,
 ) {
@@ -137,7 +138,7 @@ fun DeskCard(
         modifier = modifier,
         shape = RoundedCornerShape(corner),
         color = color,
-        border = BorderStroke(1.dp, borderColor),
+        border = if (borderColor == Color.Transparent) null else BorderStroke(1.dp, borderColor),
         tonalElevation = 0.dp,
         shadowElevation = 0.dp,
         content = content,
@@ -254,9 +255,9 @@ fun DeskDivider(modifier: Modifier = Modifier, color: Color = LocalDeskPalette.c
 fun LabelValue(label: String, value: String, modifier: Modifier = Modifier) {
     val palette = LocalDeskPalette.current
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
-        Text(label, color = palette.textMuted, fontSize = 11.sp)
+        Text(label, color = palette.textMuted, fontSize = DeskType.caption)
         Spacer(Modifier.width(8.dp))
-        Text(value, color = palette.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+        Text(value, color = palette.textSecondary, fontSize = DeskType.caption, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -264,6 +265,6 @@ fun LabelValue(label: String, value: String, modifier: Modifier = Modifier) {
 fun EmptyHint(text: String, modifier: Modifier = Modifier) {
     val palette = LocalDeskPalette.current
     Box(modifier, contentAlignment = Alignment.Center) {
-        Text(text, color = palette.textMuted, fontSize = 12.sp)
+        Text(text, color = palette.textMuted, fontSize = DeskType.detail)
     }
 }

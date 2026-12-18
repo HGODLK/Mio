@@ -33,7 +33,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -49,6 +48,7 @@ import com.deskone.core.model.effortTitle
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.theme.MonoFamily
 import java.util.UUID
+import com.deskone.theme.DeskType
 
 @Composable
 fun ModelSettingsSection(graph: AppGraph) {
@@ -141,12 +141,12 @@ private fun ModelChannelForm(
     }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
-        Text("模型渠道", color = palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Text("模型渠道", color = palette.textPrimary, fontSize = DeskType.body, fontWeight = FontWeight.SemiBold)
         Text(
             "直接支持 OpenAI / Anthropic 兼容协议流式对话，也支持本机 DSH 能力探测与 Agent 通道 WebSocket 验证。Key 仅保存到本机密钥库，不进入源码与 Git。",
             color = palette.textMuted,
-            fontSize = 11.sp,
-            lineHeight = 17.sp,
+            fontSize = DeskType.caption,
+            lineHeight = 18.sp,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
             ModelProvider.entries.forEach { item ->
@@ -181,8 +181,8 @@ private fun ModelChannelForm(
             trailing = {
                 Text(
                     if (showKey) "隐藏" else "显示",
-                    color = palette.blue,
-                    fontSize = 11.sp,
+                    color = palette.accent,
+                    fontSize = DeskType.caption,
                     modifier = Modifier.clickable { showKey = !showKey }.padding(6.dp),
                 )
             },
@@ -193,14 +193,14 @@ private fun ModelChannelForm(
                 Text(
                     if (clearSavedKey) "保存后将清除设备密钥库中的旧 Key" else "设备密钥库中已保存 Key（留空沿用）",
                     color = if (clearSavedKey) palette.danger else palette.cdp,
-                    fontSize = 10.5.sp,
+                    fontSize = DeskType.caption,
                     modifier = Modifier.weight(1f),
                 )
                 Text(
                     if (clearSavedKey) "取消清除" else "清除旧 Key",
-                    color = palette.blue,
-                    fontSize = 10.5.sp,
-                    modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { clearSavedKey = !clearSavedKey }.padding(horizontal = 7.dp, vertical = 4.dp),
+                    color = palette.accent,
+                    fontSize = DeskType.caption,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { clearSavedKey = !clearSavedKey }.padding(horizontal = 7.dp, vertical = 4.dp),
                 )
             }
         }
@@ -226,7 +226,7 @@ private fun ModelChannelForm(
         Text(
             "当前映射：${draft.reasoningLevels.joinToString(" / ") { "$it（${effortTitle(it)}）" }}",
             color = palette.textMuted,
-            fontSize = 10.5.sp,
+            fontSize = DeskType.caption,
         )
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -235,9 +235,8 @@ private fun ModelChannelForm(
                 modifier = Modifier
                     .weight(1f)
                     .height(38.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .background(palette.low)
-                    .border(1.dp, palette.subtle, RoundedCornerShape(10.dp))
                     .clickable(enabled = !busy) {
                         val error = validate(draft)
                         if (error != null) validation = error else {
@@ -248,16 +247,16 @@ private fun ModelChannelForm(
                 contentAlignment = Alignment.Center,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    if (busy) CircularProgressIndicator(Modifier.size(14.dp), color = palette.blue, strokeWidth = 2.dp)
-                    Text(if (busy) "测试中…" else "测试连接", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    if (busy) CircularProgressIndicator(Modifier.size(14.dp), color = palette.accent, strokeWidth = 2.dp)
+                    Text(if (busy) "测试中…" else "测试连接", color = palette.textPrimary, fontSize = DeskType.detail, fontWeight = FontWeight.Medium)
                 }
             }
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .height(38.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(palette.blue)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(palette.accent)
                     .clickable {
                         val error = validate(draft)
                         if (error != null) validation = error else {
@@ -272,29 +271,29 @@ private fun ModelChannelForm(
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                Text("保存并设为当前", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text("保存并设为当前", color = palette.onAccent, fontSize = DeskType.detail, fontWeight = FontWeight.SemiBold)
             }
         }
-        validation?.let { Text(it, color = palette.danger, fontSize = 11.sp) }
+        validation?.let { Text(it, color = palette.danger, fontSize = DeskType.caption) }
         test.success?.let { ok ->
             val color = if (ok) palette.cdp else palette.danger
             Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(color.copy(alpha = 0.12f)).border(1.dp, color.copy(alpha = 0.5f), RoundedCornerShape(10.dp)).padding(horizontal = 11.dp, vertical = 9.dp),
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(color.copy(alpha = 0.12f)).border(1.dp, color.copy(alpha = 0.5f), RoundedCornerShape(12.dp)).padding(horizontal = 11.dp, vertical = 9.dp),
             ) {
-                Text(if (ok) "测试通过" else "测试失败", color = color, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (ok) "测试通过" else "测试失败", color = color, fontSize = DeskType.detail, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(3.dp))
-                Text(test.message, color = palette.textSecondary, fontSize = 11.sp, lineHeight = 16.sp)
-                test.latencyMs?.let { Text("耗时 ${it} ms", color = palette.textMuted, fontSize = 10.sp, modifier = Modifier.padding(top = 3.dp)) }
+                Text(test.message, color = palette.textSecondary, fontSize = DeskType.caption, lineHeight = 18.sp)
+                test.latencyMs?.let { Text("耗时 ${it} ms", color = palette.textMuted, fontSize = DeskType.caption, modifier = Modifier.padding(top = 3.dp)) }
             }
         }
         statusMessage?.let { message ->
-            Text(message, color = palette.textMuted, fontSize = 10.5.sp)
+            Text(message, color = palette.textMuted, fontSize = DeskType.caption)
         }
         Text(
             "模型列表与思考强度会立即同步到输入框右下角弹出卡；敏感值仅经 SecretStore 加密。",
             color = palette.textMuted,
-            fontSize = 10.sp,
-            lineHeight = 15.sp,
+            fontSize = DeskType.caption,
+            lineHeight = 18.sp,
         )
         Spacer(Modifier.height(8.dp))
     }
@@ -318,22 +317,22 @@ internal fun SettingsField(
         onValueChange = onValueChange,
         modifier = modifier,
         singleLine = true,
-        label = { Text(label, fontSize = 11.sp) },
-        placeholder = if (placeholder.isNotBlank()) ({ Text(placeholder, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }) else null,
-        textStyle = TextStyle(color = palette.textPrimary, fontSize = 12.sp, fontFamily = if (mono) MonoFamily else androidx.compose.ui.text.font.FontFamily.Default),
+        label = { Text(label, fontSize = DeskType.caption) },
+        placeholder = if (placeholder.isNotBlank()) ({ Text(placeholder, fontSize = DeskType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis) }) else null,
+        textStyle = TextStyle(color = palette.textPrimary, fontSize = DeskType.detail, fontFamily = if (mono) MonoFamily else androidx.compose.ui.text.font.FontFamily.Default),
         visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
         trailingIcon = trailing,
-        shape = RoundedCornerShape(11.dp),
+        shape = RoundedCornerShape(12.dp),
         colors = OutlinedTextFieldDefaults.colors(
             focusedTextColor = palette.textPrimary,
             unfocusedTextColor = palette.textPrimary,
             focusedContainerColor = palette.low,
             unfocusedContainerColor = palette.low,
-            focusedBorderColor = palette.blue,
+            focusedBorderColor = palette.accent,
             unfocusedBorderColor = palette.strong,
-            cursorColor = palette.blue,
-            focusedLabelColor = palette.blue,
+            cursorColor = palette.accent,
+            focusedLabelColor = palette.accent,
             unfocusedLabelColor = palette.textMuted,
             focusedPlaceholderColor = palette.textMuted,
             unfocusedPlaceholderColor = palette.textMuted,
@@ -351,17 +350,16 @@ internal fun SettingsChoice(
     val palette = LocalDeskPalette.current
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(9.dp))
-            .background(if (selected) palette.blueSoft else palette.low)
-            .border(1.dp, if (selected) palette.blue.copy(alpha = 0.65f) else palette.subtle, RoundedCornerShape(9.dp))
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) palette.accentSoft else palette.high)
             .clickable(onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 8.dp),
+            .padding(horizontal = 14.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
-            color = if (selected) palette.blue else palette.textSecondary,
-            fontSize = 11.sp,
+            color = if (selected) palette.accent else palette.textSecondary,
+            fontSize = DeskType.body,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

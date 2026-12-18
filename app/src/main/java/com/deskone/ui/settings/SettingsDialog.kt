@@ -5,15 +5,14 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -52,9 +51,9 @@ import com.deskone.core.model.AgentBackend
 import com.deskone.core.model.RuntimeMode
 import com.deskone.state.SettingsSection
 import com.deskone.theme.LocalDeskPalette
-import com.deskone.theme.MonoFamily
 import com.deskone.ui.components.DeskIconButton
 import java.util.Locale
+import com.deskone.theme.DeskType
 
 @Composable
 fun SettingsDialog(graph: AppGraph, onDismiss: () -> Unit) {
@@ -83,18 +82,17 @@ fun SettingsDialog(graph: AppGraph, onDismiss: () -> Unit) {
                     modifier = Modifier.align(Alignment.Center).width(cardWidth).height(cardHeight),
                     shape = RoundedCornerShape(20.dp),
                     color = palette.base,
-                    border = BorderStroke(1.dp, palette.strong),
+                    border = null,
                     shadowElevation = 26.dp,
                     tonalElevation = 0.dp,
                 ) {
                     Column(Modifier.fillMaxSize()) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().height(54.dp).padding(horizontal = 18.dp),
+                            modifier = Modifier.fillMaxWidth().height(60.dp).padding(start = 24.dp, end = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(Modifier.weight(1f)) {
-                                Text("DeskOne 设置", color = palette.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                                Text("v${BuildConfig.VERSION_NAME} · 实验版", color = palette.textMuted, fontSize = 10.sp, fontFamily = MonoFamily)
+                                Text("设置", color = palette.textPrimary, fontSize = DeskType.headline, fontWeight = FontWeight.SemiBold)
                             }
                             DeskIconButton(Icons.Rounded.Close, "关闭设置", onDismiss)
                         }
@@ -128,6 +126,15 @@ fun SettingsDialog(graph: AppGraph, onDismiss: () -> Unit) {
 }
 
 @Composable
+private fun SettingsPage(content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        content = content,
+    )
+}
+
+@Composable
 private fun RuntimeSettingsSection(graph: AppGraph) {
     val palette = LocalDeskPalette.current
     val context = LocalContext.current
@@ -143,88 +150,78 @@ private fun RuntimeSettingsSection(graph: AppGraph) {
         }
     }
 
-    Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(13.dp),
-    ) {
-        Text("运行引擎与内存水位", color = palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-        Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(palette.low).border(1.dp, palette.subtle, RoundedCornerShape(12.dp)).padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("设备内存", color = palette.textSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
-                    Text(
-                        "${formatGb(memory.usedBytes)} / ${formatGb(memory.totalBytes)} GB · DeskOne 进程 ${formatMb(memory.appPidBytes)} MB",
-                        color = palette.textMuted,
-                        fontSize = 10.5.sp,
-                    )
-                }
-                Text("刷新", color = palette.blue, fontSize = 10.5.sp, modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { graph.settings.refreshMemory() }.padding(horizontal = 7.dp, vertical = 4.dp))
-            }
-            Box(Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(99.dp)).background(palette.high)) {
-                Box(Modifier.fillMaxWidth(memory.usedFraction.coerceIn(0f, 1f)).fillMaxHeight().background(if (memory.usedFraction > 0.86f) palette.danger else palette.cdp))
-            }
-            Text("建议安全水位：8GB 设备控制在 2.5~3.5 GB；本页显示的是设备真实内存与进程 PSS。", color = palette.textMuted, fontSize = 10.sp)
-        }
-
-        Text("Agent 运行后端", color = palette.textSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
-        Row(horizontalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.fillMaxWidth()) {
-            AgentBackend.entries.forEach { item ->
-                SettingsChoice(item.label, backend == item, { graph.settings.selectAgentBackend(item) }, Modifier.weight(1f))
-            }
-        }
-
-        Text("Linux 引擎启动模式", color = palette.textSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
-        Row(horizontalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.fillMaxWidth()) {
-            RuntimeMode.entries.forEach { mode ->
-                SettingsChoice(mode.label, runtime.selectedMode == mode, { graph.settings.selectRuntimeMode(mode) }, Modifier.weight(1f))
-            }
-        }
-
-        Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(palette.low).border(1.dp, palette.subtle, RoundedCornerShape(12.dp)).padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(9.dp),
-        ) {
-            Text("rootfs 导入与启动入口", color = palette.textSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
-            Text(
-                if (runtime.manifestPresent) "已发现 runtime/manifest.json" else "实验版未捆绑 rootfs 与 manifest；不执行 Linux 专用的 runtime/build-runtime.sh。",
-                color = palette.textMuted,
-                fontSize = 10.5.sp,
-                lineHeight = 16.sp,
+    SettingsPage {
+        SettingsGroupTitle("内存")
+        SettingsCard {
+            SettingsRow(
+                title = "设备内存",
+                subtitle = "已用 ${formatGb(memory.usedBytes)} / ${formatGb(memory.totalBytes)} GB，DeskOne 占用 ${formatMb(memory.appPidBytes)} MB",
+                trailing = { SettingsChoice("刷新", false, { graph.settings.refreshMemory() }) },
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                SettingsChoice("导入 rootfs 归档", false, { picker.launch(arrayOf("*/*")) })
-                runtime.importedArchive?.let { archive ->
-                    Column(Modifier.weight(1f)) {
-                        Text(archive, color = palette.textPrimary, fontSize = 11.sp, maxLines = 1)
-                        Text("${runtime.importedArchiveBytes / 1024} KB · sha256 ${runtime.importedSha256?.take(12).orEmpty()}…", color = palette.textMuted, fontSize = 9.5.sp, fontFamily = MonoFamily)
+            SettingsCardBody {
+                Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(99.dp)).background(palette.high)) {
+                    Box(Modifier.fillMaxWidth(memory.usedFraction.coerceIn(0f, 1f)).fillMaxHeight().background(if (memory.usedFraction > 0.86f) palette.danger else palette.cdp))
+                }
+                Spacer(Modifier.height(8.dp))
+                Text("8GB 的设备建议把占用控制在 2.5 到 3.5 GB。", color = palette.textMuted, fontSize = DeskType.caption, lineHeight = 18.sp)
+            }
+        }
+
+        SettingsGroupTitle("运行后端", Modifier.padding(top = 12.dp))
+        SettingsCard {
+            SettingsCardBody {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    AgentBackend.entries.forEach { item ->
+                        SettingsChoice(item.label, backend == item, { graph.settings.selectAgentBackend(item) }, Modifier.weight(1f))
                     }
                 }
             }
-            SettingsField(
-                label = "已解包 rootfs 目录（绝对路径）",
-                value = rootfsDirectory,
-                onValueChange = { rootfsDirectory = it },
-                placeholder = "/data/user/0/.../files/runtime/rootfs",
-                mono = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SettingsChoice("记录目录", false, { graph.settings.setRootfsDirectory(rootfsDirectory) }, Modifier.weight(1f))
-                SettingsChoice("校验 / 启动入口", false, { graph.settings.startRuntime() }, Modifier.weight(1f))
-            }
-            Text(runtime.lastStartMessage, color = palette.textSecondary, fontSize = 10.5.sp, lineHeight = 16.sp)
         }
-        statusMessage?.let { Text(it, color = palette.textMuted, fontSize = 10.5.sp) }
-        Text(
-            "上游来源：ccch1mneyyy/dsh-go · DirectLaunch / tawcroot / PRoot 的 rootfs 约定保持独立，不把引擎状态塞进界面根状态。",
-            color = palette.textMuted,
-            fontSize = 10.sp,
-            lineHeight = 15.sp,
-        )
-        Spacer(Modifier.height(6.dp))
+
+        SettingsGroupTitle("Linux 环境", Modifier.padding(top = 12.dp))
+        SettingsCard {
+            SettingsCardBody {
+                Text("启动方式", color = palette.textSecondary, fontSize = DeskType.body)
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    RuntimeMode.entries.forEach { mode ->
+                        SettingsChoice(mode.label, runtime.selectedMode == mode, { graph.settings.selectRuntimeMode(mode) }, Modifier.weight(1f))
+                    }
+                }
+            }
+            SettingsCardDivider()
+            SettingsRow(
+                title = "导入 rootfs",
+                subtitle = runtime.importedArchive?.let { archive ->
+                    "$archive · ${runtime.importedArchiveBytes / 1024} KB · sha256 ${runtime.importedSha256?.take(12).orEmpty()}…"
+                } ?: if (runtime.manifestPresent) "已找到运行环境清单" else "还没有可用的运行环境，需要先导入 rootfs 归档",
+                trailing = { SettingsChoice("选择文件", false, { picker.launch(arrayOf("*/*")) }) },
+            )
+            SettingsCardDivider()
+            SettingsCardBody {
+                SettingsField(
+                    label = "已解包的 rootfs 目录",
+                    value = rootfsDirectory,
+                    onValueChange = { rootfsDirectory = it },
+                    placeholder = "/data/user/0/.../files/runtime/rootfs",
+                    mono = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SettingsChoice("保存目录", false, { graph.settings.setRootfsDirectory(rootfsDirectory) }, Modifier.weight(1f))
+                    SettingsChoice("校验并启动", false, { graph.settings.startRuntime() }, Modifier.weight(1f))
+                }
+                if (runtime.lastStartMessage.isNotBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(runtime.lastStartMessage, color = palette.textSecondary, fontSize = DeskType.caption, lineHeight = 18.sp)
+                }
+            }
+        }
+        statusMessage?.let {
+            Text(it, color = palette.textMuted, fontSize = DeskType.caption, modifier = Modifier.padding(start = 16.dp, top = 8.dp))
+        }
+        Spacer(Modifier.height(8.dp))
     }
 }
 
@@ -234,33 +231,27 @@ private fun SecuritySettingsSection(graph: AppGraph) {
     val safety by graph.settings.safetyGateEnabled.collectAsState()
     val theme by graph.settings.themeLight.collectAsState()
 
-    Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(13.dp),
-    ) {
-        Text("安全与外观", color = palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-        Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(palette.low).border(1.dp, palette.subtle, RoundedCornerShape(12.dp)).padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("SafetyGate 写入审批", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                Text("模型调用 write_file 前必须由用户允许一次或拒绝，并展示真实 Diff。", color = palette.textMuted, fontSize = 10.5.sp, lineHeight = 16.sp)
-            }
-            SettingsChoice(if (safety) "已开启" else "已关闭", safety, { graph.settings.setSafetyGate(!safety) })
+    SettingsPage {
+        SettingsGroupTitle("写入确认")
+        SettingsCard {
+            SettingsRow(
+                title = "改文件前先问我",
+                subtitle = "模型写入文件前会先给你看改动，由你允许或拒绝。",
+                onClick = { graph.settings.setSafetyGate(!safety) },
+                trailing = { SettingsChoice(if (safety) "已开启" else "已关闭", safety, { graph.settings.setSafetyGate(!safety) }) },
+            )
         }
-        Text("主题（保留 MusicOne 石墨灰与极简浅色体系）", color = palette.textSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
-        Row(horizontalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.fillMaxWidth()) {
-            listOf<Pair<String, Boolean?>>("跟随系统" to null, "深色" to false, "浅色" to true).forEach { (label, value) ->
-                SettingsChoice(label, theme == value, { graph.settings.setThemeLight(value) }, Modifier.weight(1f))
+        SettingsGroupTitle("外观", Modifier.padding(top = 12.dp))
+        SettingsCard {
+            SettingsCardBody {
+                Text("主题", color = palette.textSecondary, fontSize = DeskType.body)
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf<Pair<String, Boolean?>>("跟随系统" to null, "深色" to false, "浅色" to true).forEach { (label, value) ->
+                        SettingsChoice(label, theme == value, { graph.settings.setThemeLight(value) }, Modifier.weight(1f))
+                    }
+                }
             }
-        }
-        Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(palette.low).border(1.dp, palette.subtle, RoundedCornerShape(12.dp)).padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text("动效标准", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-            Text("常规转场：CubicBezier(0.2, 0, 0, 1)；拖拽吸附、侧栏收展、思考折叠与列表追底：dampingRatio = 1 的临界阻尼弹簧，可随时打断并继承当前位置和速度。", color = palette.textMuted, fontSize = 10.5.sp, lineHeight = 16.sp)
         }
     }
 }
@@ -269,40 +260,32 @@ private fun SecuritySettingsSection(graph: AppGraph) {
 private fun AboutSettingsSection() {
     val palette = LocalDeskPalette.current
     val uriHandler = LocalUriHandler.current
-    Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(13.dp),
-    ) {
-        Text("关于 DeskOne", color = palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-        Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(palette.low).border(1.dp, palette.subtle, RoundedCornerShape(12.dp)).padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp),
-        ) {
-            Text("DeskOne", color = palette.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-            Text("版本 ${BuildConfig.VERSION_NAME}（versionCode 1）", color = palette.textSecondary, fontSize = 11.5.sp)
-            Text("应用 ID：${BuildConfig.APPLICATION_ID}", color = palette.textMuted, fontSize = 10.5.sp, fontFamily = MonoFamily)
-            Text("源码包名：com.deskone · 原生 Kotlin + Jetpack Compose", color = palette.textMuted, fontSize = 10.5.sp)
+    SettingsPage {
+        SettingsGroupTitle("版本")
+        SettingsCard {
+            SettingsRow(title = "DeskOne", subtitle = "版本 ${BuildConfig.VERSION_NAME}")
+            SettingsCardDivider()
+            SettingsRow(title = "应用 ID", subtitle = BuildConfig.APPLICATION_ID)
         }
-        Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(palette.low).border(1.dp, palette.subtle, RoundedCornerShape(12.dp)).padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text("开源归属与许可", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            Text("本应用（DeskOne）为独立命名的原生 Android 平板桌面工作台，基于 ccch1mneyyy/dsh-go 二次开发（AGPL-3.0），不属于 dsh-go 官方应用，也不使用其 Logo、吉祥物或美术资产。", color = palette.textSecondary, fontSize = 11.5.sp, lineHeight = 18.sp)
-            Text(
-                "查看上游仓库：https://github.com/ccch1mneyyy/dsh-go",
-                color = palette.blue,
-                fontSize = 11.5.sp,
-                modifier = Modifier.clip(RoundedCornerShape(7.dp)).clickable { uriHandler.openUri("https://github.com/ccch1mneyyy/dsh-go") }.padding(vertical = 4.dp),
+        SettingsGroupTitle("开源与许可", Modifier.padding(top = 12.dp))
+        SettingsCard {
+            SettingsCardBody {
+                Text(
+                    "DeskOne 基于 ccch1mneyyy/dsh-go 二次开发，不是 dsh-go 的官方应用，也不使用它的 Logo、吉祥物和美术资产。",
+                    color = palette.textSecondary,
+                    fontSize = DeskType.body,
+                    lineHeight = 22.sp,
+                )
+            }
+            SettingsCardDivider()
+            SettingsRow(
+                title = "上游仓库",
+                subtitle = "github.com/ccch1mneyyy/dsh-go",
+                onClick = { uriHandler.openUri("https://github.com/ccch1mneyyy/dsh-go") },
             )
-            Text("许可：GNU Affero General Public License v3.0（AGPL-3.0）", color = palette.textMuted, fontSize = 10.5.sp)
+            SettingsCardDivider()
+            SettingsRow(title = "许可", subtitle = "GNU Affero General Public License v3.0（AGPL-3.0）")
         }
-        Text(
-            "架构要点：单一 System WebView + LocalSocket CDP 转发；Compose 声明式 UI；独立状态控制器；本机 Git 工作区、Office 端内解析与真实 SSE 模型通道。",
-            color = palette.textMuted,
-            fontSize = 10.5.sp,
-            lineHeight = 16.sp,
-        )
     }
 }
 

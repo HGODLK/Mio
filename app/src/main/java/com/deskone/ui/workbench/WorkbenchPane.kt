@@ -46,6 +46,10 @@ import com.deskone.ui.components.DeskDivider
 import com.deskone.ui.components.DeskIconButton
 import com.deskone.ui.office.OfficeTabPane
 import com.deskone.ui.terminal.TerminalDrawer
+import com.deskone.theme.DeskType
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Language
 
 @Composable
 fun WorkbenchPane(
@@ -81,7 +85,7 @@ private fun WorkbenchTabBar(graph: AppGraph, active: WorkbenchTab) {
     val tabs = listOf(WorkbenchTab.BROWSER, WorkbenchTab.CODE, WorkbenchTab.OFFICE)
     val activeIndex = tabs.indexOf(active).coerceAtLeast(0)
     val indicator = remember { Animatable(activeIndex.toFloat()) }
-    val tabWidth = 88.dp
+    val tabWidth = 96.dp
     val tabWidthPx = with(LocalDensity.current) { tabWidth.toPx() }
     LaunchedEffect(activeIndex) {
         val v = indicator.velocity
@@ -96,12 +100,21 @@ private fun WorkbenchTabBar(graph: AppGraph, active: WorkbenchTab) {
                         modifier = Modifier.width(tabWidth).fillMaxHeight().clickable { graph.shell.selectTab(tab) },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            text = when (tab) { WorkbenchTab.BROWSER -> "🌐 浏览器"; WorkbenchTab.CODE -> "⌨ 代码"; WorkbenchTab.OFFICE -> "▤ Office" },
-                            color = if (selected) palette.textPrimary else palette.textMuted,
-                            fontSize = 11.5.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = when (tab) { WorkbenchTab.BROWSER -> Icons.Rounded.Language; WorkbenchTab.CODE -> Icons.Rounded.Code; WorkbenchTab.OFFICE -> Icons.Rounded.Description },
+                                contentDescription = null,
+                                tint = if (selected) palette.textPrimary else palette.textMuted,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = when (tab) { WorkbenchTab.BROWSER -> "浏览器"; WorkbenchTab.CODE -> "代码"; WorkbenchTab.OFFICE -> "文档" },
+                                color = if (selected) palette.textPrimary else palette.textMuted,
+                                fontSize = DeskType.body,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            )
+                        }
                     }
                 }
             }
@@ -111,7 +124,7 @@ private fun WorkbenchTabBar(graph: AppGraph, active: WorkbenchTab) {
                     .width(tabWidth)
                     .height(2.dp)
                     .graphicsLayer { translationX = indicator.value * tabWidthPx }
-                    .background(palette.blue),
+                    .background(palette.accent),
             )
         }
         DeskIconButton(

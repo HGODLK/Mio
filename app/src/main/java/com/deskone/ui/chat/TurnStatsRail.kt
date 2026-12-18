@@ -1,7 +1,6 @@
 package com.deskone.ui.chat
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -49,6 +48,7 @@ import com.deskone.core.model.TurnStatsSummary
 import com.deskone.theme.LocalDeskPalette
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
+import com.deskone.theme.DeskType
 
 private val RailWidth = 22.dp
 
@@ -79,9 +79,8 @@ fun TurnStatsRail(
         modifier = modifier
             .width(RailWidth)
             .heightIn(max = 520.dp)
-            .clip(RoundedCornerShape(11.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(palette.composer.copy(alpha = 0.42f))
-            .border(1.dp, palette.subtle.copy(alpha = 0.6f), RoundedCornerShape(11.dp))
             .padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
@@ -127,7 +126,7 @@ private fun TurnTick(
     val ratio = if (maxChars <= 0) 0f else sqrt(turn.answerChars.toFloat() / maxChars).coerceIn(0f, 1f)
     val barWidth = 8f + 10f * ratio
     val barColor = when {
-        hovered -> palette.blue
+        hovered -> palette.accent
         active -> palette.textPrimary
         else -> palette.strong
     }
@@ -186,14 +185,13 @@ private fun TurnPeek(turn: ChatTurn) {
             .width(320.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(palette.composer.copy(alpha = 0.92f))
-            .border(1.dp, palette.subtle, RoundedCornerShape(12.dp))
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(
             text = questionPreview(turn),
             color = palette.textPrimary,
-            fontSize = 12.sp,
+            fontSize = DeskType.detail,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -201,8 +199,8 @@ private fun TurnPeek(turn: ChatTurn) {
         Text(
             text = answerPreview(turn),
             color = palette.textSecondary,
-            fontSize = 11.5.sp,
-            lineHeight = 17.sp,
+            fontSize = DeskType.detail,
+            lineHeight = 20.sp,
             maxLines = 4,
             overflow = TextOverflow.Ellipsis,
         )

@@ -23,6 +23,7 @@ import com.deskone.theme.LocalDeskPalette
 import com.deskone.theme.MonoFamily
 import com.deskone.ui.components.DeskDivider
 import com.deskone.ui.components.SpringReveal
+import com.deskone.theme.DeskType
 
 /** 底部可拉起终端抽屉；4:3 模式默认常驻展开。 */
 @Composable
@@ -44,20 +45,20 @@ fun TerminalDrawer(graph: AppGraph, persistent: Boolean) {
                     .padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(">_", color = palette.cdp, fontFamily = MonoFamily, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text(">_", color = palette.cdp, fontFamily = MonoFamily, fontSize = DeskType.caption, fontWeight = FontWeight.Bold)
                 androidx.compose.foundation.layout.Spacer(Modifier.padding(horizontal = 4.dp))
                 Text(
                     "TERMINAL · ${terminal.displayCwd}",
                     color = palette.textSecondary,
                     fontFamily = MonoFamily,
-                    fontSize = 10.sp,
+                    fontSize = DeskType.caption,
                     maxLines = 1,
                     modifier = Modifier.weight(1f),
                 )
                 Text(
                     if (open) "▾ 收起" else "▸ 展开",
                     color = palette.textMuted,
-                    fontSize = 10.sp,
+                    fontSize = DeskType.caption,
                 )
             }
             SpringReveal(visible = open, stiffness = 260f) {

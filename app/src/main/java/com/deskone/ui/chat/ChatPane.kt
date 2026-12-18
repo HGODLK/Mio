@@ -42,6 +42,7 @@ import com.deskone.ui.components.AnchoredPopup
 import com.deskone.ui.components.DeskDivider
 import com.deskone.ui.components.DeskIconButton
 import com.deskone.ui.git.GitTreePopover
+import com.deskone.theme.DeskType
 
 @Composable
 fun ChatPane(
@@ -77,7 +78,7 @@ fun ChatPane(
                 Text(
                     text = thread?.title ?: "新对话",
                     color = palette.textPrimary,
-                    fontSize = 13.5.sp,
+                    fontSize = DeskType.body,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -85,7 +86,7 @@ fun ChatPane(
                 Text(
                     text = project.name,
                     color = palette.textMuted,
-                    fontSize = 10.sp,
+                    fontSize = DeskType.caption,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -130,7 +131,7 @@ fun ChatPane(
         DeskDivider()
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (thread == null) {
-                Text("正在准备对话线程…", color = palette.textMuted, fontSize = 12.sp, modifier = Modifier.align(Alignment.Center))
+                Text("正在准备对话线程…", color = palette.textMuted, fontSize = DeskType.detail, modifier = Modifier.align(Alignment.Center))
             } else if (thread.messages.isEmpty()) {
                 WelcomePane(
                     projectName = project.name,
@@ -141,6 +142,7 @@ fun ChatPane(
                 ChatMessageList(
                     graph = graph,
                     thread = thread,
+                    projectName = project.name,
                     onOpenCode = { path ->
                         graph.shell.selectTab(WorkbenchTab.CODE)
                         graph.workspace.openFile(path)

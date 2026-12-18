@@ -58,6 +58,7 @@ import com.deskone.motion.deskSpring
 import com.deskone.state.SettingsSection
 import com.deskone.theme.LocalDeskPalette
 import kotlin.math.roundToInt
+import com.deskone.theme.DeskType
 
 @Composable
 fun SidebarDocked(graph: AppGraph, modifier: Modifier = Modifier) {
@@ -159,8 +160,7 @@ private fun SidebarContent(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text("DeskOne", color = palette.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                Text("v0.0.1 实验版", color = palette.textMuted, fontSize = 10.sp)
+                Text("DeskOne", color = palette.textPrimary, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold)
             }
             if (onCollapse != null) {
                 com.deskone.ui.components.DeskIconButton(
@@ -174,21 +174,21 @@ private fun SidebarContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 10.dp, vertical = 4.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(12.dp))
                 .clickable { graph.threads.newThread() }
                 .padding(horizontal = 10.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(9.dp),
         ) {
             Icon(Icons.Rounded.Add, contentDescription = null, tint = palette.textSecondary, modifier = Modifier.size(18.dp))
-            Text("新聊天", color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Text("新聊天", color = palette.textPrimary, fontSize = DeskType.body, fontWeight = FontWeight.Medium)
         }
         com.deskone.ui.components.DeskDivider(Modifier.padding(horizontal = 10.dp))
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 10.dp)) {
             Text(
                 text = "项目",
                 color = palette.textMuted,
-                fontSize = 10.5.sp,
+                fontSize = DeskType.caption,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(start = 8.dp, bottom = 6.dp),
             )
@@ -198,7 +198,7 @@ private fun SidebarContent(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(9.dp))
+                        .clip(RoundedCornerShape(8.dp))
                         .clickable { graph.threads.selectProject(project.id) }
                         .padding(horizontal = 4.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -206,7 +206,7 @@ private fun SidebarContent(
                     Box(
                         modifier = Modifier
                             .size(28.dp)
-                            .clip(RoundedCornerShape(7.dp))
+                            .clip(RoundedCornerShape(8.dp))
                             .clickable {
                                 expanded[project.id] = !isExpanded
                                 if (!isCurrent) graph.threads.selectProject(project.id)
@@ -220,12 +220,12 @@ private fun SidebarContent(
                             modifier = Modifier.size(16.dp),
                         )
                     }
-                    Icon(Icons.Rounded.Folder, contentDescription = null, tint = if (isCurrent) palette.blue else palette.textMuted, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Rounded.Folder, contentDescription = null, tint = if (isCurrent) palette.accent else palette.textMuted, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(7.dp))
                     Text(
                         text = project.name,
                         color = if (isCurrent) palette.textPrimary else palette.textSecondary,
-                        fontSize = 12.5.sp,
+                        fontSize = DeskType.body,
                         fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -235,7 +235,7 @@ private fun SidebarContent(
                 if (isExpanded) {
                     val projectThreads = threads.filter { it.projectId == project.id }.sortedByDescending { it.updatedAt }
                     if (projectThreads.isEmpty()) {
-                        Text("暂无对话", color = palette.textMuted, fontSize = 11.sp, modifier = Modifier.padding(start = 34.dp, top = 5.dp, bottom = 8.dp))
+                        Text("暂无对话", color = palette.textMuted, fontSize = DeskType.caption, modifier = Modifier.padding(start = 34.dp, top = 5.dp, bottom = 8.dp))
                     }
                     projectThreads.forEach { thread ->
                         val selected = thread.id == selectedThreadId
@@ -250,13 +250,13 @@ private fun SidebarContent(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             if (selected) {
-                                Box(Modifier.size(5.dp).background(palette.blue, RoundedCornerShape(99.dp)))
+                                Box(Modifier.size(5.dp).background(palette.accent, RoundedCornerShape(99.dp)))
                                 Spacer(Modifier.width(7.dp))
                             }
                             Text(
                                 text = thread.title,
                                 color = if (selected) palette.textPrimary else palette.textSecondary,
-                                fontSize = 12.sp,
+                                fontSize = DeskType.detail,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
@@ -278,11 +278,11 @@ private fun SidebarContent(
         ) {
             Icon(Icons.Rounded.Settings, contentDescription = "设置", tint = palette.textSecondary, modifier = Modifier.size(18.dp))
             Column(Modifier.weight(1f)) {
-                Text("设置与模型渠道", color = palette.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                Text("设置", color = palette.textSecondary, fontSize = DeskType.body, fontWeight = FontWeight.Medium)
                 Text(
-                    "${backend.label} · 基于 dsh-go (AGPL-3.0)",
+                    backend.label,
                     color = palette.textMuted,
-                    fontSize = 10.sp,
+                    fontSize = DeskType.caption,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -308,10 +308,10 @@ private fun SidebarRail(graph: AppGraph, enabled: Boolean, modifier: Modifier = 
         Spacer(Modifier.weight(1f))
         RailAction(Icons.Rounded.Settings, "设置", enabled) { graph.shell.openSettings(SettingsSection.MODEL) }
         Box(
-            modifier = Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(palette.blueSoft),
+            modifier = Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(palette.accentSoft),
             contentAlignment = Alignment.Center,
         ) {
-            Text("D", color = palette.blue, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Text("D", color = palette.accent, fontWeight = FontWeight.Bold, fontSize = DeskType.body)
         }
     }
 }
@@ -320,7 +320,7 @@ private fun SidebarRail(graph: AppGraph, enabled: Boolean, modifier: Modifier = 
 private fun RailAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
     val clickModifier = if (enabled) Modifier.clickable(onClick = onClick) else Modifier
     Box(
-        modifier = Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).then(clickModifier),
+        modifier = Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).then(clickModifier),
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = label, tint = LocalDeskPalette.current.textSecondary, modifier = Modifier.size(19.dp))

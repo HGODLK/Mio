@@ -130,7 +130,7 @@ class ChatCoordinator(
                     if (!executedAll && round == MAX_TOOL_ROUNDS - 1) break
                 }
                 updateAssistant(threadId, assistantId, persistNow = true) { message ->
-                    message.copy(streaming = false, thinkingRunning = false)
+                    message.copy(streaming = false, thinkingRunning = false, durationMs = elapsedSince(message.createdAt))
                 }
                 if (!completed && _activeThreadId.value == threadId) {
                     // 正常工具循环最多 5 轮，未拿到最终正文时保留已渲染内容，不伪造回复。
@@ -144,6 +144,7 @@ class ChatCoordinator(
                     message.copy(
                         streaming = false,
                         thinkingRunning = false,
+                        durationMs = elapsedSince(message.createdAt),
                         safetyGate = message.safetyGate?.let { gate ->
                             if (gate.status == GateStatus.PENDING) gate.copy(status = GateStatus.DENIED) else gate
                         },
@@ -238,7 +239,9 @@ class ChatCoordinator(
                 continue
             }
 
+            val executeStarted = SystemClock.elapsedRealtime()
             val executed = toolExecutor.execute(prepared, project)
+            val executeMs = SystemClock.elapsedRealtime() - executeStarted
             updateAssistant(threadId, assistantId) { message ->
                 message.copy(toolCalls = message.toolCalls.map { tool ->
                     if (tool.id == call.id) tool.copy(
@@ -247,6 +250,7 @@ class ChatCoordinator(
                         result = executed.content,
                         diff = prepared.diff,
                         targetPath = prepared.targetPath,
+                        durationMs = executeMs,
                     ) else tool
                 })
             }
@@ -282,6 +286,7 @@ class ChatCoordinator(
             message.copy(
                 streaming = false,
                 thinkingRunning = false,
+                durationMs = elapsedSince(message.createdAt),
                 safetyGate = message.safetyGate?.let { if (it.status == GateStatus.PENDING) it.copy(status = GateStatus.DENIED) else it },
                 toolCalls = message.toolCalls.map { tool ->
                     if (tool.status == ToolCallStatus.WAITING_APPROVAL || tool.status == ToolCallStatus.RUNNING) {
@@ -291,6 +296,9 @@ class ChatCoordinator(
             )
         }
     }
+
+    private fun elapsedSince(createdAt: Long): Long =
+        if (createdAt > 0L) (System.currentTimeMillis() - createdAt).coerceAtLeast(0L) else 0L
 
     private fun deriveTitle(text: String): String = text.replace(Regex("\\s+"), " ").trim().take(24).ifBlank { "新对话" }
 

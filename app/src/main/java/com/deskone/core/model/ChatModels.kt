@@ -28,6 +28,8 @@ data class ToolCallState(
     val result: String = "",
     val diff: FileDiff? = null,
     val targetPath: String? = null,
+    /** 工具实际执行耗时；0 表示未执行或旧记录。 */
+    val durationMs: Long = 0L,
 )
 
 enum class ToolCallStatus { RUNNING, WAITING_APPROVAL, SUCCESS, DENIED, FAILED }
@@ -57,6 +59,8 @@ data class ChatMessage(
     val error: String? = null,
     val modelId: String = "",
     val createdAt: Long = System.currentTimeMillis(),
+    /** 整轮回复从发出到结束的耗时；0 表示仍在生成或旧记录。 */
+    val durationMs: Long = 0L,
 )
 
 data class ChatThread(

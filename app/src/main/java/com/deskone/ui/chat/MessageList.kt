@@ -2,7 +2,6 @@ package com.deskone.ui.chat
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -44,11 +44,13 @@ import com.deskone.motion.deskSpring
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.ui.components.MarkdownText
 import kotlinx.coroutines.launch
+import com.deskone.theme.DeskType
 
 @Composable
 fun ChatMessageList(
     graph: AppGraph,
     thread: ChatThread,
+    projectName: String,
     onOpenCode: (String) -> Unit,
 ) {
     val palette = LocalDeskPalette.current
@@ -106,30 +108,30 @@ fun ChatMessageList(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 12.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+            contentPadding = PaddingValues(start = 28.dp, end = 28.dp, top = 16.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
         items(messages, key = { it.id }) { message ->
             if (message.role == MessageRole.USER) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     Surface(
                         color = palette.high,
-                        shape = RoundedCornerShape(18.dp, 18.dp, 6.dp, 18.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, palette.subtle),
+                        shape = RoundedCornerShape(20.dp),
+                        border = null,
                     ) {
                         SelectionContainer {
                             Text(
                                 text = message.content,
                                 color = palette.textPrimary,
-                                fontSize = 13.5.sp,
-                                lineHeight = 20.sp,
-                                modifier = Modifier.widthIn(max = 560.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+                                fontSize = DeskType.reading,
+                                lineHeight = 24.sp,
+                                modifier = Modifier.widthIn(max = 560.dp).padding(horizontal = 16.dp, vertical = 10.dp),
                             )
                         }
                     }
                 }
             } else {
-                AssistantMessage(graph, message, onOpenCode)
+                AssistantMessage(graph, message, projectName, onOpenCode)
             }
         }
         }
@@ -149,16 +151,24 @@ fun ChatMessageList(
 }
 
 @Composable
-private fun AssistantMessage(graph: AppGraph, message: ChatMessage, onOpenCode: (String) -> Unit) {
+private fun AssistantMessage(graph: AppGraph, message: ChatMessage, projectName: String, onOpenCode: (String) -> Unit) {
     val palette = LocalDeskPalette.current
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        if (message.thinking.isNotEmpty() || message.thinkingRunning) ThinkingCard(message)
-        if (message.toolCalls.isNotEmpty()) {
-            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                message.toolCalls.forEach { tool -> ToolCallCard(tool = tool, onOpenCode = onOpenCode) }
-            }
+    val hasProcess = message.thinking.isNotEmpty() || message.thinkingRunning || message.toolCalls.isNotEmpty()
+    Column(Modifier.fillMaxWidth()) {
+        // 信息层级：用时 → 思考 → 工具调用 → 写入确认 → 正文 → 模型名。
+        if (hasProcess && !message.streaming) {
+            TurnDurationLine(message.durationMs)
+            Spacer(Modifier.height(4.dp))
         }
+        if (message.thinking.isNotEmpty() || message.thinkingRunning) ThinkingRow(message)
+        ToolActivity(
+            messageId = message.id,
+            tools = message.toolCalls,
+            projectName = projectName,
+            onOpenCode = onOpenCode,
+        )
         message.safetyGate?.let { gate ->
+            Spacer(Modifier.height(6.dp))
             SafetyGateCard(
                 gate = gate,
                 onApprove = { graph.chat.approveGate(gate.id) },
@@ -166,28 +176,30 @@ private fun AssistantMessage(graph: AppGraph, message: ChatMessage, onOpenCode: 
             )
         }
         if (message.content.isNotBlank()) {
+            if (hasProcess) Spacer(Modifier.height(10.dp))
             SelectionContainer {
                 MarkdownText(source = message.content, modifier = Modifier.fillMaxWidth())
             }
         } else if (message.streaming && message.toolCalls.isEmpty() && !message.thinkingRunning) {
-            Text("正在等待模型响应…", color = palette.textMuted, fontSize = 12.sp)
+            Text("正在等待回复…", color = palette.textMuted, fontSize = DeskType.detail)
         }
         message.error?.let { error ->
+            Spacer(Modifier.height(10.dp))
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(11.dp))
+                    .clip(RoundedCornerShape(16.dp))
                     .background(palette.diffDelBg)
-                    .border(1.dp, palette.danger.copy(alpha = 0.5f), RoundedCornerShape(11.dp))
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
             ) {
-                Text("请求失败", color = palette.danger, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.padding(top = 2.dp))
-                Text(error, color = palette.textSecondary, fontSize = 11.5.sp, lineHeight = 17.sp)
+                Text("请求失败", color = palette.danger, fontSize = DeskType.body, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(2.dp))
+                Text(error, color = palette.textSecondary, fontSize = DeskType.detail, lineHeight = 20.sp)
             }
         }
         if (message.modelId.isNotBlank() && !message.streaming && message.error == null) {
-            Text(message.modelId, color = palette.textMuted.copy(alpha = 0.7f), fontSize = 9.5.sp)
+            Spacer(Modifier.height(8.dp))
+            Text(message.modelId, color = palette.textMuted, fontSize = DeskType.caption)
         }
     }
 }
