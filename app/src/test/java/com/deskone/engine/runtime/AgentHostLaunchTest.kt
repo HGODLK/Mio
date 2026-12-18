@@ -27,6 +27,9 @@ class AgentHostLaunchTest {
         assertTrue(argv.contains("DSH_GO_RUNTIME_ROOT=${root.canonicalPath}"))
         assertTrue(argv.contains("DSH_GO_GATEWAY_HOST=127.0.0.1"))
         assertTrue(argv.contains("TZ=Asia/Shanghai"))
+        assertTrue(argv.contains("AGY_CLI_DISABLE_AUTO_UPDATE=true"))
+        assertTrue(argv.contains("DISABLE_AUTOUPDATER=1"))
+        assertTrue(argv.contains("PI_SKIP_VERSION_CHECK=1"))
         assertEquals(manifest.launchArgv, argv.takeLast(manifest.launchArgv.size))
     }
 

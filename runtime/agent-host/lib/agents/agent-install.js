@@ -13,6 +13,20 @@ import { installClaudeSdk } from './claude-sdk.js';
 import { cleanAgentDiagnostic } from './diagnostics.js';
 import { installPackages, runManager } from './package-install.js';
 
+// 随 DeskOne 0.0.1 发布，版本升级须同步验证模型切换和网关请求。
+const DSH_VERSION = '0.3.0-rc.4';
+const AGY_BUILDS = {
+  "linux_arm64": {
+    "version": "1.6.0",
+    "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.0-6289397793030144/linux-arm/cli_linux_arm64.tar.gz",
+    "sha512": "ca6f71b519e4d00c010dc15895c49eddf51cd7701cd2a8c2629b2fa29d5e5f383600988d18f240531cf4318561315e2f133e51cb92d6e7b28043a152de8a4564"
+  },
+  "linux_amd64": {
+    "version": "1.6.0",
+    "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.0-6289397793030144/linux-x64/cli_linux_x64.tar.gz",
+    "sha512": "213ec4765c6d34a570a65755ab67ffb3f64888be7481e2359873aaaa828a99bda23e8b982375a560d05026b52fa12a4750e791b129b78659a35a4fc0669ca843"
+  }
+};
 const CODEX_VERSION = '0.177.4';
 const PI_VERSION = '1.10.0';
 const PI_ACP_VERSION = '0.0.36';
@@ -29,7 +43,6 @@ function agyPlatform() {
 
 /** Where agy comes from and goes; tests point it at a local server and directory. */
 export const agyRelease = {
-  manifests: 'https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests',
   platform: agyPlatform(),
   dir: '/usr/local/bin',
 };
@@ -38,17 +51,21 @@ export const agyRelease = {
 export function installationOf(id, module) {
   if (id === 'claude') return { kind: 'claude-sdk', version: module.CLAUDE_SDK_VERSION };
   if (id === 'codex') return { kind: 'npm-global', version: CODEX_VERSION, packages: [{ name: '@openai/codex', version: CODEX_VERSION }] };
-  // DSH 是普通 ACP Agent：固定走 npm 上的 latest，不打补丁；实际装到的版本由随后的检测读取 `dsh --version`。
   if (id === 'acp:dsh' || id === 'dsh') {
-    return { kind: 'npm-global', version: 'latest', packages: [{ name: '@deepseek-ai/dsh', version: 'latest' }] };
+    return { kind: 'npm-global', version: DSH_VERSION, packages: [{ name: '@deepseek-ai/dsh', version: DSH_VERSION }] };
   }
   if (id === 'acp:pi') {
     return { kind: 'npm-global', version: PI_VERSION,
       packages: [{ name: '@earendil-works/pi-coding-agent', version: PI_VERSION }, { name: 'pi-acp', version: PI_ACP_VERSION }] };
   }
-  // The release manifest names the version, so there is none to pin.
-  if (id === 'acp:agy' && agyRelease.platform) return { kind: 'agy-release', version: 'latest' };
+  if (id === 'acp:agy' && AGY_BUILDS[agyRelease.platform]) return { kind: 'agy-release', version: AGY_BUILDS[agyRelease.platform].version };
   return undefined;
+}
+
+export function versionMismatch(spec, detected) {
+  if (!spec || !detected) return false;
+  const actual = String(detected).match(/\d+\.\d+\.\d+(?:-[\w.-]+)?/)?.[0];
+  return !!actual && actual !== spec.version;
 }
 
 async function download(url, signal) {
@@ -67,7 +84,7 @@ async function installAgy({ signal, onProgress }) {
   onProgress?.({ stage: 'starting', manager: 'agy' });
   const dir = mkdtempSync(join(tmpdir(), 'dsh-agent-install-'));
   try {
-    const { version = 'latest', url, sha512 } = await (await download(`${agyRelease.manifests}/${agyRelease.platform}.json`, signal)).json();
+    const { version, url, sha512 } = AGY_BUILDS[agyRelease.platform];
     if (typeof url !== 'string' || !/^[0-9a-f]{128}$/i.test(sha512)) throw new Error('The agy release manifest has no download URL or SHA-512.');
     const response = await download(url, signal);
     const total = Number(response.headers.get('content-length')) || 0;
@@ -146,8 +163,9 @@ export async function installAgent(id, module, dataRoot, { signal: shutdown, ins
     let ok = result.code === 0 && !signal.aborted;
     if (ok) {
       const detected = await verifyUntilStopped(verify, signal);
-      ok = detected.installed;
-      if (!ok && !signal.aborted) result.tail.push(cleanAgentDiagnostic(detected.hint ?? 'The installed command was not found on this host.'));
+      ok = detected.installed && !versionMismatch(spec, detected.version);
+      if (detected.installed && !ok) result.tail.push('安装版本与 DeskOne 适配版本不一致：' + spec.version);
+      if (!detected.installed && !signal.aborted) result.tail.push(cleanAgentDiagnostic(detected.hint ?? 'The installed command was not found on this host.'));
     }
     if (signal.aborted) {
       ok = false;

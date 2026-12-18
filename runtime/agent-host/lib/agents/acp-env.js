@@ -9,6 +9,7 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { homedir } from 'node:os';
 import { writeJson } from './api-keys.js';
 
 const GOOGLE_GEMINI_DEFAULT = 'https://generativelanguage.googleapis.com/v1beta';
@@ -247,13 +248,8 @@ export function resolveAcpChannelEnv({ dataRoot, backendId, channel, key, gatewa
     const endpoints = channel.endpoints ?? {};
     const env = { ...extra };
     if (isGateway) {
-      env.ANTHROPIC_BASE_URL = gatewayEndpoint.rootUrl;
-      env.ANTHROPIC_AUTH_TOKEN = effectiveKey;
-      env.ANTHROPIC_API_KEY = effectiveKey;
-      env.OPENAI_BASE_URL = gatewayEndpoint.v1Url;
-      env.OPENAI_API_KEY = effectiveKey;
-      env.DEEPSEEK_BASE_URL = gatewayEndpoint.v1Url;
-      env.DEEPSEEK_API_KEY = effectiveKey;
+      // 主机和 DSH 使用不同的凭据格式，隔离配置目录，保留原会话目录。
+      return { ...extra, DSH_HOME: join(dataRoot, 'dsh-acp'), DESKONE_GATEWAY_KEY: effectiveKey };
     } else {
       if (endpoints.anthropic !== undefined) {
         env.ANTHROPIC_BASE_URL = endpoints.anthropic || ANTHROPIC_DEFAULT;
@@ -316,4 +312,45 @@ export function resolveAcpChannelEnv({ dataRoot, backendId, channel, key, gatewa
   }
 
   return {};
+}
+
+// DSH 的 ACP 只接受已注册的提供商和模型组合，补丁只记录回环地址及环境变量名。
+export function resolveDshArgs(base, dataRoot, channel, gateway) {
+  if (!channel || channel.transport !== 'gateway') return base;
+  if (!gateway || !primaryModelOf(channel)) return base;
+  const provider = 'deskone-gateway';
+  const anthropic = !!channel.endpoints?.anthropic;
+  const api = anthropic ? 'anthropic-messages' : channel.endpoints?.responses ? 'openai-responses' : 'openai-completions';
+  const models = channel.models.map(id => ({ id, contextWindow: 500000, maxTokens: 128000,
+    reasoningEfforts: { off: null, low: 'low', medium: 'medium', high: 'high' } }));
+  const patch = [
+    { id: 'llm-pi-ai', config: { providers: { [provider]: {
+      api, baseURL: anthropic ? gateway.rootUrl : gateway.v1Url, apiKeyEnv: 'DESKONE_GATEWAY_KEY', models,
+    } } } },
+    { id: 'session-persistence-jsonl', config: { root: join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'sessions') } },
+    { id: 'agent-default-model', config: { provider, model: primaryModelOf(channel) } },
+  ];
+  const file = join(channelHomeDir(dataRoot, 'acp:dsh'), 'models.patch.yml');
+  writeJson(file, patch);
+  return [...base, '--patch', file];
+}
+
+export const dshModelKey = id => JSON.stringify(['deskone-gateway', id]);
+
+export function dshModelId(key) {
+  try {
+    const pair = JSON.parse(key);
+    if (Array.isArray(pair) && pair[0] === 'deskone-gateway') return pair[1];
+  } catch {}
+  return null;
+}
+
+// 新建时选择绑定默认模型，恢复时保留仍在当前列表中的选择。
+export async function selectDshModel(models, channel, resume) {
+  if (resume && channel.models.includes(dshModelId(models?.current().model))) return;
+  const model = dshModelKey(primaryModelOf(channel));
+  const result = await models?.set({ model });
+  if (result?.kind !== 'switched' || models.current().model !== model) {
+    throw new Error(result?.reason || 'DSH 未接受绑定的默认模型');
+  }
 }

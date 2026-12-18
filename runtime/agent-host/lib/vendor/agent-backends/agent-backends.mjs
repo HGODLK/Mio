@@ -26839,7 +26839,7 @@ async function prepareCodexRuntime(target, host, options = {}) {
   let cwd = target.cwd ?? host.cwd;
   let settings = {
     executable: executable.path,
-    args: ["app-server", ...launch.args],
+    args: ["app-server", "-c", "check_for_update_on_startup=false", ...launch.args],
     env: buildCodexEnv(env, launch.env),
     cwd,
     credentialMode: launch.provider !== void 0 ? "channel" : credential === void 0 ? "codex" : "external",

@@ -62,6 +62,9 @@ internal fun AgentRows(graph: AppGraph) {
                     Spacer(Modifier.weight(1f))
                     Text(agentStatus(info, progress != null, engine.ready), color = if (info?.installed == true && !working) palette.cdp else palette.textMuted, fontSize = DeskType.caption, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
+                if (info?.installed == true && info.installVersion != null) {
+                    Text("适配版本 ${info.installVersion}", color = palette.textMuted, fontSize = DeskType.caption)
+                }
                 info?.hint?.takeIf { it.isNotBlank() && info.installed != true }?.let {
                     Text(it, color = palette.textMuted, fontSize = DeskType.caption, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
@@ -77,7 +80,7 @@ internal fun AgentRows(graph: AppGraph) {
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     val installed = info?.installed == true
-                    SettingsChoice(if (installed) "更新" else "下载", false, { graph.agent.installBackend(backend.wire) }, Modifier.weight(1f), enabled = engine.ready && !working)
+                    SettingsChoice(if (installed) "重装适配版" else "下载", false, { graph.agent.installBackend(backend.wire) }, Modifier.weight(1f), enabled = engine.ready && !working)
                     if (backend == AgentBackend.DSH) {
                         SettingsChoice("服务商", false, { graph.shell.openProviders() }, Modifier.weight(1f), enabled = engine.ready && !working)
                     } else {

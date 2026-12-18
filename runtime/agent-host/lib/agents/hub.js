@@ -35,11 +35,11 @@ import { bundledClaude, claudeSdkInstalledVersion, useInstalledClaudeSdk } from 
 import { CliEnvironmentManager, fallbackLocateExecutable, normalizeEnv, pathKeyOf, splitPathEnv } from './cli-env.js';
 import { CliPaths } from './cli-paths.js';
 import { WslScanner, indexWslMatches } from './wsl-scan.js';
-import { installationOf, installAgent } from './agent-install.js';
+import { installationOf, installAgent, versionMismatch } from './agent-install.js';
 import { CustomAcpAgents, customAgentRow } from './custom-acp.js';
 import { cleanAgentDiagnostic } from './diagnostics.js';
 import { activeApiKey, agyApiKeyEnv, API_KEY_BACKENDS, listApiKeys, removeApiKey, saveApiKey, useApiKey } from './api-keys.js';
-import { attachCustomAcpEnv, attachPresetAcpChannel, channelHomeSlug, cleanChannelHome, resolveAcpChannelEnv, resolveQwenArgs } from './acp-env.js';
+import { attachCustomAcpEnv, attachPresetAcpChannel, channelHomeSlug, cleanChannelHome, resolveAcpChannelEnv, resolveDshArgs, resolveQwenArgs, dshModelId, dshModelKey, selectDshModel } from './acp-env.js';
 import { detectOAuth, nativeProtocolOf } from './oauth-detect.js';
 import { Asks, permissionOf } from './asks.js';
 import { AgentError } from './errors.js';
@@ -384,6 +384,8 @@ export class AgentHub {
       const dshSpec = this.#dshAgent
         ? this.#applyCommandOverride(attachPresetAcpChannel(DSH_AGENT, {
             resolveEnv: () => ({ ...this.#cliEnvDelta(), ...this.#resolveAcpEnv(module, 'acp:dsh') }),
+            resolveArgs: base => resolveDshArgs(base, this.#dataRoot,
+              this.#getChannels(module).resolveForBackend('acp:dsh')?.channel, this.#gateway?.endpointFor('acp:dsh')),
           }), 'acp:dsh', true)
         : undefined;
       if (dshSpec) this.#specs.set('acp:dsh', dshSpec);
@@ -633,7 +635,7 @@ export class AgentHub {
           detection = await this.#detect(backend, host, { refresh, cwd, locale: lang, envSnapshot, module });
         }
       }
-      const install = detection?.installed === false && detection?.status !== 'checking' && installationOf(backend.id, module);
+      const install = installationOf(backend.id, module);
       const apiKey = API_KEY_BACKENDS.has(backend.id) ? activeApiKey(this.#dataDir(backend.id), backend.id) : undefined;
       const activeChannel = activeChannelSummary(join(this.#dataRoot, 'model-channels.json'), id => this.#dataDir(id), backend.id);
       const oauth = detectOAuth(backend.id, {
@@ -1246,6 +1248,17 @@ export class AgentHub {
     await this.settings();
     const backend = (await this.#backends()).backends.get(backendId);
     if (backend === undefined) throw new AgentError('unknown-backend', `unknown backend ${backendId}`);
+    // 启动前检查已安装版本，避免升级 DeskOne 后悄悄沿用不兼容的 CLI。
+    const pin = installationOf(backendId, this.#vendor);
+    if (pin && ['claude', 'codex', 'acp:dsh', 'acp:agy'].includes(backendId)) {
+      const detected = this.#detected.get(backendId)?.detection;
+      const version = backendId === 'claude' ? claudeSdkInstalledVersion(this.#dataRoot)
+        : detected?.version ?? (await this.#detect(backend, this.#host(backendId, process.cwd(), locale),
+          { cwd: process.cwd(), locale, module: this.#vendor })).version;
+      if (versionMismatch(pin, version)) {
+        throw new AgentError('unsupported', '当前版本 ' + version + '，请在设置中重装适配版 ' + pin.version);
+      }
+    }
     // A closing process keeps its slot until its dispose resolves.
     for (;;) {
       if (this.#closing.size > 0) {
@@ -1293,8 +1306,20 @@ export class AgentHub {
       if (mode) await this.#applyStartMode(key, mode, true);
       return key;
     }
+    const dshChannel = backendId === 'acp:dsh' && viaGateway
+      ? this.#getChannels(this.#vendor).resolveForBackend(backendId)?.channel : null;
+    if (dshChannel) {
+      try {
+        await selectDshModel(session.capabilities.models, dshChannel, target.kind === 'resume');
+      } catch (error) {
+        lent?.end();
+        await this.#disposeSession(key, session);
+        throw new AgentError('unsupported', error.message);
+      }
+    }
     const startedAt = Date.now();
     const live = {
+      dshChannel,
       key, backendId, label: backend.descriptor?.label ?? backendId, session, viaGateway, feed: this.node.feed(`s/${key}`, { maxEntries: MAX_LOG }), awaited: 0, claiming: Boolean(waitForSlot), settled: new Map(), lent, images: new Map(), submissions: new Map(), clients: new Set(), lastActive: startedAt, startedAt,
       staged: new StagedImages(), inputImages: new Map(), cost: new SessionCost(), asks: new Asks(() => this.#peers?.asking()),
       instructionFiles: new Map(),
@@ -1406,8 +1431,8 @@ export class AgentHub {
       queues: true,
       images: imageLimits(capabilities.images?.limits),
       models: capabilities.models === undefined ? null : {
-        current: capabilities.models.current().model,
-        options: await capabilities.models.list().catch(() => []),
+        current: live.dshChannel ? dshModelId(capabilities.models.current().model) : capabilities.models.current().model,
+        options: live.dshChannel ? live.dshChannel.models.map(id => ({ id, label: id })) : await capabilities.models.list().catch(() => []),
       },
       modes,
       ...(live.syntheticBypass ? { syntheticBypass: true } : {}),
@@ -1658,6 +1683,11 @@ export class AgentHub {
   }
 
   async setModel(key, model) {
+    const channel = this.#require(key).dshChannel;
+    if (channel) {
+      if (!channel.models.includes(model)) return { kind: 'refused', reason: '当前会话没有该模型，请新建会话' };
+      model = dshModelKey(model);
+    }
     return this.#capability(key, 'models', 'cannot switch models').set({ model });
   }
 

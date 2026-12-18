@@ -31,7 +31,7 @@ import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.theme.MonoFamily
 
-/** 单个 Agent 的详情：主机检测到的状态、下载/更新、手动登录与登录状态。 */
+/** 单个 Agent 的详情：主机检测到的状态、下载/重装适配版、手动登录与登录状态。 */
 @Composable
 fun AgentSettingsSection(graph: AppGraph, onlyBackend: String? = null) {
     val palette = LocalDeskPalette.current
@@ -69,7 +69,7 @@ fun AgentSettingsSection(graph: AppGraph, onlyBackend: String? = null) {
                         if (!info.installed) {
                             SettingsChoice("下载", false, { graph.agent.installBackend(info.id) }, Modifier.weight(1f), enabled = !busy.contains(info.id))
                         } else {
-                            SettingsChoice("更新", false, { graph.agent.installBackend(info.id) }, Modifier.weight(1f), enabled = !busy.contains(info.id))
+                            SettingsChoice("重装适配版", false, { graph.agent.installBackend(info.id) }, Modifier.weight(1f), enabled = !busy.contains(info.id))
                         }
                         if (info.id == AgentBackend.DSH.wire) {
                             SettingsChoice("服务商", false, {
