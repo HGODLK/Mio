@@ -1,4 +1,5 @@
-val runtimeOut = rootProject.file("third_party/dsh-go/runtime/out")
+// DeskOne 自有运行时：独立 agent-host + Ubuntu/Node，不再读取上游子模块的构建产物。
+val runtimeOut = rootProject.file("runtime/out")
 val runtimeAbi = providers.gradleProperty("deskoneRuntimeAbi").orElse("arm64-v8a")
 
 plugins {

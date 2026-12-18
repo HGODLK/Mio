@@ -1,0 +1,7 @@
+# 下载缓存、暂存目录与构建产物不进入 Git（产物用于打包 APK）。
+.cache/
+.work/
+out/
+*.log
+__pycache__/
+.verify-rootfs/
