@@ -49,6 +49,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import com.deskone.ui.components.deskPanel
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -140,7 +141,7 @@ private fun DeskOneReady(graph: AppGraph, lightTheme: Boolean) {
         }
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(palette.lowest)) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(palette.lowest).onPreviewKeyEvent { graph.handleShortcut(it.nativeKeyEvent) }) {
         val mode = DeskLayoutMode.from(maxWidth, maxHeight)
         LaunchedEffect(mode.ratio) { graph.shell.onLayoutMode(mode) }
 
@@ -240,7 +241,8 @@ private fun DockedContent(graph: AppGraph, mode: DeskLayoutMode, workbenchVisibl
             val available = (w - splitterWidth).coerceAtLeast(0)
             val fraction = liveSplit.coerceIn(0.32f, 0.62f)
             // 保持工作台固定宽度，避免浏览器随展开进度反复排版。
-            val rightWidth = (available * (1f - fraction)).roundToInt()
+            val minPanel = minOf(320.dp.roundToPx(), available / 2)
+            val rightWidth = (available * (1f - fraction)).roundToInt().coerceIn(minPanel, available - minPanel)
             val leftWidth = (w - (rightWidth + splitterWidth) * reveal.value).roundToInt().coerceIn(0, w)
             val left = measurables[0].measure(Constraints.fixed(leftWidth, h))
             val splitter = measurables[1].measure(Constraints.fixed(splitterWidth, h))

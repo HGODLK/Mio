@@ -72,6 +72,13 @@ class ShellController(
         it.copy(workbenchOpen = true, terminalOpen = open, sidebarOpen = false)
     }
 
+    fun revealChat() = _state.update {
+        it.copy(
+            sidebarOpen = it.sidebarOpen && it.layoutRatio == DeskRatio.WIDE_16_10,
+            workbenchOpen = it.workbenchOpen && it.layoutRatio != DeskRatio.PHONE,
+        )
+    }
+
     fun setSidebar(open: Boolean) = _state.update { it.copy(sidebarOpen = open) }
     fun toggleSidebar() = _state.update { it.copy(sidebarOpen = !it.sidebarOpen) }
     fun setWorkbench(open: Boolean) = _state.update {

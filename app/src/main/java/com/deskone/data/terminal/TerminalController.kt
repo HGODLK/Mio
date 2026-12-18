@@ -15,6 +15,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
 data class TerminalUiState(
+    val projectId: String = "",
     val output: String = "",
     val displayCwd: String = "",
     val running: Boolean = false,
@@ -32,14 +33,18 @@ class TerminalController(
     private var rootLabel: String = "工作区"
     private var cwd: File = root
 
+    private data class Console(val cwd: File, val state: TerminalUiState)
+    private val parked = mutableMapOf<String, Console>()
+
     fun setProject(project: Project) {
+        val previous = _state.value
+        if (previous.projectId == project.id) return
+        if (previous.projectId.isNotBlank()) parked[previous.projectId] = Console(cwd, previous)
         root = workspaceRepository.root(project).canonicalFile
         rootLabel = project.name.ifBlank { "工作区" }
-        cwd = root
-        _state.value = TerminalUiState(
-            output = "",
-            displayCwd = formatDisplayCwd(cwd),
-        )
+        val saved = parked.remove(project.id)
+        cwd = saved?.cwd?.let { resolveInsideRoot(it.path) }?.takeIf { it.isDirectory } ?: root
+        _state.value = (saved?.state ?: TerminalUiState(projectId = project.id)).copy(displayCwd = formatDisplayCwd(cwd))
     }
 
     fun clear() {
@@ -53,6 +58,8 @@ class TerminalController(
             clear(); return
         }
         _state.update { it.copy(running = true, history = (it.history + trimmed).takeLast(40)) }
+        val owner = _state.value.projectId
+        val directory = cwd
         scope.launch {
             append("$ ${_state.value.displayCwd} $ $trimmed\n")
             if (trimmed.startsWith("cd ") || trimmed == "cd") {
@@ -60,9 +67,14 @@ class TerminalController(
                 _state.update { it.copy(running = false) }
                 return@launch
             }
-            val result = withContext(Dispatchers.IO) { execute(trimmed) }
-            append(result)
-            _state.update { it.copy(running = false) }
+            val result = withContext(Dispatchers.IO) {
+                runCatching { execute(trimmed, directory) }.getOrElse { "命令执行失败：${it.message}\n" }
+            }
+            fun finish(state: TerminalUiState) = state.copy(
+                output = (state.output + result).takeLast(120_000), running = false,
+            )
+            if (_state.value.projectId == owner) _state.update(::finish)
+            else parked[owner]?.let { parked[owner] = it.copy(state = finish(it.state)) }
         }
     }
 
@@ -92,10 +104,10 @@ class TerminalController(
         return candidate.takeIf { it.path == root.path || it.path.startsWith(root.path + File.separator) }
     }
 
-    private fun execute(command: String): String {
+    private fun execute(command: String, directory: File): String {
         val process = runCatching {
             ProcessBuilder("/system/bin/sh", "-c", command)
-                .directory(cwd)
+                .directory(directory)
                 .redirectErrorStream(true)
                 .start()
         }.getOrElse { return "启动 shell 失败：${it.message}\n" }
@@ -108,6 +120,7 @@ class TerminalController(
                             val count = reader.read(buffer)
                             if (count < 0) break
                             append(buffer, 0, count)
+                            if (length > 160_000) delete(0, length - 120_000)
                         }
                     }
                 }

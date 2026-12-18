@@ -8,7 +8,6 @@ import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
-import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
@@ -23,6 +22,10 @@ class TerminalNativeView(context: Context) : LinearLayout(context) {
     private val inputView = EditText(context)
     private val runView = TextView(context)
     private var commandHandler: (String) -> Unit = {}
+    private var history: List<String> = emptyList()
+    private var cursor = 0
+    private var pending = ""
+    private var busy = false
     private var lastOutput: String? = null
 
     init {
@@ -57,6 +60,19 @@ class TerminalNativeView(context: Context) : LinearLayout(context) {
         inputView.imeOptions = EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_EXTRACT_UI
         inputView.setBackgroundDrawable(rounded(Color.parseColor("#202123"), Color.parseColor("#343638"), dp(8)))
         inputView.setPadding(dp(10), 0, dp(10), 0)
+        inputView.setOnKeyListener { _, key, event ->
+            if (event.action != KeyEvent.ACTION_DOWN || history.isEmpty() || !event.hasNoModifiers()) return@setOnKeyListener false
+            val step = when (key) {
+                KeyEvent.KEYCODE_DPAD_UP -> -1
+                KeyEvent.KEYCODE_DPAD_DOWN -> 1
+                else -> return@setOnKeyListener false
+            }
+            if (cursor == history.size) pending = inputView.text.toString()
+            cursor = (cursor + step).coerceIn(0, history.size)
+            inputView.setText(history.getOrNull(cursor) ?: pending)
+            inputView.setSelection(inputView.length())
+            true
+        }
         inputView.setOnEditorActionListener { _, actionId, event ->
             val enter = event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN
             if (actionId == EditorInfo.IME_ACTION_SEND || actionId == EditorInfo.IME_ACTION_DONE || enter) {
@@ -77,23 +93,37 @@ class TerminalNativeView(context: Context) : LinearLayout(context) {
         addView(inputRow, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 
-    fun render(output: String, cwd: String, running: Boolean, onCommand: (String) -> Unit) {
+    fun render(output: String, history: List<String>, running: Boolean, onCommand: (String) -> Unit) {
         commandHandler = onCommand
+        if (this.history != history) {
+            this.history = history
+            cursor = history.size
+            pending = ""
+        }
         if (lastOutput != output) {
             lastOutput = output
             outputView.text = output
-            outputView.post { scrollView.fullScroll(View.FOCUS_DOWN) }
+            outputView.post { scrollView.scrollTo(0, outputView.height) }
         }
-        inputView.isEnabled = !running
+        busy = running
         runView.isEnabled = !running
         runView.text = if (running) "…" else "运行"
         runView.alpha = if (running) 0.65f else 1f
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        inputView.postOnAnimation {
+            if (inputView.isAttachedToWindow) inputView.requestFocus()
+        }
+    }
+
     private fun submit() {
-        if (!inputView.isEnabled) return
+        if (busy) return
         val command = inputView.text?.toString()?.trim().orEmpty()
         if (command.isEmpty()) return
+        cursor = history.size
+        pending = ""
         inputView.text.clear()
         commandHandler(command)
     }

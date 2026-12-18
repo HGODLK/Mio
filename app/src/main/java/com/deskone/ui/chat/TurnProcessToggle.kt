@@ -1,6 +1,9 @@
 package com.deskone.ui.chat
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import com.deskone.ui.components.SpringReveal
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +31,11 @@ import androidx.compose.ui.unit.dp
 import com.deskone.motion.deskTween
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
+
+@Composable
+internal fun ProcessReveal(expanded: Boolean, content: @Composable ColumnScope.() -> Unit) {
+    SpringReveal(expanded) { Column(content = content) }
+}
 
 /**
  * 当前一轮思考过程与工具调用的总开关：点击可一键收起或展开本轮全部过程内容。

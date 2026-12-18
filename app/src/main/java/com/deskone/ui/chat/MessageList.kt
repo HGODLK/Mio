@@ -398,9 +398,11 @@ private fun AssistantMessageRow(
         while (index < baseBlocks.size) {
             val block = baseBlocks[index]
             when (block) {
-                is ReasoningBlock -> if (processExpanded) key(block.id) {
-                    ReasoningBlockRow(block)
-                    Spacer(Modifier.height(4.dp))
+                is ReasoningBlock -> key(block.id) {
+                    ProcessReveal(processExpanded) {
+                        ReasoningBlockRow(block)
+                        Spacer(Modifier.height(4.dp))
+                    }
                 }
                 is TextBlock -> key(block.id) {
                     if (block.text.isNotBlank()) {
@@ -421,9 +423,9 @@ private fun AssistantMessageRow(
                         tools += (baseBlocks[index] as ToolCallBlock).tool
                         index++
                     }
-                    if (processExpanded) {
-                        val groupId = "tools:${tools.first().id}"
-                        key(groupId) {
+                    val groupId = "tools:${tools.first().id}"
+                    key(groupId) {
+                        ProcessReveal(processExpanded) {
                             ToolGroupRow(
                                 groupId = groupId,
                                 tools = tools,

@@ -69,7 +69,7 @@ private fun commandEntries(graph: AppGraph, query: String): List<Entry> {
         Entry(hit.thread.title, hit.snippet ?: projects.find { it.id == hit.thread.projectId }?.name.orEmpty()) {
             graph.shell.locateMessage(hit.thread.id, hit.messageId)
             graph.threads.selectThread(hit.thread.id)
-            graph.shell.setSidebar(false)
+            graph.shell.revealChat()
         }
     }
 }

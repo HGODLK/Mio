@@ -355,9 +355,12 @@ fun ComposerPane(
                     }
                 }
                 Spacer(Modifier.width(4.dp))
-                PermissionModeChip(graph, thread, caps)
-                Spacer(Modifier.weight(1f))
-                AgentModelPicker(graph, thread, caps, activeRecord)
+                Box(Modifier.weight(0.42f), contentAlignment = Alignment.CenterStart) {
+                    PermissionModeChip(graph, thread, caps)
+                }
+                Box(Modifier.weight(0.58f), contentAlignment = Alignment.CenterEnd) {
+                    AgentModelPicker(graph, thread, caps, activeRecord)
+                }
                 Spacer(Modifier.width(6.dp))
                 SendActionButton(
                     streaming = streaming,
@@ -429,7 +432,7 @@ private fun PermissionModeChip(graph: AppGraph, thread: ChatThread, caps: AgentS
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             Icon(icon, contentDescription = null, tint = if (enabled) palette.textSecondary else palette.textMuted, modifier = Modifier.size(15.dp))
-            Text(title, color = if (enabled) palette.textSecondary else palette.textMuted, fontSize = DeskType.detail, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 170.dp))
+            Text(title, color = if (enabled) palette.textSecondary else palette.textMuted, fontSize = DeskType.detail, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).widthIn(max = 170.dp))
             if (enabled) Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(15.dp))
         }
     }
@@ -487,9 +490,9 @@ private fun AgentModelPicker(graph: AppGraph, thread: ChatThread, caps: AgentSes
             modifier = Modifier.height(30.dp).clip(RoundedCornerShape(10.dp)).clickable { expanded = true }.padding(start = 8.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(label, color = palette.textSecondary, fontSize = DeskType.detail, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 240.dp))
+            Text(label, color = palette.textSecondary, fontSize = DeskType.detail, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).widthIn(max = 240.dp))
             val status = statusOf(thread.backend)
-            if (status.isNotEmpty()) Text(" · $status", color = palette.approval, fontSize = DeskType.detail, maxLines = 1)
+            if (status.isNotEmpty()) Text(" · $status", Modifier.widthIn(max = 70.dp), color = palette.approval, fontSize = DeskType.detail, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(16.dp))
         }
     }

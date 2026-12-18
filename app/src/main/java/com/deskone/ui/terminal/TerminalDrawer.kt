@@ -22,7 +22,6 @@ import com.deskone.AppGraph
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.theme.MonoFamily
 import com.deskone.ui.components.DeskDivider
-import com.deskone.ui.components.SpringReveal
 import com.deskone.theme.DeskType
 
 /** 底部可拉起终端抽屉；4:3 模式默认常驻展开。 */
@@ -61,7 +60,7 @@ fun TerminalDrawer(graph: AppGraph, persistent: Boolean) {
                     fontSize = DeskType.caption,
                 )
             }
-            SpringReveal(visible = open, stiffness = 260f) {
+            androidx.compose.runtime.key(terminal.projectId) {
                 TerminalAndroidHost(
                     graph = graph,
                     modifier = Modifier.fillMaxWidth().height(if (persistent) 150.dp else 176.dp),
@@ -80,7 +79,7 @@ private fun TerminalAndroidHost(graph: AppGraph, modifier: Modifier = Modifier) 
         update = { view ->
             view.render(
                 output = state.output,
-                cwd = state.displayCwd,
+                history = state.history,
                 running = state.running,
                 onCommand = graph.terminal::run,
             )

@@ -23,11 +23,11 @@ internal enum class DesktopCommand(val title: String, val key: Int, val shortcut
             QUICK_OPEN -> shell.setFiles(true)
             NEW -> {
                 graph.threads.newThread()
-                shell.setSidebar(false)
+                shell.revealChat()
                 shell.focusComposer()
             }
             INPUT -> {
-                shell.setSidebar(false)
+                shell.revealChat()
                 shell.focusComposer()
             }
             SIDE -> shell.toggleSidebar()

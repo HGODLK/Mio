@@ -78,7 +78,11 @@ fun WorkbenchPane(
                 WorkbenchTab.OFFICE -> OfficeTabPane(graph, Modifier.fillMaxSize())
             }
         }
-        if (shell.terminalOpen) {
+        androidx.compose.animation.AnimatedVisibility(
+            visible = shell.terminalOpen,
+            enter = androidx.compose.animation.expandVertically(deskTween(240)) + androidx.compose.animation.fadeIn(deskTween(160)),
+            exit = androidx.compose.animation.shrinkVertically(deskTween(190)) + androidx.compose.animation.fadeOut(deskTween(140)),
+        ) {
             TerminalDrawer(graph, persistent = terminalPersistent)
         }
     }

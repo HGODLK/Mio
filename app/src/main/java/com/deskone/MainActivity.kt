@@ -27,8 +27,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean =
-        container.graph?.handleShortcut(event) == true || super.dispatchKeyEvent(event)
+    override fun onKeyShortcut(keyCode: Int, event: android.view.KeyEvent): Boolean =
+        container.graph?.handleShortcut(event) == true || super.onKeyShortcut(keyCode, event)
 
     override fun onStart() {
         super.onStart()

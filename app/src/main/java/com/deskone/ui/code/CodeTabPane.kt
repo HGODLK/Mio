@@ -419,7 +419,7 @@ private fun EditorPane(graph: AppGraph, modifier: Modifier = Modifier) {
     var expanded by remember(path) { mutableStateOf(false) }
 
     if (path == null) {
-        EmptyHint("从左侧文件树选择文件，或在 Git 变更树中跳转", modifier.fillMaxSize())
+        EmptyHint("选择文件或按 Ctrl P 快速打开", modifier.fillMaxSize())
         return
     }
 

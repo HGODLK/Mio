@@ -92,6 +92,7 @@ fun DeskIconButton(
             },
             modifier = Modifier.size(iconSize),
         )
+        HoverHint(source, contentDescription)
     }
 }
 
@@ -158,6 +159,7 @@ fun SpringReveal(
             animationSpec = deskTween(if (visible) 220 else 180),
         )
     }
+    if (!visible && progress.value == 0f) return
     Layout(
         content = {
             Box(

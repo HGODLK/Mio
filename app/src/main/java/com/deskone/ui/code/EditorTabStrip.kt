@@ -40,6 +40,10 @@ internal fun EditorTabStrip(graph: AppGraph, state: WorkspaceUiState) {
     }
     Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
         DeskIconButton(Icons.Rounded.Search, "快速打开 · Ctrl P", { graph.shell.setFiles(true) }, size = 28.dp, iconSize = 16.dp)
+        if (state.openPaths.isEmpty()) {
+            Text("快速打开文件   Ctrl P", Modifier.clickable { graph.shell.setFiles(true) }.padding(horizontal = 6.dp),
+                color = palette.textMuted, fontSize = DeskType.caption)
+        }
         LazyRow(Modifier.weight(1f), state = list, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             items(state.openPaths, key = { it }) { path ->
                 val selected = state.selectedPath == path

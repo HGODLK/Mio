@@ -16,6 +16,16 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
+import com.deskone.theme.DeskType
+import kotlinx.coroutines.delay
 import com.deskone.motion.deskTween
 import com.deskone.theme.LocalDeskPalette
 
@@ -40,4 +50,35 @@ internal fun Modifier.deskFeedback(source: MutableInteractionSource, selected: B
     return pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)
         .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
         .clip(RoundedCornerShape(9.dp)).background(color)
+}
+
+private object HintPosition : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect, windowSize: IntSize,
+        layoutDirection: LayoutDirection, popupContentSize: IntSize,
+    ): IntOffset {
+        val x = anchorBounds.center.x - popupContentSize.width / 2
+        val gap = anchorBounds.height / 5
+        val below = anchorBounds.bottom + gap
+        val y = if (below + popupContentSize.height <= windowSize.height) below
+            else anchorBounds.top - gap - popupContentSize.height
+        return IntOffset(x.coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0)), y.coerceAtLeast(0))
+    }
+}
+
+@Composable
+internal fun HoverHint(source: MutableInteractionSource, label: String) {
+    val hovered by source.collectIsHoveredAsState()
+    val pressed by source.collectIsPressedAsState()
+    if (!hovered || pressed) return
+    var shown by remember(label) { mutableStateOf(false) }
+    LaunchedEffect(label) {
+        delay(480)
+        shown = true
+    }
+    if (shown) Popup(popupPositionProvider = HintPosition) {
+        val palette = LocalDeskPalette.current
+        Text(label, Modifier.background(palette.textPrimary, RoundedCornerShape(8.dp))
+            .padding(horizontal = 10.dp, vertical = 6.dp), color = palette.base, fontSize = DeskType.caption)
+    }
 }
