@@ -104,10 +104,13 @@ class AppContainer(private val app: Application) {
                     terminalController.setProject(project)
                     pty.select(project)
                 }
-                agentController.onWorkspaceChanged = {
-                    workspaceController.refresh()
-                    officeController.refresh()
-                    workspaceManager.syncCurrentIfExternal()
+                agentController.reportAction = { text -> shell.showToast(text) }
+                agentController.onWorkspaceChanged = { projectId ->
+                    if (threadRepository.selectedProjectId.value == projectId) {
+                        workspaceController.refresh()
+                        officeController.refresh()
+                    }
+                    threadRepository.project(projectId)?.let(workspaceManager::sync)
                 }
                 val initialProject = threadRepository.currentProject()
                 workspaceController.setProject(initialProject)

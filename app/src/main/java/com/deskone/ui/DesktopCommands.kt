@@ -7,6 +7,7 @@ import com.deskone.state.WorkbenchTab
 internal enum class DesktopCommand(val title: String, val key: Int, val shortcut: String) {
     PALETTE("命令与会话", KeyEvent.KEYCODE_K, "Ctrl K"),
     QUICK_OPEN("快速打开文件", KeyEvent.KEYCODE_P, "Ctrl P"),
+    TASKS("Agent 任务", KeyEvent.KEYCODE_J, "Ctrl J"),
     NEW("新建对话", KeyEvent.KEYCODE_N, "Ctrl N"),
     INPUT("聚焦输入框", KeyEvent.KEYCODE_L, "Ctrl L"),
     SIDE("切换侧栏", KeyEvent.KEYCODE_B, "Ctrl B"),
@@ -21,6 +22,7 @@ internal enum class DesktopCommand(val title: String, val key: Int, val shortcut
         when (this) {
             PALETTE -> shell.setCommands(true)
             QUICK_OPEN -> shell.setFiles(true)
+            TASKS -> shell.setTasks(true)
             NEW -> {
                 graph.threads.newThread()
                 shell.revealChat()
@@ -41,7 +43,7 @@ internal enum class DesktopCommand(val title: String, val key: Int, val shortcut
 }
 
 internal fun AppGraph.handleShortcut(event: KeyEvent): Boolean {
-    if (!event.hasModifiers(KeyEvent.META_CTRL_ON) || shell.state.value.settingsOpen || shell.state.value.commandsOpen || shell.state.value.filesOpen) return false
+    if (!event.hasModifiers(KeyEvent.META_CTRL_ON) || shell.state.value.settingsOpen || shell.state.value.commandsOpen || shell.state.value.filesOpen || shell.state.value.tasksOpen) return false
     val shellState = shell.state.value
     if (shellState.workbenchOpen && shellState.activeTab == WorkbenchTab.CODE &&
         event.keyCode in listOf(KeyEvent.KEYCODE_S, KeyEvent.KEYCODE_W, KeyEvent.KEYCODE_TAB)

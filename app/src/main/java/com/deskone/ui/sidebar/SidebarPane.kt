@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
@@ -245,6 +246,10 @@ private fun SidebarContent(
         } else {
             SidebarAction(Icons.Rounded.Search, "搜索") { searching = true }
         }
+        val running by graph.agent.runningThreads.collectAsState()
+        SidebarAction(Icons.Rounded.Dashboard, if (running.isEmpty()) "Agent 任务" else "Agent 任务 · ${running.size}") {
+            graph.shell.setTasks(true)
+        }
         SidebarAction(Icons.Rounded.FolderOpen, "工作区管理") { managerOpen = true }
         Spacer(Modifier.height(6.dp))
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp)) {
@@ -259,6 +264,7 @@ private fun SidebarContent(
                     ThreadRow(
                         thread = thread,
                         selected = thread.id == selectedThreadId,
+                        active = thread.id in running,
                         subtitle = hit.snippet?.let { "消息：$it" } ?: graph.threads.project(thread.projectId)?.name,
                         indent = false,
                         onOpen = {
@@ -276,6 +282,7 @@ private fun SidebarContent(
                         ThreadRow(
                             thread = thread,
                             selected = thread.id == selectedThreadId,
+                            active = thread.id in running,
                             subtitle = null,
                             indent = false,
                             onOpen = { openThread(thread) },
@@ -333,6 +340,7 @@ private fun SidebarContent(
                                 ThreadRow(
                                     thread = thread,
                                     selected = thread.id == selectedThreadId,
+                                    active = thread.id in running,
                                     subtitle = null,
                                     indent = true,
                                     onOpen = { openThread(thread) },
@@ -487,6 +495,7 @@ private fun SectionHint(text: String) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ThreadRow(
+    active: Boolean,
     thread: ChatThread,
     selected: Boolean,
     subtitle: String?,
@@ -534,7 +543,9 @@ private fun ThreadRow(
             }
         }
         Spacer(Modifier.width(8.dp))
-        Text(relativeTime(thread.updatedAt), color = palette.textMuted, fontSize = DeskType.caption, maxLines = 1)
+        val phase = com.deskone.core.model.AgentTask.of(thread, active).phase
+        if (active || phase == com.deskone.core.model.TaskPhase.FAILED) com.deskone.ui.PhaseLabel(phase)
+        else Text(relativeTime(thread.updatedAt), color = palette.textMuted, fontSize = DeskType.caption, maxLines = 1)
     }
 }
 
@@ -549,6 +560,7 @@ private fun SidebarRail(graph: AppGraph, enabled: Boolean, modifier: Modifier = 
         RailAction(Icons.Rounded.Menu, "展开侧栏", enabled) { graph.shell.setSidebar(true) }
         RailAction(Icons.Rounded.EditNote, "新聊天", enabled) { graph.threads.newThread() }
         RailAction(Icons.Rounded.Search, "搜索", enabled) { graph.shell.setCommands(true) }
+        RailAction(Icons.Rounded.Dashboard, "Agent 任务 · Ctrl J", enabled) { graph.shell.setTasks(true) }
         RailAction(Icons.Rounded.PushPin, "置顶", enabled) { graph.shell.setSidebar(true) }
         Spacer(Modifier.weight(1f))
         RailAction(Icons.Rounded.Settings, "设置", enabled) { graph.shell.openSettings(SettingsSection.GENERAL) }

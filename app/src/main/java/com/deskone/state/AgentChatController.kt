@@ -100,7 +100,9 @@ class AgentChatController(
     private val runtimes = ConcurrentHashMap<String, Runtime>()
     private val keyToThread = ConcurrentHashMap<String, String>()
     /** 工具结束或回合变化后通知工作区、Office 与 Git 同步；主线程之外由消费者自行调度。 */
-    var onWorkspaceChanged: (() -> Unit)? = null
+    var onWorkspaceChanged: ((String) -> Unit)? = null
+    var reportAction: (String) -> Unit = {}
+    private val pendingReplies = mutableSetOf<Pair<String, String>>()
 
     fun initialize() {
         if (started) return
@@ -124,6 +126,16 @@ class AgentChatController(
         runCatching { opened.list() }.onSuccess { snapshot ->
             _snapshot.value = snapshot
             threads.mergeAgentSessions(snapshot.live)
+            // 恢复主机上仍在运行的会话，只订阅，不重发输入。
+            snapshot.live.filter { it.running || it.turn != null }.forEach { live ->
+                val thread = threads.threads.value.firstOrNull { it.remoteSessionId == live.key } ?: return@forEach
+                opening.withLock {
+                    if (channel !== opened || runtimes.containsKey(thread.id)) return@withLock
+                    runCatching { opened.attach(live.key) }.onSuccess { attachment ->
+                        if (channel === opened) register(thread, attachment)
+                    }.onFailure { _notice.value = "未能恢复运行中的会话：${thread.title}" }
+                }
+            }
         }.onFailure { _notice.value = "读取 Agent 列表失败：${it.message ?: "未知错误"}" }
     }
 
@@ -175,7 +187,9 @@ class AgentChatController(
                 val nowRunning = push.turn != null || transcript.running || pendingLocal
                 setThreadRunning(threadId, nowRunning)
                 if (!nowRunning && _activeThreadId.value == threadId) _activeThreadId.value = null
-                if (push.events.any { it.optString("type") in setOf("tool.result", "turn.end") }) onWorkspaceChanged?.invoke()
+                if (push.events.any { it.optString("type") in setOf("tool.result", "turn.end") }) {
+                    threads.thread(threadId)?.let { onWorkspaceChanged?.invoke(it.projectId) }
+                }
             }
             is AgentChannelPush.Closed -> {
                 val threadId = keyToThread.remove(push.key) ?: return
@@ -453,16 +467,37 @@ class AgentChatController(
     fun denyGate(threadId: String, gateId: String) = respondPermission(threadId, gateId, "reject")
 
     private fun respondPermission(threadId: String, requestId: String, decision: String) {
-        val runtime = runtimes[threadId]
-        val transcript = transcripts[threadId]
-        transcript?.applyEvent(JSONObject().put("type", "permission.settled").put("requestId", requestId)
-            .put("outcome", if (decision == "reject") "rejected" else "allowed"))
-        transcript?.let { updateThread(threadId, it) }
+        submitReply(threadId, requestId, true) { opened, key ->
+            val outcome = opened.permission(key, requestId, decision)
+                ?: if (decision == "reject") "rejected" else "allowed"
+            JSONObject().put("type", "permission.settled").put("requestId", requestId).put("outcome", outcome)
+        }
+    }
+
+    private fun submitReply(
+        threadId: String, requestId: String, permission: Boolean,
+        submit: suspend (AgentChannel, String) -> JSONObject,
+    ) {
+        val runtime = runtimes[threadId] ?: return reportAction("会话未连接，请恢复连接后重试")
+        val transcript = transcripts[threadId] ?: return
+        val valid = if (permission) transcript.pendingApprovals.any { it.eventId == requestId }
+            else transcript.pendingQuestions.any { it.eventId == requestId }
+        if (!valid) return reportAction("这条请求已结束")
+        val opened = channelOrNull() ?: return reportAction(unavailableMessage())
+        val id = threadId to requestId
+        if (!pendingReplies.add(id)) return
         scope.launch {
-            val opened = ensureChannel()
-            if (opened == null) { _notice.value = unavailableMessage(); return@launch }
-            runCatching { opened.permission(runtime?.key.orEmpty(), requestId, decision) }.onFailure { error ->
-                _notice.value = "审批提交失败：${error.message ?: error.javaClass.simpleName}"
+            try {
+                val settled = submit(opened, runtime.key)
+                if (channel === opened && runtimes[threadId] === runtime && transcripts[threadId] === transcript) {
+                    transcript.applyEvent(settled)
+                    updateThread(threadId, transcript)
+                }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                reportAction("未收到主机确认，请核对会话状态")
+            } finally {
+                pendingReplies.remove(id)
             }
         }
     }
@@ -475,16 +510,9 @@ class AgentChatController(
     fun rejectQuestion(threadId: String, eventId: String) = answerQuestionInternal(threadId, eventId, null)
 
     private fun answerQuestionInternal(threadId: String, eventId: String, answers: List<AgentQuestionAnswer>?) {
-        val runtime = runtimes[threadId]
-        val transcript = transcripts[threadId]
-        transcript?.applyEvent(JSONObject().put("type", "question.settled").put("requestId", eventId))
-        transcript?.let { updateThread(threadId, it) }
-        scope.launch {
-            val opened = ensureChannel()
-            if (opened == null) { _notice.value = unavailableMessage(); return@launch }
-            runCatching { opened.question(runtime?.key.orEmpty(), eventId, answers) }.onFailure { error ->
-                _notice.value = "回答提交失败：${error.message ?: error.javaClass.simpleName}"
-            }
+        submitReply(threadId, eventId, false) { opened, key ->
+            opened.question(key, eventId, answers)
+            JSONObject().put("type", "question.settled").put("requestId", eventId)
         }
     }
 

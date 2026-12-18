@@ -188,6 +188,7 @@ private fun DeskOneReady(graph: AppGraph, lightTheme: Boolean) {
                 }
             }
         }
+        if (shell.tasksOpen) AgentTaskBoard(graph)
         if (shell.filesOpen) FileChooser(graph, { graph.shell.setFiles(false) })
         if (shell.commandsOpen) CommandPalette(graph)
         if (shell.settingsOpen) {
