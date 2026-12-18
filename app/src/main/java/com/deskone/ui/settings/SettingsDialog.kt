@@ -218,7 +218,6 @@ private fun GeneralSettingsSection(graph: AppGraph) {
                 SettingsRow(title = label, onClick = { graph.settings.setThemeLight(value) }, trailing = { CheckMark(theme == value) })
             }
         }
-        Text("权限模式跟着当前 Agent 走，在输入框左下角切换。", color = LocalDeskPalette.current.textMuted, fontSize = DeskType.caption, modifier = Modifier.padding(start = 16.dp, top = 8.dp))
     }
 }
 

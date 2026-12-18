@@ -53,20 +53,30 @@ internal fun AgentRows(graph: AppGraph) {
             val progress = installing[backend.wire]
             val working = backend.wire in busy || progress != null
             SettingsCardBody {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(backend.label, color = palette.textPrimary, fontSize = DeskType.body, fontWeight = FontWeight.SemiBold)
-                    if (current == backend) {
-                        Spacer(Modifier.width(8.dp))
-                        Text("上次使用", color = palette.accent, fontSize = DeskType.caption)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(backend.label, color = palette.textPrimary, fontSize = DeskType.body, fontWeight = FontWeight.SemiBold)
+                            if (current == backend) {
+                                Spacer(Modifier.width(8.dp))
+                                Text("当前", color = palette.accent, fontSize = DeskType.caption)
+                            }
+                        }
+                        Text(
+                            agentStatus(info, progress != null, engine.ready),
+                            color = if (info?.installed == true && !working) palette.cdp else palette.textMuted,
+                            fontSize = DeskType.caption,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
-                    Spacer(Modifier.weight(1f))
-                    Text(agentStatus(info, progress != null, engine.ready), color = if (info?.installed == true && !working) palette.cdp else palette.textMuted, fontSize = DeskType.caption, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
-                if (info?.installed == true && info.installVersion != null) {
-                    Text("适配版本 ${info.installVersion}", color = palette.textMuted, fontSize = DeskType.caption)
-                }
-                info?.hint?.takeIf { it.isNotBlank() && info.installed != true }?.let {
-                    Text(it, color = palette.textMuted, fontSize = DeskType.caption, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    val installed = info?.installed == true
+                    SettingsChoice(if (installed) "重装" else "下载", false, { graph.agent.installBackend(backend.wire) }, enabled = engine.ready && !working)
+                    if (backend == AgentBackend.DSH) {
+                        SettingsChoice("服务商", false, { graph.shell.openProviders() }, enabled = engine.ready && !working)
+                    } else if (installed) {
+                        SettingsChoice("登录", false, { graph.agent.loginBackend(backend.wire) }, enabled = !working)
+                    }
                 }
                 if (progress != null) {
                     Spacer(Modifier.height(6.dp))
@@ -77,33 +87,18 @@ internal fun AgentRows(graph: AppGraph) {
                         Box(Modifier.fillMaxWidth(fraction).height(4.dp).background(if (progress.stage == "failed") palette.danger else palette.accent))
                     }
                 }
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    val installed = info?.installed == true
-                    SettingsChoice(if (installed) "重装适配版" else "下载", false, { graph.agent.installBackend(backend.wire) }, Modifier.weight(1f), enabled = engine.ready && !working)
-                    if (backend == AgentBackend.DSH) {
-                        SettingsChoice("服务商", false, { graph.shell.openProviders() }, Modifier.weight(1f), enabled = engine.ready && !working)
-                    } else {
-                        SettingsChoice("登录", false, { graph.agent.loginBackend(backend.wire) }, Modifier.weight(1f), enabled = installed && !working)
-                    }
-                    // 上游只有 acp:pi 支持 auth/logout；这四个 Agent 显示为不可用以避免假装退出成功。
-                    if (installed && info?.authOk == true) {
-                        SettingsChoice("登出", false, {}, Modifier.weight(1f), enabled = false)
-                    }
-                }
             }
         }
     }
-    Text("DSH 以 npm 的 @deepseek-ai/dsh 最新版下载，再以 dsh --profile acp 运行；主机不提供 DSH 账号登录，使用服务商绑定 API Key。", color = palette.textMuted, fontSize = DeskType.caption, lineHeight = 18.sp, modifier = Modifier.padding(start = 16.dp, top = 8.dp, end = 12.dp))
 }
 
 private fun agentStatus(info: AgentBackendInfo?, installing: Boolean, ready: Boolean): String = when {
     installing -> "安装中"
-    info == null -> if (ready) "主机未报告" else "等待运行时"
+    info == null -> if (ready) "未报告" else "等待运行时"
     !info.installed -> "未安装" + (info.installVersion?.let { " · $it" } ?: "")
-    info.authOk -> "已安装 ${info.version.orEmpty()} · 已登录".trim()
-    info.authMissing -> "已安装 ${info.version.orEmpty()} · 未登录".trim()
-    else -> "已安装 ${info.version.orEmpty()} · 登录 ${info.auth ?: info.oauth ?: "未知"}".trim()
+    info.authOk -> listOfNotNull("已安装", info.version?.takeIf { it.isNotBlank() }, "已登录").joinToString(" · ")
+    info.authMissing -> listOfNotNull("已安装", info.version?.takeIf { it.isNotBlank() }, "未登录").joinToString(" · ")
+    else -> listOfNotNull("已安装", info.version?.takeIf { it.isNotBlank() }).joinToString(" · ")
 }
 
 /** 按需工具链：列表来自 ToolchainCatalog，占用空间由 guest 内 dpkg 的 Installed-Size 相加。 */
@@ -119,12 +114,16 @@ internal fun ToolchainRows(graph: AppGraph) {
             val status = statuses[spec.id] ?: ToolchainStatus()
             val working = status.phase == ToolchainPhase.INSTALLING || status.phase == ToolchainPhase.REMOVING
             SettingsCardBody {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(spec.title, color = palette.textPrimary, fontSize = DeskType.body, fontWeight = FontWeight.SemiBold)
-                        Text(spec.description, color = palette.textMuted, fontSize = DeskType.caption)
+                        Text("${spec.description} · ${toolchainStatus(status)}", color = if (status.phase == ToolchainPhase.ERROR) palette.danger else palette.textMuted, fontSize = DeskType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    Text(toolchainStatus(status), color = if (status.phase == ToolchainPhase.ERROR) palette.danger else palette.textSecondary, fontSize = DeskType.caption)
+                    if (status.phase == ToolchainPhase.INSTALLED) {
+                        SettingsChoice("卸载", false, { graph.toolchains.uninstall(spec.id) }, enabled = !working)
+                    } else {
+                        SettingsChoice(if (working) "安装中" else "下载", false, { graph.toolchains.install(spec.id) }, enabled = !working)
+                    }
                 }
                 if (status.phase == ToolchainPhase.INSTALLING || status.phase == ToolchainPhase.REMOVING) {
                     status.progress?.let { progress ->
@@ -138,19 +137,9 @@ internal fun ToolchainRows(graph: AppGraph) {
                 status.message?.takeIf { status.phase == ToolchainPhase.ERROR }?.let {
                     Text(it, color = palette.danger, fontSize = DeskType.caption, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 }
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    if (status.phase == ToolchainPhase.INSTALLED) {
-                        SettingsChoice("卸载", false, { graph.toolchains.uninstall(spec.id) }, Modifier.weight(1f), enabled = !working)
-                    } else {
-                        SettingsChoice(if (working) "安装中…" else "下载", false, { graph.toolchains.install(spec.id) }, Modifier.weight(1f), enabled = !working)
-                    }
-                    SettingsChoice("重新检测", false, { graph.toolchains.refresh() }, Modifier.weight(1f), enabled = !working)
-                }
             }
         }
     }
-    Text("工具链装在运行环境里，可从本页卸载；命令直接经 PRoot 进入 rootfs 执行 apt-get，不经过 agent-host，也不改终端超时。", color = palette.textMuted, fontSize = DeskType.caption, lineHeight = 18.sp, modifier = Modifier.padding(start = 16.dp, top = 8.dp, end = 12.dp))
 }
 
 private fun toolchainStatus(status: ToolchainStatus): String = when (status.phase) {

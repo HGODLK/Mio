@@ -72,45 +72,40 @@ private fun ProviderList(graph: AppGraph, onAdd: () -> Unit, onEdit: (ProviderRe
     val notice by graph.providers.notice.collectAsState()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("服务商", color = palette.textPrimary, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold)
-                Text("Claude Code、Codex、DSH 可共用这里的 API 密钥；Antigravity（agy）只支持账号登录。", color = palette.textMuted, fontSize = DeskType.caption, lineHeight = 18.sp)
-            }
-            Spacer(Modifier.width(12.dp))
+            Text("服务商", color = palette.textPrimary, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             SettingsChoice("添加服务商", true, onAdd)
         }
         if (providers.isEmpty()) {
             SettingsCard {
                 SettingsCardBody {
-                    Text("还没有服务商。点“添加服务商”选择模板或直接填写，运行时没起来时密钥会先在本机加密暂存。", color = palette.textMuted, fontSize = DeskType.detail, lineHeight = 21.sp)
+                    Text("还没有服务商，点“添加服务商”创建。", color = palette.textMuted, fontSize = DeskType.detail, lineHeight = 21.sp)
                 }
             }
         }
         providers.forEach { record ->
             SettingsCard {
                 SettingsCardBody {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(9.dp).clip(CircleShape).background(if (record.available && !record.pending) palette.cdp else palette.textMuted.copy(alpha = 0.45f)))
-                        Spacer(Modifier.width(9.dp))
-                        Text(record.name, color = palette.textPrimary, fontSize = DeskType.body, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Spacer(Modifier.width(8.dp))
-                        Text("自定义", color = palette.textMuted, fontSize = DeskType.micro, modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(palette.high).padding(horizontal = 6.dp, vertical = 2.dp))
-                        Spacer(Modifier.weight(1f))
-                        if (record.pending) Text("已暂存", color = palette.approval, fontSize = DeskType.caption)
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Text("${record.protocol.label} · ${record.baseUrl}", color = palette.textSecondary, fontSize = DeskType.caption, fontFamily = MonoFamily, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    val detail = buildList {
-                        add(if (record.hasKey) "密钥 ••••••••${record.keyTail.orEmpty()}" else "未设置密钥")
-                        add("${record.models.size} 个模型")
-                        if (record.bindings.isNotEmpty()) add("绑定 " + record.bindings.joinToString(" / ") { wire -> ProviderCatalog.bindableTargets.firstOrNull { it.first == wire }?.second ?: wire })
-                    }.joinToString(" · ")
-                    Text(detail, color = palette.textMuted, fontSize = DeskType.caption, lineHeight = 18.sp)
-                    if (record.pending) Text("已暂存，运行时启动后会自动保存", color = palette.approval, fontSize = DeskType.caption)
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        SettingsChoice("编辑", false, { onEdit(record) }, Modifier.weight(1f))
-                        SettingsChoice("删除", false, { graph.providers.delete(record) }, Modifier.weight(1f))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(8.dp).clip(CircleShape).background(if (record.available && !record.pending) palette.cdp else palette.textMuted.copy(alpha = 0.45f)))
+                                Spacer(Modifier.width(8.dp))
+                                Text(record.name, color = palette.textPrimary, fontSize = DeskType.body, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (record.pending) {
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("已暂存", color = palette.approval, fontSize = DeskType.caption)
+                                }
+                            }
+                            Text("${record.protocol.label} · ${record.baseUrl}", color = palette.textSecondary, fontSize = DeskType.caption, fontFamily = MonoFamily, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            val detail = buildList {
+                                add(if (record.hasKey) "密钥 ••••••••${record.keyTail.orEmpty()}" else "未设置密钥")
+                                add("${record.models.size} 个模型")
+                                if (record.bindings.isNotEmpty()) add("绑定 " + record.bindings.joinToString(" / ") { wire -> ProviderCatalog.bindableTargets.firstOrNull { it.first == wire }?.second ?: wire })
+                            }.joinToString(" · ")
+                            Text(detail, color = palette.textMuted, fontSize = DeskType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        SettingsChoice("编辑", false, { onEdit(record) })
+                        SettingsChoice("删除", false, { graph.providers.delete(record) })
                     }
                 }
             }

@@ -73,10 +73,7 @@ fun WorkspaceManagerDialog(graph: AppGraph, onDismiss: () -> Unit) {
     ) { close ->
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("工作区管理", color = palette.textPrimary, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold)
-                            Text("外部目录通过系统文件选择器授权；运行时在真实工作副本上执行，同步不会上传文件到网络。", color = palette.textMuted, fontSize = DeskType.caption, lineHeight = 18.sp)
-                        }
+                        Text("工作区管理", color = palette.textPrimary, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                         SettingsChoice("打开已有目录", true, { picker.launch(null) })
                     }
                     Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -150,7 +147,7 @@ fun WorkspaceManagerDialog(graph: AppGraph, onDismiss: () -> Unit) {
                             }
                         }
                         Text(
-                            "移除记录不会删除用户原目录或其中文件；未同步的工作副本会保留在运行时目录，避免误删。外接设备离线或授权撤销时不会推断文件删除；TF 卡/U 盘/移动硬盘请通过“打开已有目录”授权。",
+                            "移除记录不会删除原目录或其中文件。",
                             color = palette.textMuted, fontSize = DeskType.caption, lineHeight = 18.sp,
                         )
                     }
