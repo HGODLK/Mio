@@ -21,8 +21,8 @@ data class ModelReasoningTier(val level: String, val apiValue: String = "")
 data class ModelConfig(
     val id: String = "",
     val displayName: String = "",
-    val contextWindow: String = "",
-    val maxOutput: String = "",
+    val contextWindow: String = "500000",
+    val maxOutput: String = "128000",
     val supportsText: Boolean = true,
     val supportsImage: Boolean = false,
     val reasoningEnabled: Boolean = false,
@@ -76,29 +76,31 @@ object ProviderCatalog {
             name = "DeepSeek", protocol = ProviderProtocol.ANTHROPIC, baseUrl = "https://api.deepseek.com/anthropic",
             models = listOf(
                 ModelConfig(
-                    id = "deepseek-flash", displayName = "DeepSeek Flash", contextWindow = "128000", maxOutput = "16384",
+                    id = "deepseek-flash", displayName = "DeepSeek Flash",
                     supportsText = true, supportsImage = true, reasoningEnabled = true,
                     // 模板只区分思考开/关；参数值可按实际接口修改，之后“恢复默认”回到这里。
                     tiers = listOf(ModelReasoningTier("off", "disabled"), ModelReasoningTier("high", "enabled")),
                 ),
-                ModelConfig(id = "deepseek-v4-pro", displayName = "DeepSeek V4 Pro", contextWindow = "128000", maxOutput = "16384", supportsText = true, supportsImage = false),
+                ModelConfig(id = "deepseek-v4-pro", displayName = "DeepSeek V4 Pro", supportsText = true, supportsImage = false),
             ),
         ),
         "OpenAI" to ProviderDraft(
             name = "OpenAI", protocol = ProviderProtocol.OPENAI_RESPONSES, baseUrl = "https://api.openai.com/v1",
-            models = listOf(ModelConfig("gpt-4.1", "GPT-4.1", "1047576", "32768", supportsText = true, supportsImage = true)),
+            models = listOf(ModelConfig("gpt-4.1", "GPT-4.1", supportsText = true, supportsImage = true)),
         ),
         "Anthropic" to ProviderDraft(
             name = "Anthropic", protocol = ProviderProtocol.ANTHROPIC, baseUrl = "https://api.anthropic.com",
-            models = listOf(ModelConfig("claude-sonnet-4-5", "Claude Sonnet 4.5", "200000", "64000", supportsText = true, supportsImage = true)),
+            models = listOf(ModelConfig("claude-sonnet-4-5", "Claude Sonnet 4.5", supportsText = true, supportsImage = true)),
         ),
         "Gemini" to ProviderDraft(
             name = "Gemini", protocol = ProviderProtocol.GEMINI, baseUrl = "https://generativelanguage.googleapis.com/v1beta",
-            models = listOf(ModelConfig("gemini-2.5-pro", "Gemini 2.5 Pro", "1048576", "65536", supportsText = true, supportsImage = true)),
+            models = listOf(ModelConfig("gemini-2.5-pro", "Gemini 2.5 Pro", supportsText = true, supportsImage = true)),
         ),
     )
 
     val reasoningLevels = listOf("off", "minimal", "low", "medium", "high", "xhigh", "max")
+
+    val standardTiers = listOf("off", "low", "medium", "high").map { ModelReasoningTier(it, it) }
 
     fun template(name: String): ProviderDraft? = templates[name]?.copy()
 }
@@ -177,12 +179,11 @@ object ProviderValidator {
 
     fun modelIds(models: List<ModelConfig>): List<String> = models.map { it.id.trim() }.filter { it.isNotEmpty() }.distinct()
 
-    /** 合并“获取可用模型”，保留已有模型的字段，新模型按协议给保守默认。 */
-    fun mergeDiscoveredModels(current: List<ModelConfig>, ids: List<String>, protocol: ProviderProtocol): List<ModelConfig> {
+    fun selectedModels(current: List<ModelConfig>, selected: List<String>): List<ModelConfig> {
         val existing = current.associateBy { it.id.trim() }
-        val matched = ids.distinct().map { id -> existing[id] ?: ModelConfig(id = id, displayName = id, supportsText = true, supportsImage = false) }
-        val oldExtras = current.filter { it.id.trim().isNotEmpty() && it.id.trim() !in ids }
-        return matched + oldExtras
+        return selected.map(String::trim).filter(String::isNotEmpty).distinct().map { id ->
+            existing[id] ?: ModelConfig(id = id, displayName = id)
+        }
     }
 }
 
@@ -240,6 +241,13 @@ object ProviderJson {
 /** 纯逻辑视觉判断：本地模型配置 > 已登录官方账号默认 > 会话能力兜底。 */
 object VisualPolicy {
     private val officialProtocols = setOf(ProviderProtocol.ANTHROPIC, ProviderProtocol.OPENAI_CHAT, ProviderProtocol.OPENAI_RESPONSES, ProviderProtocol.GEMINI)
+
+    fun modelOptions(record: ProviderRecord?, session: List<com.deskone.dsh.AgentOption>) =
+        record?.models?.takeIf { it.isNotEmpty() }?.map {
+            val id = it.id.trim()
+            val label = it.displayName.trim().ifBlank { id }
+            com.deskone.dsh.AgentOption(id, label, id.takeUnless { it == label })
+        } ?: session
 
     fun supportsImages(record: ProviderRecord?, currentModelId: String?, loggedInAccount: Boolean, sessionImages: Boolean?): Boolean {
         if (record != null && record.hasKey && !record.pending) {

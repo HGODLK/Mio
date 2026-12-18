@@ -70,13 +70,32 @@ class ProviderModelsTest {
         assertFalse(clear.has("key"))
     }
 
-    @Test fun discoveredModelsMergeWithoutDroppingCustomizedFields() {
+    @Test fun selectionDropsUncheckedModelsAndKeepsCustomFields() {
         val flash = ModelConfig("deepseek-flash", "我的 Flash", "64000", "4096", supportsImage = true)
-        val merged = ProviderValidator.mergeDiscoveredModels(listOf(flash, ModelConfig("old")), listOf("deepseek-flash", "new-model"), ProviderProtocol.ANTHROPIC)
-        assertEquals(listOf("deepseek-flash", "new-model", "old"), merged.map { it.id })
+        val merged = ProviderValidator.selectedModels(listOf(flash, ModelConfig("old")), listOf("deepseek-flash", "new-model", "new-model"))
+        assertEquals(listOf("deepseek-flash", "new-model"), merged.map { it.id })
         assertEquals("我的 Flash", merged.first().displayName)
         assertEquals("4096", merged.first().maxOutput)
         assertFalse(merged[1].supportsImage)
+        assertEquals("500000", merged[1].contextWindow)
+        assertEquals("128000", merged[1].maxOutput)
+        val reordered = validDraft().copy(models = merged.reversed())
+        val args = ProviderJson.channelSaveArgs(reordered, null, null)
+        assertEquals("new-model", args.getJSONObject("modelSlots").getString("default"))
+        assertEquals(2, args.getJSONArray("models").length())
+    }
+
+    @Test
+    fun boundModelsOverrideSessionOptions() {
+        val session = listOf(com.deskone.dsh.AgentOption("builtin", "默认"))
+        val model = ModelConfig("custom", "自定义", reasoningEnabled = true, tiers = ProviderCatalog.standardTiers)
+        val record = ProviderRecord("id", "服务商", ProviderProtocol.OPENAI_CHAT, "https://example.com", listOf(model), hasKey = true)
+        assertEquals(session, VisualPolicy.modelOptions(null, session))
+        val option = VisualPolicy.modelOptions(record, session).single()
+        assertEquals("custom", option.id)
+        assertEquals("自定义", option.label)
+        assertEquals(listOf("off", "low", "medium", "high"), VisualPolicy.reasoningLevels(record, option.id, emptyList()))
+        assertTrue(model.tiers.all { it.apiValue.isNotBlank() })
     }
 
     @Test fun visualPolicyHonoursModelSupportOfficialLoginAndSessionCapability() {

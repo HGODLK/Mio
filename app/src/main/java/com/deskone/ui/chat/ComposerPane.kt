@@ -129,8 +129,7 @@ fun ComposerPane(
     val snapshot by graph.agent.snapshot.collectAsState()
     val providers by graph.providers.providers.collectAsState()
     val info = snapshot.backends.firstOrNull { it.id == thread.backend.wire }
-    val activeRecord = providers.firstOrNull { it.id == info?.activeChannel?.id && !it.pending }
-        ?: providers.firstOrNull { thread.backend.wire in it.bindings && it.available && !it.pending }
+    val activeRecord = providers.firstOrNull { thread.backend.wire in it.bindings && it.available && !it.pending }
     val loggedInAccount = info?.authOk == true && info.activeChannel == null
     val supportsImages = VisualPolicy.supportsImages(activeRecord, caps?.model, loggedInAccount, caps?.images != null)
     val maxImages = (caps?.images?.maxImagesPerMessage ?: 0).takeIf { it > 0 } ?: 4
@@ -385,7 +384,8 @@ private fun AgentModelPicker(graph: AppGraph, thread: ChatThread, caps: AgentSes
         }
     }
 
-    val modelLabel = caps?.model?.let { id -> caps.models.firstOrNull { it.id == id }?.label ?: activeRecord?.models?.firstOrNull { it.id == id }?.displayName ?: id }
+    val options = VisualPolicy.modelOptions(activeRecord, caps?.models.orEmpty())
+    val modelLabel = caps?.model?.let { id -> options.firstOrNull { it.id == id }?.label ?: id }
     val effortLabel = caps?.effort?.takeIf { it.isNotBlank() }?.let(::effortTitle)
     val label = if (thread.backend == AgentBackend.NONE) "选择 Agent" else listOfNotNull(thread.backend.label, modelLabel, effortLabel).joinToString(" · ")
 
@@ -423,13 +423,13 @@ private fun AgentModelPicker(graph: AppGraph, thread: ChatThread, caps: AgentSes
                 }
             }
             if (thread.backend != AgentBackend.NONE) {
-                caps?.models?.takeIf { it.isNotEmpty() }?.let { list ->
+                options.takeIf { it.isNotEmpty() }?.let { list ->
                     PopupDivider()
-                    PopupHeading("模型")
+                    PopupHeading(activeRecord?.let { "模型 · ${it.name}" } ?: "模型")
                     Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
                         list.forEach { item ->
-                            PopupOption(title = item.label, subtitle = item.description, selected = item.id == caps.model, onClick = {
-                                graph.agent.setModel(thread.id, item.id); expanded = false
+                            PopupOption(title = item.label, subtitle = item.description, selected = item.id == caps?.model, onClick = {
+                                graph.agent.setModel(thread.id, item.id, graph.shell::showToast); expanded = false
                             })
                         }
                     }
@@ -441,13 +441,11 @@ private fun AgentModelPicker(graph: AppGraph, thread: ChatThread, caps: AgentSes
                     PopupHeading("思考强度")
                     Column(Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState())) {
                         levels.forEach { level ->
-                            val hostOption = caps?.efforts?.firstOrNull { it.id == level }
-                            val tier = activeRecord?.models?.firstOrNull { it.id == caps?.model }?.tiers?.firstOrNull { it.level == level }
                             PopupOption(
-                                title = hostOption?.label?.takeIf { it.isNotBlank() } ?: effortTitle(level),
-                                subtitle = tier?.apiValue?.takeIf { it.isNotBlank() }?.let { "档位 $level · API 参数 $it" } ?: hostOption?.description ?: level,
+                                title = effortTitle(level),
+                                subtitle = null,
                                 selected = caps?.effort == level,
-                                onClick = { graph.agent.setEffort(thread.id, level); expanded = false },
+                                onClick = { graph.agent.setEffort(thread.id, level, graph.shell::showToast); expanded = false },
                             )
                         }
                     }
@@ -462,7 +460,7 @@ private fun AgentModelPicker(graph: AppGraph, thread: ChatThread, caps: AgentSes
 @Composable
 internal fun PopupCard(content: @Composable () -> Unit) {
     DeskGlass(modifier = Modifier.fillMaxWidth().padding(2.dp), priority = 20) {
-        Column(Modifier.fillMaxWidth().padding(6.dp)) { content() }
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(6.dp)) { content() }
     }
 }
 

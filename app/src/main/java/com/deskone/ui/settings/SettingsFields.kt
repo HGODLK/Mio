@@ -70,10 +70,15 @@ internal fun SettingsChoice(
     enabled: Boolean = true,
 ) {
     val palette = LocalDeskPalette.current
+    val background = androidx.compose.animation.animateColorAsState(
+        if (selected) palette.accentSoft else palette.high,
+        animationSpec = androidx.compose.animation.core.tween(150),
+        label = "设置选项背景",
+    )
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) palette.accentSoft else palette.high)
+            .background(background.value)
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center,

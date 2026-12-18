@@ -197,8 +197,6 @@ private fun GeneralSettingsSection(graph: AppGraph) {
 @Composable
 private fun ModelsOverviewSection(graph: AppGraph, onDetail: (SettingsDetail?) -> Unit) {
     SettingsPage {
-        AgentRows(graph)
-        ToolchainRows(graph)
         SettingsGroupTitle("服务商", Modifier.padding(top = 12.dp))
         SettingsCard {
             SettingsRow(
@@ -208,6 +206,8 @@ private fun ModelsOverviewSection(graph: AppGraph, onDetail: (SettingsDetail?) -
                 trailing = { ChevronMark() },
             )
         }
+        AgentRows(graph)
+        ToolchainRows(graph)
     }
 }
 

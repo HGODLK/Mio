@@ -400,35 +400,34 @@ class AgentChatController(
         }
     }
 
-    fun setEffort(threadId: String, effort: String) {
-        val runtime = runtimes[threadId] ?: return
+    fun setEffort(threadId: String, effort: String, report: (String) -> Unit) {
+        val thread = threads.thread(threadId) ?: return
         scope.launch {
-            val opened = ensureChannel() ?: return@launch
+            val opened = ensureChannel() ?: return@launch report(unavailableMessage())
+            val runtime = runtimes[threadId] ?: openOrAttach(opened, thread) ?: return@launch report("无法打开 Agent 会话")
             runCatching { opened.setEffort(runtime.key, effort) }
                 .onSuccess {
                     runtime.capabilities = runtime.capabilities.copy(effort = effort)
                     publishCapabilities(threadId, runtime.capabilities)
                 }
-                .onFailure { _notice.value = "切换思考强度失败：${it.message}" }
+                .onFailure { report("切换思考强度失败：${it.message}") }
         }
     }
 
-    fun setModel(threadId: String, model: String) {
-        val runtime = runtimes[threadId] ?: return
+    fun setModel(threadId: String, model: String, report: (String) -> Unit) {
+        val thread = threads.thread(threadId) ?: return
         scope.launch {
-            val opened = ensureChannel() ?: return@launch
+            val opened = ensureChannel() ?: return@launch report(unavailableMessage())
+            val runtime = runtimes[threadId] ?: openOrAttach(opened, thread) ?: return@launch report("无法打开 Agent 会话")
             runCatching { opened.setModel(runtime.key, model) }
                 .onSuccess { switched ->
-                    if (switched) {
-                        runtime.capabilities = runtime.capabilities.copy(model = model)
-                        publishCapabilities(threadId, runtime.capabilities)
-                        runCatching { opened.capabilities(runtime.key) }.onSuccess { caps ->
-                            runtime.capabilities = caps
-                            publishCapabilities(threadId, caps)
-                        }
-                    } else _notice.value = "模型没有切换"
+                    val caps = runCatching { opened.capabilities(runtime.key) }.getOrNull()
+                    val confirmed = caps ?: if (switched) runtime.capabilities.copy(model = model) else runtime.capabilities
+                    runtime.capabilities = confirmed
+                    publishCapabilities(threadId, confirmed)
+                    if (confirmed.model != model) report("Agent 未切换到 $model，可在服务商中设为默认后新建会话")
                 }
-                .onFailure { _notice.value = "切换模型失败：${it.message}" }
+                .onFailure { report("切换模型失败：${it.message}") }
         }
     }
 

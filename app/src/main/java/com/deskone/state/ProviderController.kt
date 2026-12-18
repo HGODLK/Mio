@@ -68,7 +68,7 @@ class ProviderController(
         val protocol = local?.protocol ?: ProviderProtocol.fromWire(channel.endpoints.keys.firstOrNull())
         val baseUrl = local?.baseUrl?.takeIf { it.isNotBlank() } ?: channel.endpoints[protocol.wire] ?: channel.endpoints.values.firstOrNull().orEmpty()
         val models = local?.models?.takeIf { it.isNotEmpty() } ?: channel.models.map { ModelConfig(id = it, displayName = it, supportsText = true) }
-        val bindings = local?.bindings ?: channel.uses.filter { target -> ProviderCatalog.bindableTargets.any { it.first == target } }.toSet()
+        val bindings = channel.uses.filter { target -> ProviderCatalog.bindableTargets.any { it.first == target } }.toSet()
         val hasKey = !channel.keyTail.isNullOrBlank()
         return ProviderRecord(
             id = channel.id, name = local?.name?.takeIf { it.isNotBlank() } ?: channel.name, protocol = protocol, baseUrl = baseUrl,
@@ -92,7 +92,7 @@ class ProviderController(
             if (saved.id in replaced) continue
             if (hostById.containsKey(saved.id)) continue
             // 运行时没起来或主机暂时没列出时，本地仍展示上次保存的服务商（不可用状态）。
-            merged += saved
+            merged += saved.copy(available = false)
         }
         for (item in pending) {
             merged += item.copy(available = false)
@@ -127,7 +127,7 @@ class ProviderController(
         val hasStoredKey = pendingSecret || (existing != null && !existing.pending && existing.hasKey && !draft.keyRemoved)
         val error = ProviderValidator.validate(draft, names, hasStoredKey)
         if (error != null) return error
-        val clean = draft.copy(name = draft.name.trim(), baseUrl = ProviderValidator.normalizeBaseUrl(draft.baseUrl) ?: draft.baseUrl.trim().trimEnd('/'))
+        val clean = draft.copy(models = draft.models.map { it.copy(id = it.id.trim()) }, name = draft.name.trim(), baseUrl = ProviderValidator.normalizeBaseUrl(draft.baseUrl) ?: draft.baseUrl.trim().trimEnd('/'))
         scope.launch { save(clean, existing) }
         return null
     }
