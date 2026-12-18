@@ -107,11 +107,18 @@ fun ChatMessageList(
     }
     val animationMemoryReady = remember(thread.id) { ChatAnimationMemory.prime(thread.id, messages.map { it.id }) }
     if (!animationMemoryReady) return
+    val shell by graph.shell.state.collectAsState()
+    val target = shell.messageTarget?.takeIf { it.threadId == thread.id }
+    val initialHit = remember(thread.id) {
+        target?.let { hit -> messages.indexOfFirst { it.id == hit.messageId }.takeIf { it >= 0 } }
+    }
     val saved = remember(thread.id) { ChatScrollMemory.get(thread.id) }
-    val listState = remember(thread.id) { LazyListState(saved?.index ?: 0, saved?.offset ?: 0) }
+    val listState = remember(thread.id) {
+        if (initialHit != null) LazyListState(initialHit, 0)
+        else LazyListState(saved?.index ?: 0, saved?.offset ?: 0)
+    }
     val scope = rememberCoroutineScope()
-    var follow by remember(thread.id) { mutableStateOf(saved?.follow ?: true) }
-    val followNow by rememberUpdatedState(follow)
+    var follow by remember(thread.id) { mutableStateOf(initialHit == null && (saved?.follow ?: true)) }
     val latestMessages by rememberUpdatedState(messages)
     val autoScrolling = remember(thread.id) { mutableStateOf(false) }
     val followJob = remember(thread.id) { arrayOfNulls<Job>(1) }
@@ -136,16 +143,19 @@ fun ChatMessageList(
     DisposableEffect(thread.id, listState) {
         onDispose {
             cancelScroll()
-            ChatScrollMemory.save(thread.id, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, followNow)
+            ChatScrollMemory.save(thread.id, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, follow)
         }
     }
     // 只由这一处滚动状态处理用户意图：上滑即停止跟随，程序动画不回写用户选择。
     LaunchedEffect(listState, thread.id) {
-        snapshotFlow { listState.isScrollInProgress to listState.canScrollForward }.collect { (scrolling, canForward) ->
-            if (scrolling) {
-                if (!autoScrolling.value) follow = false
-            } else if (!canForward) {
-                follow = true
+        var manualScroll = false
+        snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
+            if (scrolling && !autoScrolling.value) {
+                manualScroll = true
+                follow = false
+            } else if (!scrolling && manualScroll) {
+                manualScroll = false
+                follow = !listState.canScrollForward
             }
         }
     }
@@ -161,9 +171,11 @@ fun ChatMessageList(
         last?.sendState, waiting,
     ).joinToString("|")
     LaunchedEffect(contentSignal, messages.size, thread.id) {
+        // 从搜索结果继续发言时恢复跟随，异步排版暂时填不满屏幕时则保留定位。
+        if (last?.sendState == SendState.SENDING && target == null) follow = true
         if (follow && messages.isNotEmpty()) {
             withFrameNanos { }
-            if (followNow) scrollToBottom(animated = false)
+            if (follow) scrollToBottom(animated = false)
         }
     }
     // 异步排版和分栏缩放会改变尾条高度，用户上翻时停止追底。
@@ -173,16 +185,14 @@ fun ChatMessageList(
             val tail = layout.visibleItemsInfo.lastOrNull()
             Triple(layout.viewportSize.height, layout.afterContentPadding, tail?.size)
         }.collect {
-            if (followNow && !listState.isScrollInProgress && listState.canScrollForward) {
+            if (follow && !listState.isScrollInProgress && listState.canScrollForward) {
                 withFrameNanos { }
-                if (followNow && !listState.isScrollInProgress) scrollToBottom(animated = false)
+                if (follow && !listState.isScrollInProgress) scrollToBottom(animated = false)
             }
         }
     }
-    val shell by graph.shell.state.collectAsState()
-    val target = shell.messageTarget
     LaunchedEffect(target, thread.id) {
-        if (target != null && target.threadId == thread.id) {
+        if (target != null) {
             val index = messages.indexOfFirst { it.id == target.messageId }
             if (index >= 0) {
                 follow = false
