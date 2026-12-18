@@ -61,7 +61,7 @@ internal object ConversationCodec {
             createdAt = json.optLong("createdAt"),
             updatedAt = json.optLong("updatedAt"),
             backend = runCatching { AgentBackend.valueOf(json.optString("backend")) }.getOrDefault(AgentBackend.DSH),
-            remoteSessionId = json.optString("remoteSessionId").ifBlank { null },
+            remoteSessionId = json.optNullableString("remoteSessionId"),
             archived = json.optBoolean("archived", false),
         )
     }
@@ -115,11 +115,11 @@ internal object ConversationCodec {
             blocks = storedBlocks.orEmpty(),
             safetyGate = gate,
             questionGate = questionGate,
-            error = json.optString("error").ifBlank { null },
+            error = json.optNullableString("error"),
             modelId = json.optString("modelId"),
             createdAt = json.optLong("createdAt"),
             durationMs = json.optLong("durationMs"),
-            clientMessageId = json.optString("clientMessageId").ifBlank { null },
+            clientMessageId = json.optNullableString("clientMessageId"),
             sendState = sendState,
             inputTokens = if (json.has("inputTokens") && !json.isNull("inputTokens")) json.optLong("inputTokens") else null,
             outputTokens = if (json.has("outputTokens") && !json.isNull("outputTokens")) json.optLong("outputTokens") else null,
@@ -170,7 +170,7 @@ internal object ConversationCodec {
         result = json.optString("result"),
         resultTruncated = json.optBoolean("resultTruncated", false),
         diff = json.optJSONObject("diff")?.let(::diffFromJson),
-        targetPath = json.optString("targetPath").ifBlank { null },
+        targetPath = json.optNullableString("targetPath"),
         durationMs = json.optLong("durationMs"),
         startedAtMs = json.optLong("startedAtMs"),
         endedAtMs = json.optLong("endedAtMs"),
@@ -191,7 +191,7 @@ internal object ConversationCodec {
         val options = json.optJSONArray("options")?.let { array ->
             List(array.length()) { index ->
                 val item = array.optJSONObject(index) ?: JSONObject()
-                QuestionOptionState(item.optString("label"), item.optString("description").ifBlank { null })
+                QuestionOptionState(item.optString("label"), item.optNullableString("description"))
             }
         }.orEmpty()
         val selected = json.optJSONArray("selected")?.let { array ->
@@ -199,7 +199,7 @@ internal object ConversationCodec {
         }.orEmpty()
         return QuestionGateState(
             eventId = json.optString("eventId"), sessionId = json.optString("sessionId"),
-            question = json.optString("question"), detail = json.optString("detail").ifBlank { null },
+            question = json.optString("question"), detail = json.optNullableString("detail"),
             options = options, status = runCatching { GateStatus.valueOf(json.optString("status")) }.getOrDefault(GateStatus.PENDING),
             selected = selected,
         )
@@ -236,5 +236,12 @@ internal object ConversationCodec {
             }
         }.orEmpty()
         return FileDiff(json.optString("path"), lines, json.optInt("added"), json.optInt("deleted"), json.optBoolean("isBinary"))
+    }
+
+    /** Android 的 org.json 对 JSONObject.NULL 调 optString 会返回字面量 "null"，这里统一判空并清洗旧误存值。 */
+    private fun JSONObject.optNullableString(key: String): String? {
+        if (!has(key) || isNull(key)) return null
+        val value = optString(key).trim()
+        return value.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
     }
 }

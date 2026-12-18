@@ -131,18 +131,16 @@ fun DeskGlass(
     }
 }
 
-/** 仅作为 RenderEffect 的输入层：柔和色团，不含任何文字或交互；被模糊后提供通透的层次。 */
+/** 仅作为 RenderEffect 的输入层：中性底色与极柔和明度层次，不画彩色污渍。 */
 @Composable
 private fun GlassAmbientBackdrop() {
     val palette = LocalDeskPalette.current
+    val light = palette.base.luminance() > 0.5f
     Canvas(Modifier.fillMaxSize()) {
-        drawRect(palette.base)
+        drawRect(if (light) palette.low else palette.base)
         val longest = maxOf(size.width, size.height)
-        val shortest = minOf(size.width, size.height)
-        drawCircle(palette.accent.copy(alpha = 0.30f), radius = longest * 0.56f, center = Offset(size.width * 0.08f, size.height * 0.10f))
-        drawCircle(palette.dshAccent.copy(alpha = 0.24f), radius = shortest * 0.62f, center = Offset(size.width * 0.94f, size.height * 0.72f))
-        drawCircle(palette.cdp.copy(alpha = 0.15f), radius = longest * 0.34f, center = Offset(size.width * 0.55f, size.height * 0.04f))
-        drawCircle(Color.White.copy(alpha = 0.05f), radius = shortest * 0.42f, center = Offset(size.width * 0.25f, size.height * 0.92f))
+        val tint = if (light) Color.White.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.04f)
+        drawCircle(tint, radius = longest * 0.55f, center = Offset(size.width * 0.2f, size.height * 0.12f))
     }
 }
 

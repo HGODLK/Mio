@@ -67,4 +67,26 @@ class ConversationCodecTest {
         assertEquals(emptyList<ChatThread>(), ConversationCodec.decodeThreads("{bad json"))
         assertEquals(emptyList<ChatThread>(), ConversationCodec.decodeThreads(null))
     }
+
+    @Test fun nullErrorAndClientIdDoNotDecodeAsLiteralNullString() {
+        val message = ChatMessage(id = "turn-ok", role = MessageRole.ASSISTANT, content = "OK.", error = null)
+        val thread = ChatThread("t-null", "root-workspace", "测试", messages = listOf(message))
+        val decoded = ConversationCodec.decodeThreads(ConversationCodec.encodeThreads(listOf(thread))).single()
+        val restored = decoded.messages.single()
+        assertEquals(null, restored.error)
+        assertEquals(null, restored.clientMessageId)
+        assertEquals(null, decoded.remoteSessionId)
+
+        val polluted = JSONObject()
+            .put("id", "t-polluted").put("projectId", "root-workspace").put("title", "旧记录")
+            .put("backend", "DSH").put("remoteSessionId", JSONObject.NULL)
+            .put("messages", JSONArray().put(
+                JSONObject().put("id", "m1").put("role", "ASSISTANT").put("content", "OK.")
+                    .put("error", "null").put("clientMessageId", JSONObject.NULL),
+            ))
+        val cleaned = ConversationCodec.decodeThreads(JSONArray().put(polluted).toString()).single()
+        assertEquals(null, cleaned.remoteSessionId)
+        assertEquals(null, cleaned.messages.single().error)
+        assertEquals(null, cleaned.messages.single().clientMessageId)
+    }
 }
