@@ -58,6 +58,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.deskone.AppGraph
@@ -92,6 +93,8 @@ fun ChatMessageList(
     graph: AppGraph,
     thread: ChatThread,
     projectName: String,
+    topPadding: Dp = 16.dp,
+    bottomPadding: Dp = 32.dp,
     onOpenFile: (String) -> Unit,
     onRevealFile: (String) -> Unit,
     onEditUser: (String) -> Unit,
@@ -184,7 +187,7 @@ fun ChatMessageList(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp),
+            contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topPadding, bottom = bottomPadding),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             items(
@@ -224,7 +227,7 @@ fun ChatMessageList(
             visible = showJumpButton,
             enter = fadeIn(deskTween(180)) + slideInVertically(deskTween(180)) { it / 3 },
             exit = fadeOut(deskTween(140)) + slideOutVertically(deskTween(140)) { it / 3 },
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = (bottomPadding - 6.dp).coerceAtLeast(12.dp)),
         ) {
             Surface(
                 shape = RoundedCornerShape(99.dp), color = palette.high,

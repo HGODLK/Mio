@@ -19,11 +19,17 @@ import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -31,9 +37,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -46,6 +56,7 @@ import com.deskone.core.model.SendState
 import com.deskone.state.WorkbenchTab
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.ui.components.AnchoredPopup
+import com.deskone.ui.components.DeskBackdropGlass
 import com.deskone.ui.components.DeskDivider
 import com.deskone.ui.components.DeskIconButton
 import com.deskone.ui.git.GitTreePopover
@@ -69,86 +80,26 @@ fun ChatPane(
     var draft by remember(selectedThreadId) { mutableStateOf(ChatDraftMemory.get(selectedThreadId.orEmpty())) }
     var gitExpanded by remember { mutableStateOf(false) }
     var gitAnchor by remember { mutableStateOf(Rect.Zero) }
+    val backdrop = rememberGraphicsLayer()
+    var backdropBounds by remember { mutableStateOf(Rect.Zero) }
+    var headerHeightPx by remember { mutableIntStateOf(0) }
+    var composerHeightPx by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    val light = palette.base.luminance() > 0.5f
+    val topOverlayPadding = with(density) { headerHeightPx.toDp() }.coerceAtLeast(mode.topBarHeight) + 12.dp
+    val bottomOverlayPadding = with(density) { composerHeightPx.toDp() }.coerceAtLeast(if (thread != null) 104.dp else 24.dp) + 16.dp
 
-    Column(modifier.fillMaxSize().background(palette.base)) {
-        Row(
-            modifier = Modifier.fillMaxWidth().height(mode.topBarHeight).padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
+    Box(modifier.fillMaxSize().background(palette.base)) {
+        // 底层真实聊天内容：录进 backdrop 图层，供悬浮顶栏与悬浮输入框实时模糊采样。
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onGloballyPositioned { backdropBounds = it.boundsInRoot() }
+                .drawWithContent {
+                    backdrop.record { this@drawWithContent.drawContent() }
+                    drawLayer(backdrop)
+                },
         ) {
-            if (mode.sidebarOverlay) {
-                DeskIconButton(
-                    icon = Icons.Rounded.Menu,
-                    contentDescription = "打开侧栏",
-                    onClick = { graph.shell.toggleSidebar() },
-                )
-                Spacer(Modifier.size(4.dp))
-            }
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = thread?.title ?: "新对话",
-                    color = palette.textPrimary,
-                    fontSize = DeskType.body,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = project.name,
-                    color = palette.textMuted,
-                    fontSize = DeskType.caption,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Box(
-                modifier = Modifier.onGloballyPositioned { gitAnchor = it.boundsInWindow() },
-            ) {
-                DeskIconButton(
-                    icon = Icons.Rounded.AccountTree,
-                    contentDescription = "Git 变更树",
-                    onClick = {
-                        gitExpanded = !gitExpanded
-                        if (gitExpanded) graph.workspace.refresh()
-                    },
-                    selected = gitExpanded,
-                )
-                if (!workspace.git.isClean && !gitExpanded) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(top = 4.dp, end = 4.dp)
-                            .size(6.dp)
-                            .background(palette.claudeAccent, CircleShape),
-                    )
-                }
-            }
-            if (!shellState.workbenchOpen) {
-                PanelButton(Icons.Rounded.FolderOpen, "文件", WorkbenchTab.CODE, shellState.workbenchOpen, shellState.activeTab) { graph.shell.togglePanel(it) }
-                PanelButton(Icons.Rounded.Language, "浏览器", WorkbenchTab.BROWSER, shellState.workbenchOpen, shellState.activeTab) { graph.shell.togglePanel(it) }
-                PanelButton(Icons.Rounded.Description, "文档", WorkbenchTab.OFFICE, shellState.workbenchOpen, shellState.activeTab) { graph.shell.togglePanel(it) }
-            }
-            AnchoredPopup(
-                expanded = gitExpanded,
-                onDismiss = { gitExpanded = false },
-                anchorBounds = gitAnchor,
-                modifier = Modifier,
-            ) {
-                GitTreePopover(graph) { gitExpanded = false }
-            }
-        }
-        DeskDivider()
-        if (!engine.ready) {
-            val reason = engine.error ?: engine.failureReason ?: "Agent 主机尚未就绪"
-            Column(Modifier.fillMaxWidth().background(palette.diffDelBg).padding(horizontal = 18.dp, vertical = 10.dp)) {
-                Text("运行时没起来", color = palette.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = com.deskone.theme.DeskType.body)
-                Text(reason, color = palette.textSecondary, fontSize = com.deskone.theme.DeskType.caption, lineHeight = 18.sp, maxLines = 12, overflow = TextOverflow.Ellipsis)
-                Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                    CompactAction("重试") { graph.settings.startRuntime() }
-                    CompactAction("查看日志") { graph.shell.openRuntimeLogs() }
-                }
-            }
-        }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
             if (thread == null) {
                 Text("正在准备对话线程…", color = palette.textMuted, fontSize = DeskType.detail, modifier = Modifier.align(Alignment.Center))
             } else if (thread.messages.isEmpty()) {
@@ -158,6 +109,8 @@ fun ChatPane(
                     graph = graph,
                     thread = thread,
                     projectName = project.name,
+                    topPadding = topOverlayPadding,
+                    bottomPadding = bottomOverlayPadding,
                     onOpenFile = { path -> openWorkspaceFile(graph, path) },
                     onRevealFile = { path ->
                         graph.shell.selectTab(WorkbenchTab.CODE)
@@ -175,22 +128,132 @@ fun ChatPane(
                 )
             }
         }
+
+        // 悬浮毛玻璃顶栏：向上滚动的消息从下方柔和透出。
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .onSizeChanged { headerHeightPx = it.height },
+        ) {
+            DeskBackdropGlass(
+                backdropLayer = backdrop,
+                backdropBounds = backdropBounds,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RectangleShape,
+                containerColor = if (light) Color.White.copy(alpha = 0.72f) else palette.base.copy(alpha = 0.76f),
+                fallbackColor = palette.base,
+                border = null,
+                priority = 4,
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().height(mode.topBarHeight).padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (mode.sidebarOverlay) {
+                            DeskIconButton(
+                                icon = Icons.Rounded.Menu,
+                                contentDescription = "打开侧栏",
+                                onClick = { graph.shell.toggleSidebar() },
+                            )
+                            Spacer(Modifier.size(4.dp))
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = thread?.title ?: "新对话",
+                                color = palette.textPrimary,
+                                fontSize = DeskType.body,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = project.name,
+                                color = palette.textMuted,
+                                fontSize = DeskType.caption,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier.onGloballyPositioned { gitAnchor = it.boundsInWindow() },
+                        ) {
+                            DeskIconButton(
+                                icon = Icons.Rounded.AccountTree,
+                                contentDescription = "Git 变更树",
+                                onClick = {
+                                    gitExpanded = !gitExpanded
+                                    if (gitExpanded) graph.workspace.refresh()
+                                },
+                                selected = gitExpanded,
+                            )
+                            if (!workspace.git.isClean && !gitExpanded) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(top = 4.dp, end = 4.dp)
+                                        .size(6.dp)
+                                        .background(palette.claudeAccent, CircleShape),
+                                )
+                            }
+                        }
+                        if (!shellState.workbenchOpen) {
+                            PanelButton(Icons.Rounded.FolderOpen, "文件", WorkbenchTab.CODE, shellState.workbenchOpen, shellState.activeTab) { graph.shell.togglePanel(it) }
+                            PanelButton(Icons.Rounded.Language, "浏览器", WorkbenchTab.BROWSER, shellState.workbenchOpen, shellState.activeTab) { graph.shell.togglePanel(it) }
+                            PanelButton(Icons.Rounded.Description, "文档", WorkbenchTab.OFFICE, shellState.workbenchOpen, shellState.activeTab) { graph.shell.togglePanel(it) }
+                        }
+                        AnchoredPopup(
+                            expanded = gitExpanded,
+                            onDismiss = { gitExpanded = false },
+                            anchorBounds = gitAnchor,
+                            modifier = Modifier,
+                        ) {
+                            GitTreePopover(graph) { gitExpanded = false }
+                        }
+                    }
+                    DeskDivider(color = palette.subtle.copy(alpha = 0.6f))
+                }
+            }
+            if (!engine.ready) {
+                val reason = engine.error ?: engine.failureReason ?: "Agent 主机尚未就绪"
+                Column(Modifier.fillMaxWidth().background(palette.diffDelBg).padding(horizontal = 18.dp, vertical = 10.dp)) {
+                    Text("运行时没起来", color = palette.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = com.deskone.theme.DeskType.body)
+                    Text(reason, color = palette.textSecondary, fontSize = com.deskone.theme.DeskType.caption, lineHeight = 18.sp, maxLines = 12, overflow = TextOverflow.Ellipsis)
+                    Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+                        CompactAction("重试") { graph.settings.startRuntime() }
+                        CompactAction("查看日志") { graph.shell.openRuntimeLogs() }
+                    }
+                }
+            }
+        }
+
+        // 悬浮毛玻璃输入框：真正浮在消息列表上方，滚动经过的文字在底部实时模糊透出。
         if (thread != null) {
-            ComposerPane(
-                graph = graph,
-                thread = thread,
-                draft = draft,
-                onDraftChange = { draft = it; ChatDraftMemory.put(thread.id, it) },
-                onSend = { images ->
-                    val text = draft.trim()
-                    if (text.isNotEmpty() || images.isNotEmpty()) {
-                        val accepted = graph.agent.send(thread.id, text, images)
-                        if (accepted) { draft = ""; ChatDraftMemory.put(thread.id, "") }
-                        accepted
-                    } else false
-                },
-            )
-            Spacer(Modifier.size(8.dp))
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .onSizeChanged { composerHeightPx = it.height }
+                    .padding(bottom = 12.dp),
+            ) {
+                ComposerPane(
+                    graph = graph,
+                    thread = thread,
+                    draft = draft,
+                    onDraftChange = { draft = it; ChatDraftMemory.put(thread.id, it) },
+                    onSend = { images ->
+                        val text = draft.trim()
+                        if (text.isNotEmpty() || images.isNotEmpty()) {
+                            val accepted = graph.agent.send(thread.id, text, images)
+                            if (accepted) { draft = ""; ChatDraftMemory.put(thread.id, "") }
+                            accepted
+                        } else false
+                    },
+                    backdropLayer = backdrop,
+                    backdropBounds = backdropBounds,
+                )
+            }
         }
     }
 }

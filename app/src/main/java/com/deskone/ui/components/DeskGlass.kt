@@ -67,7 +67,7 @@ private object GlassBlurBudget {
 }
 
 @Composable
-private fun rememberBlurSlot(priority: Int, key: String? = null): Boolean {
+internal fun rememberBlurSlot(priority: Int, key: String? = null): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
     val token = remember(key) { key ?: Any() }
     DisposableEffect(token, priority) {

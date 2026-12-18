@@ -74,6 +74,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -108,7 +110,8 @@ import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.motion.deskTween
 import com.deskone.ui.components.AnchoredPopup
-import com.deskone.ui.components.DeskGlass
+import com.deskone.ui.components.DeskBackdropGlass
+import com.deskone.ui.components.DeskGlassDefaults
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -128,6 +131,8 @@ fun ComposerPane(
     onDraftChange: (String) -> Unit,
     onSend: (List<AgentInputImage>) -> Boolean,
     modifier: Modifier = Modifier,
+    backdropLayer: GraphicsLayer? = null,
+    backdropBounds: Rect = Rect.Zero,
 ) {
     val palette = LocalDeskPalette.current
     val context = LocalContext.current
@@ -206,8 +211,11 @@ fun ComposerPane(
         }
     }
 
-    DeskGlass(
-        modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp)
+    val lightSurface = palette.base.luminance() > 0.5f
+    DeskBackdropGlass(
+        backdropLayer = backdropLayer,
+        backdropBounds = backdropBounds,
+        modifier = modifier.fillMaxWidth().padding(horizontal = 14.dp)
             .onPreviewKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown && event.isCtrlPressed && event.key == Key.V) {
                     val uris = clipboardImageUris()
@@ -218,8 +226,13 @@ fun ComposerPane(
                 shouldStartDragAndDrop = { event -> !imageBusy && imageUris(event.toAndroidDragEvent().clipData).isNotEmpty() },
                 target = dropTarget,
             ),
-        shape = RoundedCornerShape(com.deskone.ui.components.DeskGlassDefaults.CornerRadius),
-        priority = 1,
+        shape = RoundedCornerShape(DeskGlassDefaults.CornerRadius),
+        blurRadius = DeskGlassDefaults.BlurRadius,
+        containerColor = if (lightSurface) Color.White.copy(alpha = 0.42f) else palette.container.copy(alpha = DeskGlassDefaults.DarkContainerAlpha),
+        fallbackColor = if (lightSurface) Color(0xFFF6F7F8) else palette.container,
+        border = BorderStroke(1.dp, if (lightSurface) Color(0xFFE0E2E6) else Color.White.copy(alpha = 0.14f)),
+        shadowElevation = if (lightSurface) 6.dp else 8.dp,
+        priority = 5,
     ) {
         Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 10.dp, top = 12.dp, bottom = 8.dp)) {
             if (pendingImages.isNotEmpty()) {
