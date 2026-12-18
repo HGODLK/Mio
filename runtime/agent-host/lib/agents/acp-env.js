@@ -242,6 +242,39 @@ export function resolveAcpChannelEnv({ dataRoot, backendId, channel, key, gatewa
     };
   }
 
+  if (backendId === 'acp:dsh') {
+    // DSH CLI 接受与各家兼容的端点变量；网关模式下真实上游密钥只留在主机，子进程仅拿回环 token。
+    const endpoints = channel.endpoints ?? {};
+    const env = { ...extra };
+    if (isGateway) {
+      env.ANTHROPIC_BASE_URL = gatewayEndpoint.rootUrl;
+      env.ANTHROPIC_AUTH_TOKEN = effectiveKey;
+      env.ANTHROPIC_API_KEY = effectiveKey;
+      env.OPENAI_BASE_URL = gatewayEndpoint.v1Url;
+      env.OPENAI_API_KEY = effectiveKey;
+      env.DEEPSEEK_BASE_URL = gatewayEndpoint.v1Url;
+      env.DEEPSEEK_API_KEY = effectiveKey;
+    } else {
+      if (endpoints.anthropic !== undefined) {
+        env.ANTHROPIC_BASE_URL = endpoints.anthropic || ANTHROPIC_DEFAULT;
+        env.ANTHROPIC_AUTH_TOKEN = effectiveKey;
+        env.ANTHROPIC_API_KEY = effectiveKey;
+      }
+      if (endpoints.openai !== undefined || endpoints.responses !== undefined) {
+        env.OPENAI_BASE_URL = endpoints.openai || endpoints.responses || OPENAI_DEFAULT;
+        env.OPENAI_API_KEY = effectiveKey;
+        env.DEEPSEEK_BASE_URL = env.OPENAI_BASE_URL;
+        env.DEEPSEEK_API_KEY = effectiveKey;
+      }
+    }
+    if (primaryModel) {
+      env.OPENAI_MODEL = primaryModel;
+      env.ANTHROPIC_MODEL = primaryModel;
+      env.DEEPSEEK_MODEL = primaryModel;
+    }
+    return { ...env, ...extra };
+  }
+
   if (backendId.startsWith('acp:custom-')) {
     if (isGateway) {
       return {

@@ -10,46 +10,43 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+/** 暂存凭据的最小接口；单测用内存实现，生产实现是 AndroidKeyStore。 */
+interface SecretVault {
+    fun put(id: String, value: String?)
+    fun get(id: String): String?
+    fun remove(id: String)
+}
+
 /**
- * 凭据只保存在本机私有目录。优先使用 AndroidKeyStore 的 AES-GCM 主密钥加密；
- * 模拟器密钥库不可用时退回到应用私有 SharedPreferences，值仍不进入源码、日志或备份。
+ * 凭据只保存在本机私有目录，使用 AndroidKeyStore 的 AES-GCM 主密钥加密。
+ * 密钥库不可用时不降级成明文，暂存失败由调用方提示用户。
  */
-class SecretStore(context: Context) {
+class SecretStore(context: Context) : SecretVault {
     private val prefs = context.getSharedPreferences("deskone_secure", Context.MODE_PRIVATE)
 
-    fun put(id: String, value: String?) {
+    override fun put(id: String, value: String?) {
         if (value.isNullOrBlank()) {
             prefs.edit().remove(id).apply()
             return
         }
         val key = runCatching { masterKey() }.getOrNull()
-        if (key != null) {
-            val encrypted = runCatching { encrypt(key, value) }.getOrNull()
-            if (encrypted != null) {
-                prefs.edit().putString(id, "enc:v1:$encrypted").apply()
-                return
-            }
-        }
-        prefs.edit().putString(id, "private:v1:" + Base64.encodeToString(value.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)).apply()
+        val encrypted = key?.let { runCatching { encrypt(it, value) }.getOrNull() }
+        if (encrypted == null) { prefs.edit().remove(id).apply(); return }
+        prefs.edit().putString(id, "enc:v1:$encrypted").apply()
     }
 
-    fun get(id: String): String? {
+    override fun get(id: String): String? {
         val raw = prefs.getString(id, null) ?: return null
         if (raw.startsWith("enc:v1:")) {
             val key = runCatching { masterKey() }.getOrNull() ?: return null
             return runCatching { decrypt(key, raw.removePrefix("enc:v1:")) }.getOrNull()
-        }
-        if (raw.startsWith("private:v1:")) {
-            return runCatching {
-                String(Base64.decode(raw.removePrefix("private:v1:"), Base64.NO_WRAP), Charsets.UTF_8)
-            }.getOrNull()
         }
         return null
     }
 
     fun has(id: String): Boolean = !prefs.getString(id, null).isNullOrBlank()
 
-    fun remove(id: String) = prefs.edit().remove(id).apply()
+    override fun remove(id: String) = prefs.edit().remove(id).apply()
 
     /** 删除旧版遗留的模型 Key（channel_key_*）；当前使用的 DSH cookie 等其他条目不受影响。 */
     fun purgeLegacyModelKeys() {

@@ -63,6 +63,7 @@ import java.util.Locale
 private sealed interface SettingsDetail {
     data class Agent(val backend: AgentBackend) : SettingsDetail
     data object Runtime : SettingsDetail
+    data object Providers : SettingsDetail
 }
 
 /** 设置仍是三分区（通用 / 模型与 Agent / 关于），宽屏左侧导航、窄屏顶部标签。 */
@@ -73,7 +74,10 @@ fun SettingsDialog(graph: AppGraph, onDismiss: () -> Unit) {
     val section = shell.settingsSection
     var detail by remember(section) { mutableStateOf<SettingsDetail?>(null) }
     LaunchedEffect(shell.detailRequest) {
-        if (shell.detailRequest == "runtime") { detail = SettingsDetail.Runtime; graph.shell.consumeDetailRequest() }
+        when (shell.detailRequest) {
+            "runtime" -> { detail = SettingsDetail.Runtime; graph.shell.consumeDetailRequest() }
+            "providers" -> { detail = SettingsDetail.Providers; graph.shell.consumeDetailRequest() }
+        }
     }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
@@ -140,7 +144,7 @@ private fun SettingsContent(graph: AppGraph, section: SettingsSection, detail: S
         Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 12.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             if (detail != null) { DeskIconButton(Icons.Rounded.KeyboardArrowLeft, "返回", { onDetail(null) }); Spacer(Modifier.width(4.dp)) } else Spacer(Modifier.width(12.dp))
             Text(
-                text = when (detail) { null -> section.label; is SettingsDetail.Agent -> detail.backend.label; SettingsDetail.Runtime -> "运行引擎" },
+                text = when (detail) { null -> section.label; is SettingsDetail.Agent -> detail.backend.label; SettingsDetail.Runtime -> "运行引擎"; SettingsDetail.Providers -> "服务商" },
                 color = palette.textPrimary, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f),
             )
             if (onDismiss != null) DeskIconButton(Icons.Rounded.Close, "关闭设置", onDismiss)
@@ -149,6 +153,7 @@ private fun SettingsContent(graph: AppGraph, section: SettingsSection, detail: S
             when (detail) {
                 is SettingsDetail.Agent -> AgentSettingsSection(graph, onlyBackend = detail.backend.wire)
                 SettingsDetail.Runtime -> RuntimeSettingsSection(graph)
+                SettingsDetail.Providers -> ProviderSettingsSection(graph)
                 null -> when (section) {
                     SettingsSection.GENERAL -> GeneralSettingsSection(graph)
                     SettingsSection.MODELS -> ModelsOverviewSection(graph, onDetail)

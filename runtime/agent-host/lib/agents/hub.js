@@ -382,7 +382,9 @@ export class AgentHub {
       useInstalledClaudeSdk(module, this.#dataRoot);
       const customSpecs = await this.#custom.list();
       const dshSpec = this.#dshAgent
-        ? this.#applyCommandOverride(attachPresetAcpChannel(DSH_AGENT, { resolveEnv: () => this.#cliEnvDelta() }), 'acp:dsh', true)
+        ? this.#applyCommandOverride(attachPresetAcpChannel(DSH_AGENT, {
+            resolveEnv: () => ({ ...this.#cliEnvDelta(), ...this.#resolveAcpEnv(module, 'acp:dsh') }),
+          }), 'acp:dsh', true)
         : undefined;
       if (dshSpec) this.#specs.set('acp:dsh', dshSpec);
       const specs = [

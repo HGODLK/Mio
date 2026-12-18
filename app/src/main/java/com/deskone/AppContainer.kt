@@ -11,6 +11,7 @@ import com.deskone.data.workspace.WorkspaceRepository
 import com.deskone.engine.EngineHost
 import com.deskone.state.AgentChatController
 import com.deskone.state.OfficeController
+import com.deskone.state.ProviderController
 import com.deskone.state.SettingsController
 import com.deskone.state.ShellController
 import com.deskone.state.ThreadRepository
@@ -40,6 +41,7 @@ data class AppGraph(
     val browser: BrowserController,
     val engine: EngineHost,
     val toolchains: ToolchainController,
+    val providers: ProviderController,
 )
 
 /** 应用级依赖容器。所有持久化与网络控制器在这里一次性接线，UI 不直接创建全局状态。 */
@@ -89,6 +91,7 @@ class AppContainer(private val app: Application) {
                 val settingsController = SettingsController(app, preferences, engineHost, scope)
                 val agentController = AgentChatController(scope, threadRepository, engineHost);
                 val toolchainController = ToolchainController(app, engineHost, scope)
+                val providerController = ProviderController(app, scope, agentController, engineHost, secrets)
                 threadRepository.onProjectChanged = { project ->
                     workspaceController.setProject(project)
                     officeController.setProject(project)
@@ -111,6 +114,7 @@ class AppContainer(private val app: Application) {
                     browser = browserController,
                     engine = engineHost,
                     toolchains = toolchainController,
+                    providers = providerController,
                 )
                 _bootstrap.value = BootstrapState(ready = true)
                 agentController.initialize()

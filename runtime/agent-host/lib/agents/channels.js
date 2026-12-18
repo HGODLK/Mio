@@ -23,7 +23,8 @@ import {
 import { syncAcpChannelFiles } from './acp-env.js';
 
 const ONE_ROUTE_NATIVE = ['claude', 'codex', 'acp:agy'];
-const ACP_BOUND_BUILTIN = ['acp:gemini', 'acp:opencode', 'acp:qwen'];
+// DeskOne: DSH 以普通 ACP Agent 运行，也通过同一条绑定路径接收模型渠道。
+const ACP_BOUND_BUILTIN = ['acp:gemini', 'acp:opencode', 'acp:qwen', 'acp:dsh'];
 export const CHANNEL_TARGETS = [...ONE_ROUTE_NATIVE, 'acp:pi', ...ACP_BOUND_BUILTIN];
 
 // Native direct protocol each single-protocol agent speaks without the gateway.
@@ -806,12 +807,15 @@ export class ModelChannels {
   /** Creates a channel, or edits one and applies it again wherever it is used. */
   async save(raw, { targetIds = CHANNEL_TARGETS, ensureGateway } = {}) {
     const { key, fields } = fieldsOf(this.#module, raw);
+    const clearKey = raw.clearKey === true;
+    if (clearKey && key !== undefined) throw bad('clearKey and key cannot be used together');
     const store = this.#readStore();
     const { channels } = store;
     if (channels.some(channel => channel.id !== raw.channelId && channel.name.toLowerCase() === fields.name.toLowerCase())) {
       throw bad('another channel has this name');
     }
     if (raw.channelId === undefined) {
+      if (clearKey) throw bad('a new channel needs its key');
       if (key === undefined) throw bad('a new channel needs its key');
       const channel = { id: unique(this.#module.channelProfileSlug(fields.name), channels.map(each => each.id), '-'), ...fields };
       this.#storeKey(channel.id, key);
@@ -831,16 +835,22 @@ export class ModelChannels {
       ...(before.dsh === undefined ? {} : { dsh: before.dsh }),
     };
     if (key !== undefined) this.#storeKey(after.id, key);
+    // DeskOne: 编辑页允许显式删除密钥；上游的省略 key 仍表示“保留旧密钥”。
+    if (clearKey) {
+      this.#tokens.erase(this.#scopedRef(after.id));
+      this.#tokens.erase(this.#legacyRef(after.id));
+    }
     store.channels = channels.map(channel => (channel === before ? after : channel));
     this.#writeStore(store);
     const offers = await this.#offers([after]);
     const fits = fitsOf(after, offers, allTargets, natives.auth);
+    const effectiveKey = key ?? (clearKey ? undefined : oldKey);
     for (const backend of used) {
-      if (backend === 'acp:pi' || !fits.includes(backend)) {
+      if (backend === 'acp:pi' || !fits.includes(backend) || effectiveKey === undefined) {
         await this.#unapply(backend, before, oldKey, natives, store);
       }
-      if (fits.includes(backend)) {
-        await this.#apply(backend, after, key ?? oldKey, offers, this.#natives(store.bindings), store, { ensureGateway });
+      if (effectiveKey !== undefined && fits.includes(backend)) {
+        await this.#apply(backend, after, effectiveKey, offers, this.#natives(store.bindings), store, { ensureGateway });
       }
     }
     return this.#answer(after, targetIds);
