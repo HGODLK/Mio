@@ -449,7 +449,13 @@ data class AgentModelChannel(
             json.optJSONObject("uses")?.let { obj ->
                 obj.keys().forEach { key -> if (obj.optBoolean(key, false) || obj.isNull(key)) uses += key }
             }
-            json.optJSONArray("uses")?.let { array -> uses += array.objects().mapNotNull { it.str("backend") ?: it.str("id") } }
+            json.optJSONArray("uses")?.let { array ->
+                for (i in 0 until array.length()) {
+                    val direct = array.optString(i).takeIf { it.isNotEmpty() && !it.startsWith("{") }
+                    if (direct != null) uses += direct
+                    else uses += array.optJSONObject(i)?.let { it.str("backend") ?: it.str("id") }.orEmpty()
+                }
+            }
             return AgentModelChannel(
                 id = json.str("id").orEmpty(),
                 name = json.str("name") ?: json.str("id").orEmpty(),

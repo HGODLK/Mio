@@ -201,12 +201,13 @@ export function createAgentCommands(hub, {
     async 'channel-save'(message) {
       const {
         name, endpoints, models, key, piProvider,
-        note, modelSlots, authHeader, headers, extraEnv, transport, fallbackIds,
+        note, modelSlots, authHeader, headers, extraEnv, transport, fallbackIds, clearKey,
       } = message;
+      if (clearKey !== undefined && typeof clearKey !== 'boolean') throw bad('clearKey must be a boolean');
       return hub.saveChannel({
         channelId: channelIdOf(message, true),
         name, endpoints, models, key, piProvider,
-        note, modelSlots, authHeader, headers, extraEnv, transport, fallbackIds,
+        note, modelSlots, authHeader, headers, extraEnv, transport, fallbackIds, clearKey: clearKey === true,
       });
     },
     async 'channel-use'(message) {

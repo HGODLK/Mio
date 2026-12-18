@@ -216,7 +216,12 @@ fun ComposerPane(
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     pendingImages.forEach { item ->
                         Box(Modifier.size(60.dp)) {
-                            val bitmap = remember(item.id) { runCatching { BitmapFactory.decodeByteArray(Base64.decode(item.image.base64, Base64.NO_WRAP), 0, Base64.decode(item.image.base64, Base64.NO_WRAP).size).asImageBitmap() }.getOrNull() }
+                            val bitmap = remember(item.id) {
+                                runCatching {
+                                    val raw = Base64.decode(item.image.base64, Base64.NO_WRAP)
+                                    BitmapFactory.decodeByteArray(raw, 0, raw.size).asImageBitmap()
+                                }.getOrNull()
+                            }
                             if (bitmap != null) Image(bitmap = bitmap, contentDescription = item.image.name ?: "待发送图片", contentScale = ContentScale.Crop, modifier = Modifier.size(60.dp).clip(RoundedCornerShape(12.dp)))
                             Box(Modifier.align(Alignment.TopEnd).size(20.dp).clip(CircleShape).background(palette.highest).clickable {
                                 pendingImages.removeAll { it.id == item.id }; imageMessage = null

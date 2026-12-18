@@ -1,7 +1,21 @@
 # 第三方声明
 
-## dsh-go
+## dsh-go（ccch1mneyyy/dsh-go）
 
-DeskOne 的本地运行时、引擎补丁、桥接插件以及部分 Android 宿主代码来自 [ccch1mneyyy/dsh-go](https://github.com/ccch1mneyyy/dsh-go)，遵循 GNU Affero General Public License v3.0。DeskOne 是该项目的非官方二次开发版本，未使用上游名称、Logo 或吉祥物美术资产。
+DeskOne 是 [ccch1mneyyy/dsh-go](https://github.com/ccch1mneyyy/dsh-go) 的非官方二次开发版，遵循 GNU Affero General Public License v3.0，未使用上游官方名称、Logo 或吉祥物美术资产。
 
-上游固定提交：5f65097。
+上游固定提交：`5f65097`（`third_party/dsh-go` 仅作参考子模块保留，本仓库不改其中文件）。
+
+从上游复制或改写并保留 AGPL-3.0 许可的部分：
+
+- `runtime/agent-host/`：自 `runtime/agent-host/` 整目录复制，保留原 `LICENSE` 与版权头；DeskOne 增加了 `acp:dsh` 的按需 npm 安装、可绑定的 ACP 渠道与 `clearKey`。
+- `runtime/build-runtime.sh`、`runtime/lib/rtbuild.py`：由上游同名运行时构建脚本改写，删除 DSH、旧桥、pnpm 与补丁应用，保留 ELF/deb/rootfs/清单等通用工具；原脚本无显式版权头，许可随上游仓库及子模块内 LICENSE。
+- Android 端 `AgentChannel`、`AgentBackends`（含通道操作）、`AgentTranscript`、`RuntimeModels` 与部分运行时宿主辅助代码由上游 Dart/Kotlin 代码移植或改写；保留的文件头注明 `Modified for DeskOne: 从 dsh-go 5f65097 ...`。本轮删除的 DSH 专属 RPC/Mux/会话 follow/旧聊天控制器不再分发。
+
+## 运行时内其他组件
+
+- Ubuntu Base 24.04.5 与 Ubuntu 官方源软件包（含 Python、git、OpenSSH 等）：各自原有许可，版权声明随 rootfs 保留；打包的 `runtime/out/<abi>/assets/runtime/licenses/` 另存 DeskOne、agent-host、proot、talloc、libandroid-shmem 的许可/声明。
+- Node.js 24.22.3：MIT 及随发行版包含的第三方许可（位于 rootfs 的 `/opt/node/LICENSE`）。
+- Termux PRoot 5.1.107.105、libtalloc 2.5.0、libandroid-shmem 0.7：GPL/LGPL 等各自许可，见运行时许可目录。
+
+未预装 `@deepseek-ai/dsh`、`dsh-go-bridge`、pnpm 或补丁文件；DSH 仅在用户从设置手动下载时由 npm 安装到 rootfs。

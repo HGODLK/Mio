@@ -108,6 +108,7 @@ private fun agentStatus(info: AgentBackendInfo?, installing: Boolean, ready: Boo
 internal fun ToolchainRows(graph: AppGraph) {
     val palette = LocalDeskPalette.current
     val statuses by graph.toolchains.statuses.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(Unit) { graph.toolchains.refresh() }
     SettingsGroupTitle("按需工具链", Modifier.padding(top = 12.dp))
     SettingsCard {
         ToolchainCatalog.all.forEachIndexed { index, spec ->

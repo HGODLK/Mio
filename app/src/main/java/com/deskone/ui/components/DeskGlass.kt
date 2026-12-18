@@ -53,23 +53,23 @@ private object GlassBlurBudget {
     private var sequence = 0L
 
     fun register(token: Any, priority: Int) {
-        entries.removeAll { it.token === token }
+        entries.removeAll { it.token == token }
         entries.add(Entry(token, priority, ++sequence))
     }
 
-    fun unregister(token: Any) { entries.removeAll { it.token === token } }
+    fun unregister(token: Any) { entries.removeAll { it.token == token } }
 
     fun isActive(token: Any): Boolean {
-        if (entries.size <= 2) return entries.any { it.token === token }
+        if (entries.size <= 2) return entries.any { it.token == token }
         return entries.sortedWith(compareByDescending<Entry> { it.priority }.thenByDescending { it.sequence })
-            .take(2).any { it.token === token }
+            .take(2).any { it.token == token }
     }
 }
 
 @Composable
-private fun rememberBlurSlot(priority: Int): Boolean {
+private fun rememberBlurSlot(priority: Int, key: String? = null): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
-    val token = remember { Any() }
+    val token = remember(key) { key ?: Any() }
     DisposableEffect(token, priority) {
         GlassBlurBudget.register(token, priority)
         onDispose { GlassBlurBudget.unregister(token) }
@@ -151,7 +151,7 @@ private fun GlassAmbientBackdrop() {
 fun DialogBackdropBlur(radius: Dp = DeskGlassDefaults.BlurRadius) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
     // 系统的窗口后方模糊同样占一个名额；它比普通玻璃优先，打开弹窗时底下侧栏/输入框不再叠加实时模糊。
-    rememberBlurSlot(priority = 30)
+    rememberBlurSlot(priority = 30, key = "dialog-backdrop")
     val view = LocalView.current
     val density = LocalDensity.current
     SideEffect {

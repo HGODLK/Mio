@@ -6,6 +6,7 @@ import com.deskone.engine.runtime.ResetKeep
 import com.deskone.engine.runtime.RuntimeController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -68,6 +69,14 @@ class EngineHost(
             }
         }
         refresh()
+        // 启动/停止可能在子线程完成；定期对齐进程真实状态，避免一次过期事件把界面留在旧阶段。
+        scope.launch {
+            while (true) {
+                delay(700)
+                val snapshot = runCatching { withContext(Dispatchers.IO) { controller.status() } }.getOrNull()
+                if (snapshot != null) publish(snapshot)
+            }
+        }
     }
 
     fun refresh() {

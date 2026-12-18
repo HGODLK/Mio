@@ -1,70 +1,19 @@
 # 上游代码对应表
 
-上游仓库：`https://github.com/ccch1mneyyy/dsh-go`，固定在提交 `5f65097`（子模块 `third_party/dsh-go`）。
+上游：`https://github.com/ccch1mneyyy/dsh-go`，固定提交 `5f65097`；子模块 `third_party/dsh-go` 仅作参考，不再作为运行时构建输入，也不改其文件。旧 DSH 专属的 RPC、Mux、follow、会话 API、转录和旧聊天控制器在本轮已删除。
 
-| DeskOne 文件 | 上游路径 @5f65097 | 说明 |
-|---|---|---|
-| `third_party/dsh-go` | 上游仓库子模块 | 运行时脚本、补丁、桥与外部 Agent 原样沿用 |
-| `app/src/main/java/com/deskone/engine/runtime/AndroidBackgroundProtection.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/AndroidBackgroundProtection.kt` | 运行时宿主移植，按 DeskOne 包名与最小依赖适配 |
-| `app/src/main/java/com/deskone/engine/runtime/AndroidBackgroundResources.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/AndroidBackgroundResources.kt` | 运行时宿主移植，按 DeskOne 包名与最小依赖适配 |
-| `app/src/main/java/com/deskone/engine/runtime/AndroidGroupNames.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/AndroidGroupNames.kt` | 运行时宿主移植，按 DeskOne 包名与最小依赖适配 |
-| `app/src/main/java/com/deskone/engine/runtime/AppAuthGuest.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/AppAuthGuest.kt` | 运行时宿主移植，按 DeskOne 包名与最小依赖适配 |
-| `app/src/main/java/com/deskone/engine/runtime/AssetSeekableInputStream.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/AssetSeekableInputStream.kt` | 运行时宿主移植，按 DeskOne 包名与最小依赖适配 |
-| `app/src/main/java/com/deskone/engine/runtime/CrashClassifier.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/CrashClassifier.kt` | 运行时宿主移植，按 DeskOne 包名与最小依赖适配 |
-| `app/src/main/java/com/deskone/engine/runtime/DirectLaunch.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DirectLaunch.kt` | 运行时宿主移植，按 DeskOne 包名与最小依赖适配 |
-| `app/src/main/java/com/deskone/engine/runtime/DnsConfigLog.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DnsConfigLog.kt` | 运行时宿主移植，按 DeskOne 包名与最小依赖适配 |
-| `app/src/main/java/com/deskone/engine/runtime/DshProcess.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DshProcess.kt` | 运行时宿主移植，按 DeskOne 包名与最小依赖适配 |
-| `app/src/main/java/com/deskone/engine/runtime/DshService.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DshService.kt` | 运行时宿主移植，按 DeskOne 包名与最小依赖适配 |
-| `app/src/main/java/com/deskone/engine/runtime/EngineUpgrade.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/EngineUpgrade.kt` | 运行时宿主移植，按 DeskOne 包名与最小依赖适配 |
-| `app/src/main/java/com/deskone/engine/runtime/GuestSetup.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/GuestSetup.kt` | 运行时宿主移植，按 DeskOne 包名与最小依赖适配 |
-| `app/src/main/java/com/deskone/engine/runtime/InstallAlert.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/InstallAlert.kt` | 运行时宿主移植，按 DeskOne 包名与最小依赖适配 |
-| `app/src/main/java/com/deskone/engine/runtime/L2sMigration.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/L2sMigration.kt` | 运行时宿主移植，按 DeskOne 包名与最小依赖适配 |
-| `app/src/main/java/com/deskone/engine/runtime/LastKnownGood.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/LastKnownGood.kt` | 运行时宿主移植，按 DeskOne 包名与最小依赖适配 |
-| `app/src/main/java/com/deskone/engine/runtime/LaunchDiagnostics.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/LaunchDiagnostics.kt` | 运行时宿主移植，按 DeskOne 包名与最小依赖适配 |
-| `app/src/main/java/com/deskone/engine/runtime/LaunchStart.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/LaunchStart.kt` | 运行时宿主移植，按 DeskOne 包名与最小依赖适配 |
-| `app/src/main/java/com/deskone/engine/runtime/LogRedactor.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/LogRedactor.kt` | 运行时宿主移植，按 DeskOne 包名与最小依赖适配 |
-| `app/src/main/java/com/deskone/engine/runtime/NetworkAccess.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/NetworkAccess.kt` | 运行时宿主移植，按 DeskOne 包名与最小依赖适配 |
-| `app/src/main/java/com/deskone/engine/runtime/ParallelXZInputStream.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/ParallelXZInputStream.kt` | 运行时宿主移植，按 DeskOne 包名与最小依赖适配 |
-| `app/src/main/java/com/deskone/engine/runtime/PhoneStorage.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/PhoneStorage.kt` | 运行时宿主移植，按 DeskOne 包名与最小依赖适配 |
-| `app/src/main/java/com/deskone/engine/runtime/ProfilePatchMigration.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/ProfilePatchMigration.kt` | 运行时宿主移植，按 DeskOne 包名与最小依赖适配 |
-| `app/src/main/java/com/deskone/engine/runtime/ProotTempFiles.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/ProotTempFiles.kt` | 运行时宿主移植，按 DeskOne 包名与最小依赖适配 |
-| `app/src/main/java/com/deskone/engine/runtime/RuntimeController.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/RuntimeController.kt` | 运行时宿主移植，按 DeskOne 包名与最小依赖适配 |
-| `app/src/main/java/com/deskone/engine/runtime/RuntimeInstaller.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/RuntimeInstaller.kt` | 运行时宿主移植，按 DeskOne 包名与最小依赖适配 |
-| `app/src/main/java/com/deskone/engine/runtime/RuntimeLogs.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/RuntimeLogs.kt` | 运行时宿主移植，按 DeskOne 包名与最小依赖适配 |
-| `app/src/main/java/com/deskone/engine/runtime/RuntimeManifest.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/RuntimeManifest.kt` | 运行时宿主移植，按 DeskOne 包名与最小依赖适配 |
-| `app/src/main/java/com/deskone/engine/runtime/RuntimeProcessOwnership.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/RuntimeProcessOwnership.kt` | 运行时宿主移植，按 DeskOne 包名与最小依赖适配 |
-| `app/src/main/java/com/deskone/engine/runtime/RuntimeRecoveryGate.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/RuntimeRecoveryGate.kt` | 运行时宿主移植，按 DeskOne 包名与最小依赖适配 |
-| `app/src/main/java/com/deskone/engine/runtime/RuntimeServiceRecovery.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/RuntimeServiceRecovery.kt` | 运行时宿主移植，按 DeskOne 包名与最小依赖适配 |
-| `app/src/main/java/com/deskone/engine/runtime/RuntimeUpgradeCompatibility.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/RuntimeUpgradeCompatibility.kt` | 运行时宿主移植，按 DeskOne 包名与最小依赖适配 |
-| `app/src/main/java/com/deskone/engine/runtime/SafeMode.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/SafeMode.kt` | 运行时宿主移植，按 DeskOne 包名与最小依赖适配 |
-| `app/src/main/java/com/deskone/engine/runtime/StartupTimeline.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/StartupTimeline.kt` | 运行时宿主移植，按 DeskOne 包名与最小依赖适配 |
-| `app/src/main/java/com/deskone/engine/runtime/TarExtractor.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TarExtractor.kt` | 运行时宿主移植，按 DeskOne 包名与最小依赖适配 |
-| `app/src/main/java/com/deskone/engine/runtime/TawcrootLaunch.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcrootLaunch.kt` | 运行时宿主移植，按 DeskOne 包名与最小依赖适配 |
-| `app/src/main/java/com/deskone/engine/runtime/TawcrootLinks.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/TawcrootLinks.kt` | 运行时宿主移植，按 DeskOne 包名与最小依赖适配 |
-| `app/src/main/java/com/deskone/engine/runtime/VendorSettings.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/VendorSettings.kt` | 运行时宿主移植，按 DeskOne 包名与最小依赖适配 |
-| `app/src/main/java/com/deskone/engine/files/GuestFiles.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/files/GuestFiles.kt` | rootfs 路径解析 |
-| `app/src/main/java/com/deskone/engine/performance/DevicePerformance.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/performance/DevicePerformance.kt` | 设备性能策略 |
-| `app/src/main/java/com/deskone/engine/performance/PerformancePolicy.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/performance/PerformancePolicy.kt` | 设备性能策略 |
-| `app/src/main/java/com/deskone/engine/performance/PerformanceRules.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/performance/PerformanceRules.kt` | 设备性能策略 |
-| `app/src/main/java/com/deskone/engine/performance/ThermalPolicy.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/performance/ThermalPolicy.kt` | 设备性能策略 |
-| `app/src/main/java/com/deskone/engine/phone/PhoneControl.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt` | 仅保留永远关闭的空实现 |
-| `app/src/main/java/com/deskone/engine/phone/PhoneGuest.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneGuest.kt` | 不生成 overlay |
-| `app/src/main/java/com/deskone/engine/phone/PhoneNotificationMarker.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneNotificationMarker.kt` | 通知文字空适配 |
-| `app/src/main/java/com/deskone/engine/files/saf/RootMaintenanceActiveException.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/files/saf/SafShareState.kt` | 运行时状态读取所用的异常（从该文件拆出） |
-| `app/src/main/java/com/deskone/engine/files/saf/SafSharePrefs.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/files/saf/SafSharePrefs.kt` | 第一版不提供 SAF 文档共享，只保留最小状态接口 |
-| `app/src/main/java/com/deskone/engine/i18n/AppStrings.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/i18n/AppStrings.kt` | DeskOne 简体中文资源适配 |
+| DeskOne 文件/目录 | 上游来源 @5f65097 | 本轮处理 |
+| --- | --- | --- |
+| `runtime/agent-host/` | `runtime/agent-host/` | 整目录复制；补 `acp:dsh` 按需安装、ACP 渠道绑定、`clearKey`，保留原 AGPL 许可 |
+| `runtime/build-runtime.sh`、`runtime/lib/rtbuild.py` | `runtime/build-runtime.sh`、`runtime/lib/rtbuild.py` | 精简改写：Ubuntu Base/Node/Ubuntu 官方包/agent-host；去 DSH、桥、pnpm、补丁；支持 main+universe |
+| `dsh/DshConnection.kt`、`DshClient.kt` | 上游客户端鉴权与连接层 | 精简为 agent-host 的 Bearer HTTP/WebSocket，不生成 Origin |
+| `dsh/AgentChannel.kt`、`AgentBackends.kt` | `packages/dsh_client/lib/src/agent_backends_api.dart`、`agent_host_ops.dart` | 保留并补 `channel-models` 与通用 `channel-test` |
+| `dsh/AgentTranscript.kt`、`ToolPresentation.kt`、`AgentEventModels.kt` | `packages/dsh_client/lib/src/agent_transcript.dart`、`transcript.dart`、`tool_view.dart` | 外部 Agent 事件折叠与工具展示；旧 `DshTranscript` 已移除 |
+| `engine/runtime/AgentHostProcess.kt`、`AgentHostLaunch.kt`、`AgentHostEndpoint.kt` | `app/android/.../DshProcess.kt` 与 PRoot 启动模板 | 重写为只运行 `manifest.launch.argv`，host.json 优先并由 stdout 回落，Bearer 健康检查 200 才就绪 |
+| `engine/runtime/AgentHostService.kt`、`RuntimeController.kt`、`RuntimeManifest.kt` | 上游 Android 运行时宿主 | 精简为安装/启动/停止/诊断；`agentHostVersion` 优先并兼容旧 `dshVersion`；清理旧运行时不兼容清单 |
+| `engine/runtime/` 其余保留文件 | 上游 Android 宿主、解包与后台资源辅助 | 保留解包/升级基础与后台辅助；删除 DSH web overlay、手机控制 patch、direct/tawc 启动入口 |
+| `state/AgentChatController.kt` | `packages/dsh_client` 外部 Agent 控制器 | 唯一会话状态入口；增加模型/模式/effort、图片、手动登录轮询、安装进度 |
+| `state/ProviderModels.kt`、`ProviderController.kt`、`ui/settings/Provider*.kt` | 交互参考 `app/lib/ui/providers/` | DeskOne 原生 Compose 实现；不照搬样式，不保存明文 Key |
+| `ui/components/DeskGlass.kt` | 参考 MusicOne（HGODLK/musicss）Mio 毛玻璃参数 | 独立 Compose 组件、两层实时模糊预算、API 26–30 纯色退化 |
 
-## 客户端协议（Kotlin 重写）
-
-| DeskOne 文件 | 上游路径 @5f65097 | 说明 |
-|---|---|---|
-| `app/src/main/java/com/deskone/dsh/DshConnection.kt` | `packages/dsh_client/lib/src/connection.dart`、`packages/dsh_client/lib/src/carrier.dart` | 连接与鉴权：登录换 cookie、Host/Cookie 头、401 用当前 token 重登 |
-| `app/src/main/java/com/deskone/dsh/DshRpc.kt` | `packages/dsh_client/lib/src/rpc.dart`、`packages/dsh_client/lib/src/rpc_envelope.dart` | 一元 RPC 信封、rpcId 校验、错误映射 |
-| `app/src/main/java/com/deskone/dsh/DshMux.kt` | `packages/dsh_client/lib/src/mux.dart` | mux 流、`$events` ready 握手、重连退避与代次 |
-| `app/src/main/java/com/deskone/dsh/DshModels.kt` | `packages/dsh_client/lib/src/models.dart` | 会话日志事件、宿主事件、审批与提问模型 |
-| `app/src/main/java/com/deskone/dsh/DshSessionApi.kt` | `packages/dsh_client/lib/src/session_api.dart`、`packages/dsh_client/lib/src/providers_api.dart` | 会话、模型、凭据、工作区、提问 API |
-| `app/src/main/java/com/deskone/dsh/DshSessionFollower.kt` | `packages/dsh_client/lib/src/session_api.dart`（follow） | follow 快照优先、seq 去重、`session/page` 补洞 |
-| `app/src/main/java/com/deskone/dsh/DshTranscript.kt` | `packages/dsh_client/lib/src/transcript.dart` | 对话记录折叠与 DSH 工具名映射 |
-| `app/src/main/java/com/deskone/dsh/AgentBackends.kt` | `packages/dsh_client/lib/src/agent_backends_api.dart`、`packages/dsh_client/lib/src/agent_host_ops.dart` | 外部 Agent 的 HTTP 路由与模型 |
-| `app/src/main/java/com/deskone/dsh/AgentChannel.kt` | `packages/dsh_client/lib/src/agent_backends_api.dart`（AgentChannel） | 外部 Agent 通道：`{id, op}` 一对一回复与推送；不接蜂巢数组帧 |
-| `app/src/main/java/com/deskone/dsh/AgentTranscript.kt` | `packages/dsh_client/lib/src/agent_transcript.dart` | 外部 Agent 事件折叠与工具名统一 |
+上游版权归属与许可详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

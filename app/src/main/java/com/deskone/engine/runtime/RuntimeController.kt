@@ -98,7 +98,14 @@ class RuntimeController private constructor(private val app: Context) : AgentHos
         worker.execute {
             try {
                 if (!installer.isCurrent()) {
-                    installer.install(dropKept) { done, total -> emitProgress(done, total) }
+                    try {
+                        installer.install(dropKept) { done, total -> emitProgress(done, total) }
+                    } catch (blocked: RuntimeUpgradeBlocked) {
+                        // 第一轮打包的是 DSH 引擎运行时，身份与现在的独立 agent-host 不同。
+                        // 这是跨运行时迁移，不是同一底座的引擎升级：保留旧 /root/workspace 后重新解包。
+                        note("[deskone-host] incompatible legacy runtime (${blocked.message}); re-extracting clean runtime")
+                        reinstallIncompatibleRuntime()
+                    }
                 }
                 synchronized(this) { phase = Phase.INSTALLED; error = null }
                 emitStatus()
@@ -108,6 +115,27 @@ class RuntimeController private constructor(private val app: Context) : AgentHos
                 note("[deskone-host] install failed: ${e.message}")
                 emitStatus()
                 main.post { onDone(e) }
+            }
+        }
+    }
+
+    private fun reinstallIncompatibleRuntime() {
+        val base = installer.baseDir
+        val oldRoot = installer.rootfs
+        val legacyWorkspace = File(oldRoot, "root/workspace")
+        val preserved = File(app.filesDir, "runtime-legacy-workspace")
+        if (legacyWorkspace.isDirectory && !preserved.exists()) {
+            runCatching { legacyWorkspace.copyRecursively(preserved, overwrite = false) }
+        }
+        for (name in listOf("rootfs", "staging", "rootfs.version", "rootfs.old", "home.carry", "engine.upgrade", "engine.prepare", "engine.done")) {
+            File(base, name).deleteRecursively()
+        }
+        installer.install(dropKept = true) { done, total -> emitProgress(done, total) }
+        if (preserved.isDirectory && installer.rootfs.isDirectory) {
+            runCatching {
+                val target = File(installer.rootfs, "root/workspace")
+                preserved.copyRecursively(target, overwrite = false)
+                preserved.deleteRecursively()
             }
         }
     }

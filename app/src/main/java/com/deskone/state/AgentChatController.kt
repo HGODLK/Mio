@@ -156,6 +156,7 @@ class AgentChatController(
                 transcript.apply(push.events)
                 runtimes[threadId]?.turn = push.turn
                 updateThread(threadId, transcript)
+                if (push.turn == null && _activeThreadId.value == threadId) _activeThreadId.value = null
             }
             is AgentChannelPush.Closed -> {
                 val threadId = keyToThread.remove(push.key) ?: return

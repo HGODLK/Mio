@@ -1,6 +1,7 @@
 // The person's own DSH on this computer, when there is one: found, reused when it already runs, started
 // when asked, installed when asked. Its settings and keys are never touched: it is only run as
-// `dsh web --host 127.0.0.1 --port 0 --no-open`, like the app does over SSH (remote_bootstrap.dart).
+// DeskOne 副本保留这段可选的 DSH 管理器源码供独立主机接口使用，但运行时从不启动 DSH 网页进程；
+// 面向用户的 Agent 都经 ACP hub 启动。
 import { execFile, spawn } from 'node:child_process';
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -176,7 +177,7 @@ export function createDsh({ dataRoot, home = homedir(), env, startMs = 55_000 })
     return resolved?.env ?? process.env;
   }
 
-  /** Direct loopback login probe: `dsh web` accepts its launch token only on `GET /?token=...`, answering 302/303 + `dsh-auth-*` cookie. */
+  /** 回环登录探测：可选的 DSH 网页界面只接受 `GET /?token=...` 的启动凭据，返回 302/303 并设置 `dsh-auth-*` Cookie。 */
   const answers = ({ port, token }) => new Promise(resolve => {
     const req = httpRequest({
       host: '127.0.0.1',
@@ -217,7 +218,7 @@ export function createDsh({ dataRoot, home = homedir(), env, startMs = 55_000 })
     return promise;
   }
 
-  /** The `dsh web` this host started and is still there, or one the app started over SSH on this computer. */
+  /** 本主机启动且仍在运行的可选 DSH 网页进程，或其他客户端在本机启动的进程。 */
   async function running() {
     for (const [pidPath, log] of [[pidFile, logFile], [join(home, '.dsh-app-remote', 'web.pid'), join(home, '.dsh-app-remote', 'web.log')]]) {
       const pid = Number(await readFile(pidPath, 'utf8').catch(() => ''));

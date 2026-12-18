@@ -64,7 +64,7 @@ class AgentHostProcess(
                 stopper
             }
             stopThread?.join()
-            listener.onExit(this, code, expectedExit || stopping)
+            listener.onExit(this, code, expectedExit)
         }
         thread(name = "agent-host-ready", isDaemon = true) { awaitReady(p, hostJson) }
     }

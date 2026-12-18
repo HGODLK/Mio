@@ -56,7 +56,7 @@ object ToolchainCatalog {
 
     /** guest 内的只读探测脚本；用命令是否存在判断，用 dpkg Installed-Size 统计占用。 */
     fun probeScript(specs: List<ToolchainSpec> = all): String = buildString {
-        append("lc_all=C; export LC_ALL\n")
+        append("export LC_ALL=C\n")
         for (spec in specs) {
             val exe = spec.binary
             val patterns = spec.sizePatterns.joinToString(" ") { "'$it'" }
@@ -91,7 +91,7 @@ class ToolchainController(
         if (started) return
         started = true
         scope.launch {
-            engineHost.status.collect { status -> if (status.installedVersion != null) refresh() }
+            engineHost.status.collect { status -> if (status.installedVersion != null || status.ready) refresh() }
         }
     }
 
@@ -101,10 +101,10 @@ class ToolchainController(
             val output = runGuest(ToolchainCatalog.probeScript(), 30_000L).first
             val parsed = ToolchainCatalog.parseStatus(output)
             _statuses.update { current ->
-                current.mapValues { (id, value) ->
-                    val next = parsed[id]
-                    if (next != null && value.phase !in setOf(ToolchainPhase.INSTALLING, ToolchainPhase.REMOVING)) next else value
-                }.filterKeys { it in parsed }
+                parsed.mapValues { (id, next) ->
+                    val currentStatus = current[id]
+                    if (currentStatus != null && currentStatus.phase in setOf(ToolchainPhase.INSTALLING, ToolchainPhase.REMOVING)) currentStatus else next
+                }
             }
         }
     }

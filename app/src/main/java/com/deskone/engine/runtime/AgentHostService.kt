@@ -64,7 +64,6 @@ class AgentHostService : Service() {
         }
 
         fun end(context: Context) {
-            if (!running) return
             runCatching { context.startService(Intent(context, AgentHostService::class.java).setAction(ACTION_END)) }
             running = false
         }

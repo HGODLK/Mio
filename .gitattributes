@@ -1,0 +1,3 @@
+# 运行时脚本与主机源码在 Linux/Git Bash 直接执行，工作区统一 LF。
+runtime/*.sh text eol=lf
+runtime/agent-host/** text eol=lf
