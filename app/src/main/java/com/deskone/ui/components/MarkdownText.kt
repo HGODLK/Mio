@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.theme.MonoFamily
+import com.deskone.theme.DeskType
 
 private sealed interface MdBlock {
     data class Heading(val level: Int, val text: String) : MdBlock
@@ -54,14 +55,14 @@ fun MarkdownText(
         blocks.forEach { block ->
             when (block) {
                 is MdBlock.Heading -> Text(
-                    text = inlineMarkdown(block.text, palette.blue),
+                    text = inlineMarkdown(block.text, palette.accent),
                     color = baseColor,
-                    fontSize = when (block.level) { 1 -> 22.sp; 2 -> 18.sp; else -> 15.sp },
-                    lineHeight = when (block.level) { 1 -> 30.sp; 2 -> 26.sp; else -> 22.sp },
+                    fontSize = when (block.level) { 1 -> DeskType.headline; 2 -> DeskType.title; else -> DeskType.reading },
+                    lineHeight = when (block.level) { 1 -> 28.sp; 2 -> 24.sp; else -> 24.sp },
                     fontWeight = FontWeight.SemiBold,
                 )
                 is MdBlock.Paragraph -> Text(
-                    text = inlineMarkdown(block.text, palette.blue),
+                    text = inlineMarkdown(block.text, palette.accent),
                     color = baseColor,
                     fontSize = fontSize.sp,
                     lineHeight = (fontSize + 7).sp,
@@ -77,7 +78,7 @@ fun MarkdownText(
                                 modifier = Modifier.width(24.dp),
                             )
                             Text(
-                                text = inlineMarkdown(item, palette.blue),
+                                text = inlineMarkdown(item, palette.accent),
                                 color = baseColor,
                                 fontSize = fontSize.sp,
                                 lineHeight = (fontSize + 7).sp,
@@ -93,10 +94,10 @@ fun MarkdownText(
                         .background(palette.low)
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                 ) {
-                    Box(Modifier.width(3.dp).height(20.dp).background(palette.blue, RoundedCornerShape(2.dp)))
+                    Box(Modifier.width(3.dp).height(20.dp).background(palette.accent, RoundedCornerShape(2.dp)))
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        text = inlineMarkdown(block.text, palette.blue),
+                        text = inlineMarkdown(block.text, palette.accent),
                         color = palette.textSecondary,
                         fontSize = (fontSize - 1).sp,
                         lineHeight = (fontSize + 5).sp,
@@ -106,15 +107,15 @@ fun MarkdownText(
                 is MdBlock.Code -> Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .background(palette.lowest)
-                        .border(1.dp, palette.subtle, RoundedCornerShape(10.dp)),
+                        ,
                 ) {
                     if (block.language.isNotBlank()) {
                         Text(
                             text = block.language,
                             color = palette.textMuted,
-                            fontSize = 10.sp,
+                            fontSize = DeskType.caption,
                             fontFamily = MonoFamily,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                         )
@@ -124,8 +125,8 @@ fun MarkdownText(
                             text = block.text,
                             color = palette.textPrimary,
                             fontFamily = MonoFamily,
-                            fontSize = 12.sp,
-                            lineHeight = 19.sp,
+                            fontSize = DeskType.detail,
+                            lineHeight = 20.sp,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                         )
                     }
@@ -160,9 +161,9 @@ private fun MarkdownTable(rows: List<List<String>>, header: Color, border: Color
                                 .padding(horizontal = 10.dp, vertical = 7.dp),
                         ) {
                             Text(
-                                text = inlineMarkdown(row.getOrNull(column).orEmpty(), LocalDeskPalette.current.blue),
+                                text = inlineMarkdown(row.getOrNull(column).orEmpty(), LocalDeskPalette.current.accent),
                                 color = textColor,
-                                fontSize = 12.sp,
+                                fontSize = DeskType.detail,
                                 fontWeight = if (rowIndex == 0) FontWeight.SemiBold else FontWeight.Normal,
                             )
                         }

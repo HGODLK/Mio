@@ -2,7 +2,6 @@ package com.deskone.ui.chat
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -57,6 +56,7 @@ import com.deskone.motion.deskSpring
 import com.deskone.state.SettingsSection
 import com.deskone.theme.LocalDeskPalette
 import kotlin.math.roundToInt
+import com.deskone.theme.DeskType
 
 /** 双层叠片 Composer：上层上下文托盘进入对话后弹簧收起，下层为输入与模型控制。 */
 @Composable
@@ -85,7 +85,6 @@ fun ComposerPane(
                     .height(44.dp)
                     .clip(RoundedCornerShape(16.dp, 16.dp, 8.dp, 8.dp))
                     .background(palette.tray)
-                    .border(1.dp, palette.subtle, RoundedCornerShape(16.dp, 16.dp, 8.dp, 8.dp))
                     .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -102,15 +101,15 @@ fun ComposerPane(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                 shape = RoundedCornerShape(20.dp),
                 color = palette.composer,
-                border = androidx.compose.foundation.BorderStroke(1.dp, palette.subtle),
+                border = null,
                 shadowElevation = 10.dp,
             ) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
                     BasicTextField(
                         value = draft,
                         onValueChange = onDraftChange,
-                        textStyle = TextStyle(color = palette.textPrimary, fontSize = 13.5.sp, lineHeight = 20.sp),
-                        cursorBrush = SolidColor(palette.blue),
+                        textStyle = TextStyle(color = palette.textPrimary, fontSize = DeskType.body, lineHeight = 22.sp),
+                        cursorBrush = SolidColor(palette.accent),
                         maxLines = 6,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                         keyboardActions = KeyboardActions(onSend = {
@@ -120,7 +119,7 @@ fun ComposerPane(
                         decorationBox = { inner ->
                             Box {
                                 if (draft.isEmpty()) {
-                                    Text("和 DeskOne 一起工作", color = palette.textMuted, fontSize = 13.5.sp)
+                                    Text("和 DeskOne 一起工作", color = palette.textMuted, fontSize = DeskType.body)
                                 }
                                 inner()
                             }
@@ -157,7 +156,7 @@ fun ComposerPane(
                             Text(
                                 if (safetyGate) "写操作确认" else "自动执行",
                                 color = if (safetyGate) palette.approval else palette.textSecondary,
-                                fontSize = 10.5.sp,
+                                fontSize = DeskType.caption,
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 1,
                             )
@@ -194,11 +193,11 @@ private fun TrayChip(text: String, onClick: () -> Unit) {
     Text(
         text = text,
         color = palette.textSecondary,
-        fontSize = 10.5.sp,
+        fontSize = DeskType.caption,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier
-            .clip(RoundedCornerShape(7.dp))
+            .clip(RoundedCornerShape(8.dp))
             .background(palette.low)
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 4.dp),

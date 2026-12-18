@@ -46,6 +46,7 @@ import com.deskone.ui.components.DeskDivider
 import com.deskone.ui.components.DeskIconButton
 import com.deskone.ui.office.OfficeTabPane
 import com.deskone.ui.terminal.TerminalDrawer
+import com.deskone.theme.DeskType
 
 @Composable
 fun WorkbenchPane(
@@ -99,7 +100,7 @@ private fun WorkbenchTabBar(graph: AppGraph, active: WorkbenchTab) {
                         Text(
                             text = when (tab) { WorkbenchTab.BROWSER -> "🌐 浏览器"; WorkbenchTab.CODE -> "⌨ 代码"; WorkbenchTab.OFFICE -> "▤ Office" },
                             color = if (selected) palette.textPrimary else palette.textMuted,
-                            fontSize = 11.5.sp,
+                            fontSize = DeskType.detail,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                         )
                     }
@@ -111,7 +112,7 @@ private fun WorkbenchTabBar(graph: AppGraph, active: WorkbenchTab) {
                     .width(tabWidth)
                     .height(2.dp)
                     .graphicsLayer { translationX = indicator.value * tabWidthPx }
-                    .background(palette.blue),
+                    .background(palette.accent),
             )
         }
         DeskIconButton(

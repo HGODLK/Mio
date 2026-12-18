@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.sp
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.theme.MonoFamily
 import com.deskone.ui.components.DeskPill
+import com.deskone.theme.DeskType
 
 @Composable
 fun WelcomePane(
@@ -46,23 +47,23 @@ fun WelcomePane(
             Box(
                 modifier = Modifier
                     .size(58.dp)
-                    .clip(RoundedCornerShape(17.dp))
+                    .clip(RoundedCornerShape(16.dp))
                     .background(palette.container)
-                    .border(1.dp, palette.strong, RoundedCornerShape(17.dp)),
+                    .border(1.dp, palette.strong, RoundedCornerShape(16.dp)),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(">_", color = palette.blue, fontFamily = MonoFamily, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Text(">_", color = palette.accent, fontFamily = MonoFamily, fontSize = DeskType.display, fontWeight = FontWeight.Bold)
             }
             Spacer(Modifier.height(18.dp))
             Text(
                 text = buildAnnotatedString {
                     append("你想让我们在 ")
-                    withStyle(SpanStyle(color = palette.blue, textDecoration = TextDecoration.Underline)) { append(projectName) }
+                    withStyle(SpanStyle(color = palette.accent, textDecoration = TextDecoration.Underline)) { append(projectName) }
                     append(" 中构建什么？")
                 },
                 color = palette.textPrimary,
-                fontSize = 24.sp,
-                lineHeight = 34.sp,
+                fontSize = DeskType.display,
+                lineHeight = 32.sp,
                 fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center,
             )
@@ -70,7 +71,7 @@ fun WelcomePane(
             Text(
                 text = "真实流式对话 · 本地工作区读写 · 唯一 System WebView CDP",
                 color = palette.textMuted,
-                fontSize = 12.sp,
+                fontSize = DeskType.detail,
                 textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(18.dp))
@@ -92,7 +93,7 @@ fun WelcomePane(
             Text(
                 text = "写入文件前会触发 SafetyGate 权限审批；可在设置 → 模型渠道配置真实端点。",
                 color = palette.textMuted,
-                fontSize = 10.5.sp,
+                fontSize = DeskType.caption,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(horizontal = 24.dp),
             )

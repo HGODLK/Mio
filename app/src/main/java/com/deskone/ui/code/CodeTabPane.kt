@@ -1,7 +1,6 @@
 package com.deskone.ui.code
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -64,6 +63,7 @@ import com.deskone.ui.components.DeskIconButton
 import com.deskone.ui.components.DeskPill
 import com.deskone.ui.components.EmptyHint
 import kotlin.math.abs
+import com.deskone.theme.DeskType
 
 private enum class EditorMode { EDIT, DIFF }
 
@@ -78,18 +78,18 @@ fun CodeTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             DeskPill("⎇ ${state.git.branch}", background = palette.low, border = palette.subtle, color = palette.textSecondary)
-            Text("+${state.git.totalAdded}", color = palette.cdp, fontSize = 10.5.sp, fontFamily = MonoFamily)
-            Text("-${state.git.totalDeleted}", color = palette.danger, fontSize = 10.5.sp, fontFamily = MonoFamily)
-            if (state.loading) Text("刷新中…", color = palette.textMuted, fontSize = 10.5.sp)
+            Text("+${state.git.totalAdded}", color = palette.cdp, fontSize = DeskType.caption, fontFamily = MonoFamily)
+            Text("-${state.git.totalDeleted}", color = palette.danger, fontSize = DeskType.caption, fontFamily = MonoFamily)
+            if (state.loading) Text("刷新中…", color = palette.textMuted, fontSize = DeskType.caption)
             state.statusMessage?.let {
-                Text(it, color = palette.textSecondary, fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text(it, color = palette.textSecondary, fontSize = DeskType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             } ?: Spacer(Modifier.weight(1f))
             if (state.editorDirty) {
                 Text(
                     "未保存",
                     color = palette.claudeAccent,
-                    fontSize = 10.5.sp,
-                    modifier = Modifier.clip(RoundedCornerShape(7.dp)).background(palette.claudeAccent.copy(alpha = 0.15f)).padding(horizontal = 7.dp, vertical = 3.dp),
+                    fontSize = DeskType.caption,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(palette.claudeAccent.copy(alpha = 0.15f)).padding(horizontal = 7.dp, vertical = 3.dp),
                 )
             }
             DeskIconButton(Icons.Rounded.Refresh, "刷新工作区", { graph.workspace.refresh(true) }, size = 28.dp, iconSize = 15.dp)
@@ -97,11 +97,11 @@ fun CodeTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .background(if (state.editorDirty) palette.blue else palette.high)
+                        .background(if (state.editorDirty) palette.accent else palette.high)
                         .clickable(enabled = state.editorDirty) { graph.workspace.saveEditor() }
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                 ) {
-                    Text("保存", color = if (state.editorDirty) Color.White else palette.textMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Text("保存", color = if (state.editorDirty) palette.onAccent else palette.textMuted, fontSize = DeskType.caption, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -158,7 +158,7 @@ private fun FileTreePane(
         Text(
             "工作区文件",
             color = palette.textMuted,
-            fontSize = 10.sp,
+            fontSize = DeskType.caption,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
         )
@@ -197,7 +197,7 @@ private fun FileNodeRow(
             )
             androidx.compose.material3.Icon(Icons.Rounded.Folder, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(14.dp))
             Spacer(Modifier.width(5.dp))
-            Text(node.name, color = palette.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(node.name, color = palette.textSecondary, fontSize = DeskType.caption, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (!isCollapsed) node.children.forEach { FileNodeRow(it, depth + 1, collapsed, selectedPath, onSelect, onToggle) }
     } else {
@@ -206,7 +206,7 @@ private fun FileNodeRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 5.dp)
-                .clip(RoundedCornerShape(7.dp))
+                .clip(RoundedCornerShape(8.dp))
                 .background(if (selected) palette.high else Color.Transparent)
                 .clickable { onSelect(node.path) }
                 .padding(start = (pad.value - 5f + 18f).dp, end = 7.dp, top = 5.dp, bottom = 5.dp),
@@ -215,7 +215,7 @@ private fun FileNodeRow(
             Text(
                 node.name,
                 color = if (selected) palette.textPrimary else palette.textSecondary,
-                fontSize = 11.sp,
+                fontSize = DeskType.caption,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
@@ -243,10 +243,10 @@ private fun EditorPane(graph: AppGraph, modifier: Modifier = Modifier) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(path, color = palette.textPrimary, fontFamily = MonoFamily, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text(path, color = palette.textPrimary, fontFamily = MonoFamily, fontSize = DeskType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             state.selectedDiff?.let { diff ->
-                Text("+${diff.added}", color = palette.cdp, fontSize = 10.sp, fontFamily = MonoFamily)
-                Text("-${diff.deleted}", color = palette.danger, fontSize = 10.sp, fontFamily = MonoFamily)
+                Text("+${diff.added}", color = palette.cdp, fontSize = DeskType.caption, fontFamily = MonoFamily)
+                Text("-${diff.deleted}", color = palette.danger, fontSize = DeskType.caption, fontFamily = MonoFamily)
                 if (!diff.isBinary) {
                     ModeButton("编辑", mode == EditorMode.EDIT) { mode = EditorMode.EDIT }
                     ModeButton("差异", mode == EditorMode.DIFF) { mode = EditorMode.DIFF }
@@ -286,10 +286,10 @@ private fun ModeButton(label: String, selected: Boolean, onClick: () -> Unit) {
     val palette = LocalDeskPalette.current
     Text(
         label,
-        color = if (selected) palette.blue else palette.textMuted,
-        fontSize = 10.5.sp,
+        color = if (selected) palette.accent else palette.textMuted,
+        fontSize = DeskType.caption,
         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(if (selected) palette.blueSoft else Color.Transparent).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 4.dp),
+        modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(if (selected) palette.accentSoft else Color.Transparent).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 4.dp),
     )
 }
 
@@ -312,11 +312,11 @@ private fun FoldedCodePreview(
             if (visible.getOrElse(index) { true }) {
                 val changed = index in zeroChanged
                 Row(
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp)).background(if (changed) palette.diffAddBg else Color.Transparent).padding(vertical = 1.dp),
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(if (changed) palette.diffAddBg else Color.Transparent).padding(vertical = 1.dp),
                 ) {
-                    Text("${index + 1}", color = palette.textMuted, fontSize = 10.sp, fontFamily = MonoFamily, textAlign = TextAlign.End, modifier = Modifier.width(42.dp).padding(end = 8.dp))
+                    Text("${index + 1}", color = palette.textMuted, fontSize = DeskType.caption, fontFamily = MonoFamily, textAlign = TextAlign.End, modifier = Modifier.width(42.dp).padding(end = 8.dp))
                     Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-                        Text(lines[index], color = palette.textPrimary, fontSize = 11.5.sp, lineHeight = 18.sp, fontFamily = MonoFamily)
+                        Text(lines[index], color = palette.textPrimary, fontSize = DeskType.detail, lineHeight = 20.sp, fontFamily = MonoFamily)
                     }
                 }
                 index++
@@ -326,9 +326,9 @@ private fun FoldedCodePreview(
                 val hidden = (end - index).coerceAtLeast(1)
                 Text(
                     "⌃ 已折叠 $hidden 行未修改内容 · 点击展开完整编辑器",
-                    color = palette.blue,
-                    fontSize = 10.5.sp,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(7.dp)).background(palette.low).clickable(onClick = onExpand).padding(horizontal = 10.dp, vertical = 7.dp),
+                    color = palette.accent,
+                    fontSize = DeskType.caption,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(8.dp)).background(palette.low).clickable(onClick = onExpand).padding(horizontal = 10.dp, vertical = 7.dp),
                 )
                 index = end
             }
@@ -360,18 +360,18 @@ private fun DiffFullList(diff: FileDiff?, modifier: Modifier = Modifier) {
                 DiffLineType.CONTEXT -> palette.textMuted
             }
             Row(Modifier.fillMaxWidth().background(bg).padding(horizontal = 4.dp, vertical = 1.dp)) {
-                Text(line.oldLine?.toString().orEmpty(), color = palette.textMuted, fontSize = 9.5.sp, fontFamily = MonoFamily, textAlign = TextAlign.End, modifier = Modifier.width(34.dp))
-                Text(line.newLine?.toString().orEmpty(), color = palette.textMuted, fontSize = 9.5.sp, fontFamily = MonoFamily, textAlign = TextAlign.End, modifier = Modifier.width(34.dp))
+                Text(line.oldLine?.toString().orEmpty(), color = palette.textMuted, fontSize = DeskType.micro, fontFamily = MonoFamily, textAlign = TextAlign.End, modifier = Modifier.width(34.dp))
+                Text(line.newLine?.toString().orEmpty(), color = palette.textMuted, fontSize = DeskType.micro, fontFamily = MonoFamily, textAlign = TextAlign.End, modifier = Modifier.width(34.dp))
                 Text(
                     when (line.type) { DiffLineType.ADDED -> "+"; DiffLineType.DELETED -> "-"; else -> " " },
                     color = fg,
-                    fontSize = 11.sp,
+                    fontSize = DeskType.caption,
                     fontFamily = MonoFamily,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.width(16.dp).padding(start = 4.dp),
                 )
                 Box(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
-                    Text(line.text, color = if (line.type == DiffLineType.CONTEXT) palette.textSecondary else palette.textPrimary, fontSize = 11.sp, lineHeight = 17.sp, fontFamily = MonoFamily)
+                    Text(line.text, color = if (line.type == DiffLineType.CONTEXT) palette.textSecondary else palette.textPrimary, fontSize = DeskType.caption, lineHeight = 18.sp, fontFamily = MonoFamily)
                 }
             }
         }
@@ -386,7 +386,7 @@ private fun CodeTextField(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalDeskPalette.current
-    val transformation = remember(language, palette.blue, palette.textMuted, palette.claudeAccent, palette.cdp) {
+    val transformation = remember(language, palette.dshAccent, palette.textMuted, palette.claudeAccent, palette.cdp) {
         CodeSyntaxTransformation(language, palette)
     }
     val lineNumbers = remember(text) { (1..(text.count { it == '\n' } + 1)).joinToString("\n") }
@@ -395,7 +395,7 @@ private fun CodeTextField(
             Text(
                 lineNumbers,
                 color = palette.textMuted,
-                fontSize = 12.sp,
+                fontSize = DeskType.detail,
                 lineHeight = 20.sp,
                 fontFamily = MonoFamily,
                 textAlign = TextAlign.End,
@@ -404,8 +404,8 @@ private fun CodeTextField(
             BasicTextField(
                 value = text,
                 onValueChange = onTextChange,
-                textStyle = TextStyle(color = palette.textPrimary, fontSize = 12.5.sp, lineHeight = 20.sp, fontFamily = MonoFamily),
-                cursorBrush = SolidColor(palette.blue),
+                textStyle = TextStyle(color = palette.textPrimary, fontSize = DeskType.body, lineHeight = 20.sp, fontFamily = MonoFamily),
+                cursorBrush = SolidColor(palette.accent),
                 visualTransformation = transformation,
                 modifier = Modifier.widthIn(min = 700.dp),
             )
@@ -418,9 +418,9 @@ private data class StyleInterval(val start: Int, val end: Int, val style: SpanSt
 private class CodeSyntaxTransformation(private val language: String, palette: com.deskone.theme.DeskPalette) : VisualTransformation {
     private val comment = SpanStyle(color = palette.textMuted)
     private val stringStyle = SpanStyle(color = palette.cdp)
-    private val keyword = SpanStyle(color = palette.blue, fontWeight = FontWeight.SemiBold)
+    private val keyword = SpanStyle(color = palette.dshAccent, fontWeight = FontWeight.SemiBold)
     private val number = SpanStyle(color = palette.claudeAccent)
-    private val heading = SpanStyle(color = palette.blue, fontWeight = FontWeight.SemiBold)
+    private val heading = SpanStyle(color = palette.dshAccent, fontWeight = FontWeight.SemiBold)
 
     override fun filter(text: AnnotatedString): TransformedText {
         val raw = text.text

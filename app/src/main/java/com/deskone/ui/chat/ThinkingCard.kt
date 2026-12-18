@@ -7,7 +7,6 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,6 +42,7 @@ import com.deskone.theme.LocalDeskPalette
 import com.deskone.ui.components.SpringReveal
 import kotlinx.coroutines.delay
 import java.util.Locale
+import com.deskone.theme.DeskType
 
 @Composable
 fun ThinkingCard(message: ChatMessage) {
@@ -76,7 +76,7 @@ fun ThinkingCard(message: ChatMessage) {
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(palette.low)
-            .border(1.dp, palette.subtle, RoundedCornerShape(12.dp)),
+            ,
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(horizontal = 11.dp, vertical = 9.dp),
@@ -86,17 +86,17 @@ fun ThinkingCard(message: ChatMessage) {
                 modifier = Modifier
                     .size(8.dp)
                     .graphicsLayer { alpha = if (message.thinkingRunning) pulse else 0.9f }
-                    .background(if (message.thinkingRunning) palette.blue else palette.cdp, CircleShape),
+                    .background(if (message.thinkingRunning) palette.accent else palette.cdp, CircleShape),
             )
             Spacer(Modifier.width(8.dp))
             Text(
                 text = (if (message.thinkingRunning) "思考中" else "已完成思考") + " · " + String.format(Locale.US, "%.1fs", liveMs / 1000f),
                 color = palette.textSecondary,
-                fontSize = 12.sp,
+                fontSize = DeskType.detail,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier.weight(1f),
             )
-            Text(if (expanded) "收起" else "展开", color = palette.textMuted, fontSize = 10.5.sp)
+            Text(if (expanded) "收起" else "展开", color = palette.textMuted, fontSize = DeskType.caption)
             Icon(
                 Icons.Rounded.ExpandMore,
                 contentDescription = null,
@@ -109,8 +109,8 @@ fun ThinkingCard(message: ChatMessage) {
                 Text(
                     text = message.thinking.ifBlank { "正在生成思考过程…" },
                     color = palette.textSecondary,
-                    fontSize = 11.5.sp,
-                    lineHeight = 18.sp,
+                    fontSize = DeskType.detail,
+                    lineHeight = 20.sp,
                 )
             }
         }

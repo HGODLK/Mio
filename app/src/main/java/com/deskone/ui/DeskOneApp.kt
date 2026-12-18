@@ -5,7 +5,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -77,6 +76,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import com.deskone.theme.DeskType
 
 @Composable
 fun DeskOneApp(container: AppContainer) {
@@ -102,17 +102,17 @@ private fun LoadingScreen(error: String?, onRetry: () -> Unit) {
     Box(Modifier.fillMaxSize().background(palette.lowest), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
             if (error == null) {
-                CircularProgressIndicator(color = palette.blue, strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
-                Text("正在初始化 DeskOne 工作台…", color = palette.textSecondary, fontSize = 13.sp)
+                CircularProgressIndicator(color = palette.accent, strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
+                Text("正在初始化 DeskOne 工作台…", color = palette.textSecondary, fontSize = DeskType.body)
             } else {
-                Text("DeskOne 初始化失败", color = palette.danger, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                Text(error, color = palette.textSecondary, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 32.dp))
+                Text("DeskOne 初始化失败", color = palette.danger, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold)
+                Text(error, color = palette.textSecondary, fontSize = DeskType.detail, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 32.dp))
                 Text(
                     "重试",
-                    color = Color.White,
-                    fontSize = 12.sp,
+                    color = palette.onAccent,
+                    fontSize = DeskType.detail,
                     fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.clip(RoundedCornerShape(9.dp)).background(palette.blue).clickable(onClick = onRetry).padding(horizontal = 18.dp, vertical = 9.dp),
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(palette.accent).clickable(onClick = onRetry).padding(horizontal = 18.dp, vertical = 9.dp),
                 )
             }
         }
@@ -174,7 +174,7 @@ private fun DeskOneReady(graph: AppGraph, lightTheme: Boolean) {
                         border = androidx.compose.foundation.BorderStroke(1.dp, palette.strong),
                         shadowElevation = 14.dp,
                     ) {
-                        Text(toast.text, color = palette.textPrimary, fontSize = 11.5.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp))
+                        Text(toast.text, color = palette.textPrimary, fontSize = DeskType.detail, modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp))
                     }
                 }
             }
@@ -303,7 +303,7 @@ private fun SplitHandle(
                 .width(4.dp)
                 .height(42.dp)
                 .clip(RoundedCornerShape(99.dp))
-                .background(if (dragging) palette.blue else palette.strong),
+                .background(if (dragging) palette.accent else palette.strong),
         )
     }
 }

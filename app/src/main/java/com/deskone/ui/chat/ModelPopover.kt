@@ -2,7 +2,6 @@ package com.deskone.ui.chat
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,6 +46,7 @@ import com.deskone.theme.MonoFamily
 import com.deskone.ui.components.AnchoredPopup
 import com.deskone.ui.components.SpringAppear
 import androidx.compose.material3.Icon
+import com.deskone.theme.DeskType
 
 @Composable
 fun ModelPicker(graph: AppGraph) {
@@ -64,9 +64,8 @@ fun ModelPicker(graph: AppGraph) {
         Row(
             modifier = Modifier
                 .height(32.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(12.dp))
                 .background(palette.low)
-                .border(1.dp, palette.subtle, RoundedCornerShape(10.dp))
                 .clickable { expanded = true }
                 .padding(horizontal = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -74,16 +73,16 @@ fun ModelPicker(graph: AppGraph) {
             Text(
                 text = profile?.modelId ?: "未配置模型",
                 color = palette.textSecondary,
-                fontSize = 11.5.sp,
+                fontSize = DeskType.detail,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.width(132.dp),
             )
             Spacer(Modifier.width(6.dp))
             Box(
-                modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(palette.blueSoft).padding(horizontal = 6.dp, vertical = 2.dp),
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(palette.accentSoft).padding(horizontal = 6.dp, vertical = 2.dp),
             ) {
-                Text(effortTitle(effort), color = palette.blue, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                Text(effortTitle(effort), color = palette.accent, fontSize = DeskType.caption, fontWeight = FontWeight.SemiBold)
             }
         }
     }
@@ -126,13 +125,13 @@ private fun ModelPopoverCard(graph: AppGraph, onClose: () -> Unit) {
                     Text(
                         text = effortTitle(effort),
                         color = palette.textPrimary,
-                        fontSize = 28.sp,
+                        fontSize = DeskType.hero,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
                         text = effort,
-                        color = palette.blue,
-                        fontSize = 10.5.sp,
+                        color = palette.accent,
+                        fontSize = DeskType.caption,
                         fontFamily = MonoFamily,
                     )
                     Spacer(Modifier.height(8.dp))
@@ -140,9 +139,9 @@ private fun ModelPopoverCard(graph: AppGraph, onClose: () -> Unit) {
                         modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { page = 1 }.padding(horizontal = 8.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(profile.modelId, color = palette.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(profile.modelId, color = palette.textSecondary, fontSize = DeskType.detail, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Spacer(Modifier.width(5.dp))
-                        Text("›", color = palette.textMuted, fontSize = 17.sp)
+                        Text("›", color = palette.textMuted, fontSize = DeskType.title)
                     }
                     Spacer(Modifier.height(10.dp))
                     ReasoningSlider(
@@ -155,7 +154,7 @@ private fun ModelPopoverCard(graph: AppGraph, onClose: () -> Unit) {
                     Text(
                         text = "拖动蓝色胶囊调节思考强度 · ${profile.contextWindow / 1000}K 上下文",
                         color = palette.textMuted,
-                        fontSize = 10.sp,
+                        fontSize = DeskType.caption,
                     )
                 }
             } else if (page == 1) {
@@ -163,17 +162,17 @@ private fun ModelPopoverCard(graph: AppGraph, onClose: () -> Unit) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp)) {
                         Text(
                             "‹ 返回",
-                            color = palette.blue,
-                            fontSize = 12.sp,
-                            modifier = Modifier.clip(RoundedCornerShape(7.dp)).clickable { page = 0 }.padding(horizontal = 6.dp, vertical = 4.dp),
+                            color = palette.accent,
+                            fontSize = DeskType.detail,
+                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { page = 0 }.padding(horizontal = 6.dp, vertical = 4.dp),
                         )
                         Spacer(Modifier.width(5.dp))
-                        Text("选择模型", color = palette.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        Text("选择模型", color = palette.textPrimary, fontSize = DeskType.body, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                         Text(
                             "管理渠道",
                             color = palette.textMuted,
-                            fontSize = 10.5.sp,
-                            modifier = Modifier.clip(RoundedCornerShape(7.dp)).clickable {
+                            fontSize = DeskType.caption,
+                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
                                 graph.shell.openSettings(SettingsSection.MODEL)
                                 onClose()
                             }.padding(horizontal = 6.dp, vertical = 4.dp),
@@ -189,7 +188,7 @@ private fun ModelPopoverCard(graph: AppGraph, onClose: () -> Unit) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(12.dp))
                                     .background(if (active) palette.high else Color.Transparent)
                                     .clickable {
                                         graph.settings.selectModel(item.id)
@@ -199,15 +198,15 @@ private fun ModelPopoverCard(graph: AppGraph, onClose: () -> Unit) {
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(Modifier.weight(1f)) {
-                                    Text(item.modelId, color = palette.textPrimary, fontSize = 11.5.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("${item.provider.shortLabel} · ${item.name}", color = palette.textMuted, fontSize = 9.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(item.modelId, color = palette.textPrimary, fontSize = DeskType.detail, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${item.provider.shortLabel} · ${item.name}", color = palette.textMuted, fontSize = DeskType.micro, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
-                                if (active) Icon(Icons.Rounded.Check, contentDescription = "当前模型", tint = palette.blue, modifier = Modifier.width(16.dp))
+                                if (active) Icon(Icons.Rounded.Check, contentDescription = "当前模型", tint = palette.accent, modifier = Modifier.width(16.dp))
                             }
                         }
                     }
                     Spacer(Modifier.height(6.dp))
-                    Text("测试渠道与 Key 请在 设置 → 模型渠道 中录入", color = palette.textMuted, fontSize = 9.5.sp, modifier = Modifier.padding(horizontal = 5.dp))
+                    Text("测试渠道与 Key 请在 设置 → 模型渠道 中录入", color = palette.textMuted, fontSize = DeskType.micro, modifier = Modifier.padding(horizontal = 5.dp))
                 }
             }
         }

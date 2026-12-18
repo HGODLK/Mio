@@ -44,6 +44,7 @@ import com.deskone.motion.deskSpring
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.ui.components.MarkdownText
 import kotlinx.coroutines.launch
+import com.deskone.theme.DeskType
 
 @Composable
 fun ChatMessageList(
@@ -114,15 +115,15 @@ fun ChatMessageList(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     Surface(
                         color = palette.high,
-                        shape = RoundedCornerShape(18.dp, 18.dp, 6.dp, 18.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, palette.subtle),
+                        shape = RoundedCornerShape(16.dp, 16.dp, 8.dp, 16.dp),
+                        border = null,
                     ) {
                         SelectionContainer {
                             Text(
                                 text = message.content,
                                 color = palette.textPrimary,
-                                fontSize = 13.5.sp,
-                                lineHeight = 20.sp,
+                                fontSize = DeskType.body,
+                                lineHeight = 22.sp,
                                 modifier = Modifier.widthIn(max = 560.dp).padding(horizontal = 14.dp, vertical = 10.dp),
                             )
                         }
@@ -170,24 +171,24 @@ private fun AssistantMessage(graph: AppGraph, message: ChatMessage, onOpenCode: 
                 MarkdownText(source = message.content, modifier = Modifier.fillMaxWidth())
             }
         } else if (message.streaming && message.toolCalls.isEmpty() && !message.thinkingRunning) {
-            Text("正在等待模型响应…", color = palette.textMuted, fontSize = 12.sp)
+            Text("正在等待模型响应…", color = palette.textMuted, fontSize = DeskType.detail)
         }
         message.error?.let { error ->
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(11.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .background(palette.diffDelBg)
-                    .border(1.dp, palette.danger.copy(alpha = 0.5f), RoundedCornerShape(11.dp))
+                    .border(1.dp, palette.danger.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
                     .padding(horizontal = 12.dp, vertical = 10.dp),
             ) {
-                Text("请求失败", color = palette.danger, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text("请求失败", color = palette.danger, fontSize = DeskType.detail, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.padding(top = 2.dp))
-                Text(error, color = palette.textSecondary, fontSize = 11.5.sp, lineHeight = 17.sp)
+                Text(error, color = palette.textSecondary, fontSize = DeskType.detail, lineHeight = 20.sp)
             }
         }
         if (message.modelId.isNotBlank() && !message.streaming && message.error == null) {
-            Text(message.modelId, color = palette.textMuted.copy(alpha = 0.7f), fontSize = 9.5.sp)
+            Text(message.modelId, color = palette.textMuted.copy(alpha = 0.7f), fontSize = DeskType.micro)
         }
     }
 }

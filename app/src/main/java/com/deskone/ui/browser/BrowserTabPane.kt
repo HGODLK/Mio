@@ -57,6 +57,7 @@ import com.deskone.core.model.BrowserLoadState
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.theme.MonoFamily
 import com.deskone.ui.components.DeskIconButton
+import com.deskone.theme.DeskType
 
 @Composable
 fun BrowserTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
@@ -93,7 +94,7 @@ fun BrowserTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
                     Text(
                         tab.title.ifBlank { "新标签页" },
                         color = if (selected) palette.textPrimary else palette.textMuted,
-                        fontSize = 10.5.sp,
+                        fontSize = DeskType.caption,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.width(104.dp),
@@ -127,9 +128,8 @@ fun BrowserTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
                 modifier = Modifier
                     .weight(1f)
                     .height(32.dp)
-                    .clip(RoundedCornerShape(9.dp))
+                    .clip(RoundedCornerShape(8.dp))
                     .background(palette.low)
-                    .border(1.dp, palette.subtle, RoundedCornerShape(9.dp))
                     .padding(horizontal = 9.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
@@ -137,8 +137,8 @@ fun BrowserTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
                     value = address,
                     onValueChange = { address = it },
                     singleLine = true,
-                    textStyle = TextStyle(color = palette.textSecondary, fontSize = 11.sp, fontFamily = MonoFamily),
-                    cursorBrush = SolidColor(palette.blue),
+                    textStyle = TextStyle(color = palette.textSecondary, fontSize = DeskType.caption, fontFamily = MonoFamily),
+                    cursorBrush = SolidColor(palette.accent),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions(onGo = {
                         graph.browser.navigate(address)
@@ -168,7 +168,7 @@ fun BrowserTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
                         CircleShape,
                     ),
                 )
-                Text("CDP :9222", color = if (cdp.running) palette.cdp else palette.approval, fontSize = 10.sp, fontFamily = MonoFamily, fontWeight = FontWeight.Medium)
+                Text("CDP :9222", color = if (cdp.running) palette.cdp else palette.approval, fontSize = DeskType.caption, fontFamily = MonoFamily, fontWeight = FontWeight.Medium)
             }
         }
         Box(Modifier.fillMaxWidth().height(2.dp).background(palette.low)) {
@@ -180,7 +180,7 @@ fun BrowserTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
                         scaleX = state.progress.coerceIn(0f, 1f)
                         transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
                     }
-                    .background(if (state.loadState == BrowserLoadState.ERROR) palette.danger else palette.blue),
+                    .background(if (state.loadState == BrowserLoadState.ERROR) palette.danger else palette.accent),
             )
         }
         Box(Modifier.weight(1f).fillMaxWidth().background(Color(0xFF121314))) {
@@ -196,14 +196,14 @@ fun BrowserTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
             )
             if (state.loadState == BrowserLoadState.ERROR) {
                 Column(
-                    modifier = Modifier.align(Alignment.Center).clip(RoundedCornerShape(14.dp)).background(palette.container).border(1.dp, palette.danger.copy(alpha = 0.5f), RoundedCornerShape(14.dp)).padding(18.dp),
+                    modifier = Modifier.align(Alignment.Center).clip(RoundedCornerShape(12.dp)).background(palette.container).border(1.dp, palette.danger.copy(alpha = 0.5f), RoundedCornerShape(12.dp)).padding(18.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Text("页面加载失败", color = palette.danger, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text("页面加载失败", color = palette.danger, fontSize = DeskType.body, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(6.dp))
-                    Text(state.errorMessage ?: "未知网络错误", color = palette.textSecondary, fontSize = 11.5.sp)
+                    Text(state.errorMessage ?: "未知网络错误", color = palette.textSecondary, fontSize = DeskType.detail)
                     Spacer(Modifier.height(10.dp))
-                    Text("重试", color = palette.blue, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { graph.browser.reload() }.padding(horizontal = 12.dp, vertical = 6.dp))
+                    Text("重试", color = palette.accent, fontSize = DeskType.detail, fontWeight = FontWeight.SemiBold, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { graph.browser.reload() }.padding(horizontal = 12.dp, vertical = 6.dp))
                 }
             }
         }

@@ -30,7 +30,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -46,6 +45,7 @@ import com.deskone.theme.LocalDeskPalette
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import com.deskone.theme.DeskType
 
 /** 蓝色粗胶囊物理滑块：拖动实时跟手，松手用临界阻尼弹簧吸附到最近思考等级。 */
 @Composable
@@ -153,7 +153,7 @@ fun ReasoningSlider(
                 )
                 if (p > 0f) {
                     drawRoundRect(
-                        color = palette.blue,
+                        color = palette.accent,
                         topLeft = Offset(thumbRadius, top),
                         size = Size(usable * p, trackHeight),
                         cornerRadius = CornerRadius(trackHeight / 2f, trackHeight / 2f),
@@ -163,7 +163,7 @@ fun ReasoningSlider(
                     val x = thumbRadius + usable * (i.toFloat() / maxIndex)
                     val reached = i.toFloat() / maxIndex <= p + 0.01f
                     drawLine(
-                        color = if (reached) Color.White.copy(alpha = 0.85f) else palette.textMuted.copy(alpha = 0.55f),
+                        color = if (reached) palette.onAccent.copy(alpha = 0.85f) else palette.textMuted.copy(alpha = 0.55f),
                         start = Offset(x, size.height / 2f - 4.dp.toPx()),
                         end = Offset(x, size.height / 2f + 4.dp.toPx()),
                         strokeWidth = 1.5.dp.toPx(),
@@ -178,8 +178,8 @@ fun ReasoningSlider(
                         translationX = p * (trackWidthPx - thumbPx).coerceAtLeast(0f)
                     }
                     .clip(CircleShape)
-                    .background(Color.White)
-                    .border(3.dp, palette.blue, CircleShape),
+                    .background(palette.base)
+                    .border(3.dp, palette.accent, CircleShape),
             )
         }
         Spacer(Modifier.height(6.dp))
@@ -189,7 +189,7 @@ fun ReasoningSlider(
                 Text(
                     text = effortTitle(level),
                     color = if (index == targetIndex) palette.textPrimary else palette.textMuted,
-                    fontSize = 11.sp,
+                    fontSize = DeskType.caption,
                     fontWeight = if (index == targetIndex) FontWeight.SemiBold else FontWeight.Normal,
                     textAlign = if (index == 0) TextAlign.Start else if (index == safeLevels.lastIndex) TextAlign.End else TextAlign.Center,
                 )

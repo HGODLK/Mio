@@ -1,7 +1,6 @@
 package com.deskone.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +23,7 @@ import androidx.compose.ui.unit.sp
 import com.deskone.core.model.DiffLineType
 import com.deskone.core.model.FileDiff
 import com.deskone.theme.LocalDeskPalette
+import com.deskone.theme.DeskType
 
 @Composable
 fun CompactDiffPreview(
@@ -40,14 +40,13 @@ fun CompactDiffPreview(
                 .clip(RoundedCornerShape(8.dp))
                 .background(palette.low)
                 .padding(10.dp),
-        ) { Text("二进制文件变更", color = palette.textMuted, fontSize = 11.sp) }
+        ) { Text("二进制文件变更", color = palette.textMuted, fontSize = DeskType.caption) }
         return
     }
     Column(
         modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
-            .border(1.dp, palette.subtle, RoundedCornerShape(8.dp))
             .background(palette.lowest),
     ) {
         Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
@@ -69,7 +68,7 @@ fun CompactDiffPreview(
                         Text(
                             text = when (line.type) { DiffLineType.ADDED -> "+"; DiffLineType.DELETED -> "-"; else -> " " },
                             color = fg,
-                            fontSize = 11.sp,
+                            fontSize = DeskType.caption,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.width(14.dp),
@@ -77,8 +76,8 @@ fun CompactDiffPreview(
                         Text(
                             text = line.text,
                             color = if (line.type == DiffLineType.CONTEXT) palette.textSecondary else palette.textPrimary,
-                            fontSize = 11.sp,
-                            lineHeight = 17.sp,
+                            fontSize = DeskType.caption,
+                            lineHeight = 18.sp,
                             fontFamily = FontFamily.Monospace,
                             maxLines = 1,
                             overflow = TextOverflow.Clip,
@@ -89,7 +88,7 @@ fun CompactDiffPreview(
                     Text(
                         text = "… 另有 ${diff.lines.size - maxLines} 行差异",
                         color = palette.textMuted,
-                        fontSize = 10.5.sp,
+                        fontSize = DeskType.caption,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                     )
                 }
