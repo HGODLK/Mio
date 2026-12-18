@@ -1,0 +1,33 @@
+package com.deskone.state
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class EditorTabsTest {
+    @Test fun retainsDraftAndOriginalHashAcrossSwitches() {
+        val tabs = EditorTabs()
+        tabs.open("a")
+        tabs.edit("a", "local", "disk", "hash")
+        tabs.open("b")
+        assertFalse(tabs.close("a"))
+        assertEquals("b", tabs.current)
+        assertTrue(tabs.close("b"))
+        assertEquals("a", tabs.current)
+        assertEquals(EditorTabs.Draft("local", "disk", "hash"), tabs.draft("a"))
+        tabs.edit("a", "local", "local", "new")
+        assertTrue(tabs.close("a"))
+        assertNull(tabs.current)
+    }
+
+    @Test fun discardOnlyTouchesOneDocument() {
+        val tabs = EditorTabs()
+        listOf("a/x", "b/x").forEach {
+            tabs.open(it)
+            tabs.edit(it, "new", "old", "hash")
+        }
+        tabs.open("a/x")
+        tabs.discard("a/x")
+        assertEquals(listOf("a/x", "b/x"), tabs.openPaths)
+        assertEquals(setOf("b/x"), tabs.dirtyPaths)
+    }
+}

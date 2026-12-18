@@ -33,6 +33,9 @@ class WorkspaceController(
     private var projectGeneration = 0L
     private var documentGeneration = 0L
     private var loadedProjectId: String? = null
+    private val editors = mutableMapOf<String, EditorTabs>()
+    private val tabs get() = editors.getOrPut(_state.value.projectId) { EditorTabs() }
+    private val saves = mutableSetOf<Pair<String, String>>()
     private var lastDiskHash: String? = null
     private var fileJob: Job? = null
     private var directoryRequests = HashMap<String, Long>()
@@ -41,7 +44,7 @@ class WorkspaceController(
     fun currentProject(): Project? = currentProject
 
     fun setProject(project: Project) {
-        if (currentProject?.id == project.id && loadedProjectId == project.id) return
+        if (currentProject?.id == project.id && (loadedProjectId == project.id || _state.value.loading)) return
         currentProject = project
         val generation = ++projectGeneration
         documentGeneration++
@@ -56,14 +59,15 @@ class WorkspaceController(
             }
             if (generation != projectGeneration || currentProject?.id != project.id) return@launch
             loadedProjectId = project.id
-            _state.value = WorkspaceUiState(
+            _state.update { it.copy(
                 projectId = project.id,
                 projectName = project.name,
                 rootPath = runCatching { repository.root(project).absolutePath }.getOrDefault(""),
-                directoryChildren = mapOf("" to result.first),
+                directoryChildren = it.directoryChildren + ("" to result.first),
                 git = result.second,
                 loading = false,
-            )
+            ) }
+            if (_state.value.selectedPath == null) tabs.current?.let(::openFile)
         }
     }
 
@@ -94,7 +98,13 @@ class WorkspaceController(
         val projectGen = projectGeneration
         val generation = ++documentGeneration
         fileJob?.cancel()
-        _state.update { it.copy(selectedPath = path, statusMessage = null, editorExternalConflict = false) }
+        tabs.open(path)
+        lastDiskHash = null
+        _state.update { it.copy(
+            selectedPath = path, openPaths = tabs.openPaths, dirtyPaths = tabs.dirtyPaths,
+            editorText = "", editorOriginal = "", editorEditable = false, editorDirty = false,
+            selectedDiff = null, statusMessage = null, editorExternalConflict = false,
+        ) }
         fileJob = scope.launch {
             val snapshot = withContext(Dispatchers.IO) {
                 runCatching {
@@ -110,15 +120,17 @@ class WorkspaceController(
                 }
             }
             if (projectGen != projectGeneration || currentProject?.id != projectId || generation != documentGeneration || _state.value.selectedPath != path) return@launch
-            lastDiskHash = snapshot.hash
+            val draft = tabs.draft(path)
+            lastDiskHash = draft?.hash ?: snapshot.hash
             _state.update {
                 it.copy(
                     selectedPath = path,
-                    editorText = snapshot.text,
-                    editorOriginal = snapshot.text,
-                    editorEditable = snapshot.editable,
-                    editorDirty = false,
-                    editorExternalConflict = false,
+                    editorText = draft?.text ?: snapshot.text,
+                    editorOriginal = draft?.original ?: snapshot.text,
+                    editorEditable = snapshot.editable || draft != null,
+                    editorDirty = draft != null,
+                    dirtyPaths = tabs.dirtyPaths,
+                    editorExternalConflict = draft != null && draft.hash != snapshot.hash,
                     selectedDiff = snapshot.diff,
                     git = snapshot.git,
                     statusMessage = snapshot.error,
@@ -127,8 +139,30 @@ class WorkspaceController(
         }
     }
 
+    fun closeFile(path: String) {
+        if ((_state.value.projectId to path) in saves) return
+        val active = tabs.current == path
+        if (!tabs.close(path)) {
+            _state.update { it.copy(statusMessage = "请先保存未提交的编辑") }
+            return
+        }
+        _state.update { it.copy(openPaths = tabs.openPaths) }
+        if (!active) return
+        tabs.current?.let { openFile(it); return }
+        documentGeneration++
+        fileJob?.cancel()
+        lastDiskHash = null
+        _state.update { it.copy(
+            selectedPath = null, editorText = "", editorOriginal = "", selectedDiff = null,
+            editorDirty = false, editorExternalConflict = false, editorEditable = false,
+        ) }
+    }
+
     fun onEditorChange(text: String) {
-        _state.update { it.copy(editorText = text, editorDirty = text != it.editorOriginal) }
+        val state = _state.value
+        if (!state.editorEditable) return
+        tabs.edit(state.selectedPath ?: return, text, state.editorOriginal, lastDiskHash ?: return)
+        _state.update { it.copy(editorText = text, editorDirty = text != it.editorOriginal, dirtyPaths = tabs.dirtyPaths) }
     }
 
     fun saveEditor() {
@@ -142,31 +176,44 @@ class WorkspaceController(
             return
         }
         if (!snapshot.editorDirty) return
-        val expectedHash = lastDiskHash
+        val expectedHash = lastDiskHash ?: return
+        val editor = tabs
+        val saveKey = projectId to path
+        if (!saves.add(saveKey)) return
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val file = repository.safeFile(project, path)
                     if (!file.isFile) return@runCatching SaveResult(conflict = true, message = "文件已被删除，未写入")
                     val currentHash = repository.sha256(file)
-                    if (expectedHash != null && currentHash != expectedHash) {
+                    if (currentHash != expectedHash) {
                         return@runCatching SaveResult(conflict = true, message = "文件已被外部修改，未覆盖磁盘内容；请先重新加载或另存")
                     }
                     repository.writeText(project, path, snapshot.editorText)
                     val newHash = repository.sha256(file)
-                    val git = repository.changes(project)
+                    val git = runCatching { repository.changes(project) }.getOrNull()
                     SaveResult(
-                        git = git, diff = git.files.firstOrNull { it.path == path }?.diff,
+                        git = git, diff = git?.files?.firstOrNull { it.path == path }?.diff,
                         newHash = newHash, message = "已保存 $path",
                     )
                 }.getOrElse { error -> SaveResult(conflict = false, message = "保存失败：${error.message ?: "写入错误"}") }
             }
-            if (projectGen != projectGeneration || currentProject?.id != projectId || _state.value.selectedPath != path) return@launch
-            if (result.conflict) {
-                _state.update { it.copy(editorExternalConflict = true, statusMessage = result.message) }
+            saves.remove(saveKey)
+            val active = currentProject?.id == projectId && _state.value.selectedPath == path
+            if (result.newHash == null) {
+                if (active) _state.update { it.copy(editorExternalConflict = result.conflict, statusMessage = result.message) }
                 return@launch
             }
-            result.newHash?.let { lastDiskHash = it }
+            val text = if (active && _state.value.editorEditable) _state.value.editorText
+                else editor.draft(path)?.text ?: snapshot.editorOriginal
+            editor.edit(path, text, snapshot.editorText, result.newHash)
+            if (currentProject?.id == projectId) _state.update { it.copy(dirtyPaths = editor.dirtyPaths) }
+            if (!active) return@launch
+            if (projectGen != projectGeneration || !_state.value.editorEditable) {
+                openFile(path)
+                return@launch
+            }
+            lastDiskHash = result.newHash
             _state.update { state ->
                 state.copy(
                     git = result.git ?: state.git,
@@ -183,6 +230,8 @@ class WorkspaceController(
 
     fun reloadSelected() {
         val path = _state.value.selectedPath ?: return
+        if ((_state.value.projectId to path) in saves) return
+        tabs.discard(path)
         openFile(path)
     }
 
@@ -199,23 +248,26 @@ class WorkspaceController(
         val project = currentProject ?: return
         val projectId = project.id
         val projectGen = projectGeneration
+        val documentGen = documentGeneration
+        val before = _state.value
+        val baseline = lastDiskHash
         val refreshGen = ++directoryGeneration
         directoryRequests.clear()
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 val rootChildren = repository.listChildren(project)
                 val git = repository.changes(project)
-                val selected = _state.value.selectedPath
+                val selected = before.selectedPath
                 var diskText: String? = null
                 var diskHash: String? = null
                 var conflict = false
                 var deleted = false
-                if (selected != null && repository.isTextPath(selected)) {
+                if (selected != null && baseline != null && repository.isTextPath(selected)) {
                     val file = runCatching { repository.safeFile(project, selected) }.getOrNull()
                     if (file != null && file.isFile) {
                         diskHash = runCatching { repository.sha256(file) }.getOrNull()
-                        if (diskHash != lastDiskHash) {
-                            if (!_state.value.editorDirty) diskText = runCatching { repository.readText(project, selected) }.getOrNull()
+                        if (diskHash != baseline) {
+                            if (!before.editorDirty) diskText = runCatching { repository.readText(project, selected) }.getOrNull()
                             else conflict = true
                         }
                     } else if (file != null && !file.isFile) deleted = true
@@ -223,7 +275,11 @@ class WorkspaceController(
                 RefreshResult(rootChildren, git, diskText, diskHash, conflict, deleted, selected)
             }
             if (projectGen != projectGeneration || refreshGen != directoryGeneration || currentProject?.id != projectId) return@launch
-            if (result.diskHash != null && !result.conflict) lastDiskHash = result.diskHash
+            if (documentGeneration != documentGen || lastDiskHash != baseline || _state.value.editorText != before.editorText) {
+                _state.update { it.copy(directoryChildren = mapOf("" to result.rootChildren), treeVersion = it.treeVersion + 1, git = result.git) }
+                return@launch
+            }
+            if (result.diskText != null) lastDiskHash = result.diskHash
             _state.update { state ->
                 val message = when {
                     result.conflict -> "检测到外部修改，已保留编辑器中的未保存内容，未覆盖磁盘文件"
@@ -238,7 +294,7 @@ class WorkspaceController(
                     editorText = result.diskText ?: state.editorText,
                     editorOriginal = result.diskText ?: state.editorOriginal,
                     editorDirty = if (result.diskText != null) false else state.editorDirty,
-                    editorExternalConflict = result.conflict || state.editorExternalConflict && result.conflict,
+                    editorExternalConflict = result.conflict || result.deleted,
                     selectedDiff = state.selectedPath?.let { path -> result.git.files.firstOrNull { it.path == path }?.diff },
                     loading = false,
                     statusMessage = message,

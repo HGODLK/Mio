@@ -24,8 +24,6 @@ internal fun FileChooser(graph: AppGraph, dismiss: () -> Unit, insert: ((String)
                             graph.shell.showToast("工作区已切换，请重新选择")
                         } else if (insert != null) {
                             insert(path)
-                        } else if (graph.workspace.state.value.editorDirty) {
-                            graph.shell.showToast("编辑器有未保存的改动，请先保存")
                         } else {
                             openWorkspaceFile(graph, path)
                         }

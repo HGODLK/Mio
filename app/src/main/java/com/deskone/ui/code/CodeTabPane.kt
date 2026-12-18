@@ -142,6 +142,7 @@ fun CodeTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
             }
         }
         DeskDivider()
+        EditorTabStrip(graph, state)
         Row(Modifier.weight(1f).fillMaxWidth()) {
             FileTreePane(
                 directories = state.directoryChildren,

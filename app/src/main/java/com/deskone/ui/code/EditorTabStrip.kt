@@ -1,0 +1,61 @@
+package com.deskone.ui.code
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.deskone.AppGraph
+import com.deskone.core.model.WorkspaceUiState
+import com.deskone.motion.deskTween
+import com.deskone.theme.DeskType
+import com.deskone.theme.LocalDeskPalette
+import com.deskone.ui.components.DeskIconButton
+
+@Composable
+internal fun EditorTabStrip(graph: AppGraph, state: WorkspaceUiState) {
+    val palette = LocalDeskPalette.current
+    val list = rememberLazyListState()
+    LaunchedEffect(state.selectedPath) {
+        val index = state.openPaths.indexOf(state.selectedPath)
+        if (index >= 0 && list.layoutInfo.visibleItemsInfo.none {
+                it.index == index && it.offset >= 0 && it.offset + it.size <= list.layoutInfo.viewportEndOffset
+            }) list.animateScrollToItem(index)
+    }
+    Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        DeskIconButton(Icons.Rounded.Search, "快速打开 · Ctrl P", { graph.shell.setFiles(true) }, size = 28.dp, iconSize = 16.dp)
+        LazyRow(Modifier.weight(1f), state = list, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            items(state.openPaths, key = { it }) { path ->
+                val selected = state.selectedPath == path
+                val color by animateColorAsState(if (selected) palette.high else Color.Transparent, deskTween(160), label = "文件选中")
+                val dirty = path in state.dirtyPaths
+                Row(Modifier.animateItem().clip(RoundedCornerShape(9.dp)).background(color)
+                    .pointerHoverIcon(PointerIcon.Hand).clickable(enabled = !selected) { graph.workspace.openFile(path) }
+                    .padding(start = 9.dp, end = 2.dp).height(29.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val basename = path.substringAfterLast('/')
+                    val name = if (state.openPaths.count { it.substringAfterLast('/') == basename } > 1) path else basename
+                    Text(name, Modifier.widthIn(max = 180.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        fontSize = DeskType.caption, color = if (selected) palette.textPrimary else palette.textSecondary)
+                    if (dirty) Text("  ●  ", color = palette.approval, fontSize = DeskType.caption)
+                    else DeskIconButton(Icons.Rounded.Close, "关闭 $path", { graph.workspace.closeFile(path) }, size = 24.dp, iconSize = 13.dp)
+                }
+            }
+        }
+    }
+}

@@ -42,6 +42,23 @@ internal enum class DesktopCommand(val title: String, val key: Int, val shortcut
 
 internal fun AppGraph.handleShortcut(event: KeyEvent): Boolean {
     if (!event.hasModifiers(KeyEvent.META_CTRL_ON) || shell.state.value.settingsOpen || shell.state.value.commandsOpen || shell.state.value.filesOpen) return false
+    val shellState = shell.state.value
+    if (shellState.workbenchOpen && shellState.activeTab == WorkbenchTab.CODE &&
+        event.keyCode in listOf(KeyEvent.KEYCODE_S, KeyEvent.KEYCODE_W, KeyEvent.KEYCODE_TAB)
+    ) {
+        val editor = workspace.state.value
+        val path = editor.selectedPath ?: return false
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_S -> workspace.saveEditor()
+                KeyEvent.KEYCODE_W -> workspace.closeFile(path)
+                KeyEvent.KEYCODE_TAB -> if (editor.openPaths.size > 1) {
+                    workspace.openFile(editor.openPaths[(editor.openPaths.indexOf(path) + 1) % editor.openPaths.size])
+                }
+            }
+        }
+        return true
+    }
     val command = DesktopCommand.entries.firstOrNull { it.key == event.keyCode } ?: return false
     if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) command.run(this)
     return true

@@ -40,6 +40,8 @@ data class WorkspaceUiState(
     val treeVersion: Int = 0,
     val git: GitChangeSet = GitChangeSet(),
     val selectedPath: String? = null,
+    val openPaths: List<String> = emptyList(),
+    val dirtyPaths: Set<String> = emptySet(),
     val editorText: String = "",
     val editorOriginal: String = "",
     val editorDirty: Boolean = false,
