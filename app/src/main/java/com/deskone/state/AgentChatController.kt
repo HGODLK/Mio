@@ -1,5 +1,7 @@
 package com.deskone.state
 
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import com.deskone.core.model.AgentBackend
 import com.deskone.core.model.ChatMessage
 import com.deskone.core.model.ChatThread
@@ -87,6 +89,7 @@ class AgentChatController(
     private var activeToken: String? = null
     private var started = false
     private val transcripts = ConcurrentHashMap<String, AgentTranscript>()
+    private val opening = Mutex()
     private val runtimes = ConcurrentHashMap<String, Runtime>()
     private val keyToThread = ConcurrentHashMap<String, String>()
 
@@ -160,7 +163,7 @@ class AgentChatController(
             }
             is AgentChannelPush.Closed -> {
                 val threadId = keyToThread.remove(push.key) ?: return
-                runtimes[threadId]?.closedReason = push.reason
+                runtimes.remove(threadId)?.closedReason = push.reason
                 val transcript = transcripts.getOrPut(threadId) { AgentTranscript() }
                 transcript.applyEvent(JSONObject().put("type", "notice").put("level", "info").put("text", closedText(push.reason)))
                 updateThread(threadId, transcript)
@@ -268,14 +271,32 @@ class AgentChatController(
         }
     }
 
-    private suspend fun openOrAttach(opened: AgentChannel, thread: ChatThread): Runtime? {
-        return try {
-            val attachment = thread.remoteSessionId?.takeIf { it.isNotEmpty() }
-                ?.let { key -> attachOrResume(opened, thread, key) }
-                ?: opened.create(thread.backend.wire, threads.project(thread.projectId)?.guestPath)
+    private suspend fun openOrAttach(opened: AgentChannel, thread: ChatThread): Runtime? = opening.withLock {
+        runtimes[thread.id]?.let { return@withLock it }
+        suspend fun open() = thread.remoteSessionId?.takeIf { it.isNotEmpty() }
+            ?.let { key -> attachOrResume(opened, thread, key) }
+            ?: opened.create(thread.backend.wire, threads.project(thread.projectId)?.guestPath)
+        try {
+            val attachment = try {
+                open()
+            } catch (error: DshRemoteException) {
+                if (error.code != "agent-backends/too-many-sessions") throw error
+                // 仅释放本客户端空闲订阅，由主机决定能否回收，绝不关闭正在执行的会话。
+                val idle = opened.list().live.filter { it.status == "idle" && it.turn == null }
+                    .sortedBy { it.lastActive }.firstOrNull { session ->
+                        val id = keyToThread[session.key]
+                        id != null && id != thread.id && id != _activeThreadId.value &&
+                            runtimes[id]?.key == session.key && runtimes[id]?.turn == null
+                    } ?: throw error
+                opened.detach(idle.key)
+                keyToThread.remove(idle.key)?.let { runtimes.remove(it) }
+                open()
+            }
             register(thread, attachment)
         } catch (error: Throwable) {
-            failThread(thread.id, "打开 Agent 会话失败：${error.message ?: "未知错误"}")
+            val reason = if (error is DshRemoteException && error.code == "agent-backends/too-many-sessions")
+                "会话名额已满，请等待运行中的任务结束后重试" else error.message ?: "未知错误"
+            failThread(thread.id, "打开 Agent 会话失败：$reason")
             null
         }
     }

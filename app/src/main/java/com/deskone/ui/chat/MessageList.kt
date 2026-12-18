@@ -72,6 +72,7 @@ fun ChatMessageList(
     val scope = rememberCoroutineScope()
     val activeTurnIndex by remember(summary) {
         derivedStateOf {
+            if (!listState.canScrollForward) return@derivedStateOf summary.turns.lastOrNull()?.index ?: 0
             val firstVisible = listState.firstVisibleItemIndex
             summary.turns.lastOrNull { it.startMessageIndex <= firstVisible }?.index ?: 0
         }

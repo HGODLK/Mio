@@ -124,7 +124,7 @@ private fun SettingsNav(section: SettingsSection, onSelect: (SettingsSection) ->
             val selected = item == section
             Row(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp).heightIn(min = 44.dp).clip(RoundedCornerShape(14.dp))
-                    .background(if (selected) palette.high else Color.Transparent).clickable { onSelect(item) }.padding(horizontal = 12.dp),
+                    .background(androidx.compose.animation.animateColorAsState(if (selected) palette.high else Color.Transparent, com.deskone.motion.deskTween(220)).value).clickable { onSelect(item) }.padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Icon(
@@ -139,25 +139,32 @@ private fun SettingsNav(section: SettingsSection, onSelect: (SettingsSection) ->
 
 @Composable
 private fun SettingsContent(graph: AppGraph, section: SettingsSection, detail: SettingsDetail?, onDetail: (SettingsDetail?) -> Unit, onDismiss: (() -> Unit)?, modifier: Modifier) {
+    Box(modifier) { SettingsPages(graph, section, detail, onDetail, onDismiss) }
+}
+
+@Composable
+private fun SettingsPages(graph: AppGraph, section: SettingsSection, detail: SettingsDetail?, onDetail: (SettingsDetail?) -> Unit, onDismiss: (() -> Unit)?) {
     val palette = LocalDeskPalette.current
-    Column(modifier) {
-        Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 12.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (detail != null) { DeskIconButton(Icons.Rounded.KeyboardArrowLeft, "返回", { onDetail(null) }); Spacer(Modifier.width(4.dp)) } else Spacer(Modifier.width(12.dp))
-            Text(
-                text = when (detail) { null -> section.label; is SettingsDetail.Agent -> detail.backend.label; SettingsDetail.Runtime -> "运行引擎"; SettingsDetail.Providers -> "服务商" },
-                color = palette.textPrimary, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f),
-            )
-            if (onDismiss != null) DeskIconButton(Icons.Rounded.Close, "关闭设置", onDismiss)
-        }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            when (detail) {
-                is SettingsDetail.Agent -> AgentSettingsSection(graph, onlyBackend = detail.backend.wire)
-                SettingsDetail.Runtime -> RuntimeSettingsSection(graph)
-                SettingsDetail.Providers -> ProviderSettingsSection(graph)
-                null -> when (section) {
-                    SettingsSection.GENERAL -> GeneralSettingsSection(graph)
-                    SettingsSection.MODELS -> ModelsOverviewSection(graph, onDetail)
-                    SettingsSection.ABOUT -> AboutSettingsSection(onDiagnostics = { onDetail(SettingsDetail.Runtime) })
+    com.deskone.motion.DeskPage(section to detail, { it.first.ordinal * 2 + if (it.second == null) 0 else 1 }) { (section, detail) ->
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 12.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (detail != null) { DeskIconButton(Icons.Rounded.KeyboardArrowLeft, "返回", { onDetail(null) }); Spacer(Modifier.width(4.dp)) } else Spacer(Modifier.width(12.dp))
+                Text(
+                    text = when (detail) { null -> section.label; is SettingsDetail.Agent -> detail.backend.label; SettingsDetail.Runtime -> "运行引擎"; SettingsDetail.Providers -> "服务商" },
+                    color = palette.textPrimary, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f),
+                )
+                if (onDismiss != null) DeskIconButton(Icons.Rounded.Close, "关闭设置", onDismiss)
+            }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                when (detail) {
+                    is SettingsDetail.Agent -> AgentSettingsSection(graph, onlyBackend = detail.backend.wire)
+                    SettingsDetail.Runtime -> RuntimeSettingsSection(graph)
+                    SettingsDetail.Providers -> ProviderSettingsSection(graph)
+                    null -> when (section) {
+                        SettingsSection.GENERAL -> GeneralSettingsSection(graph)
+                        SettingsSection.MODELS -> ModelsOverviewSection(graph, onDetail)
+                        SettingsSection.ABOUT -> AboutSettingsSection(onDiagnostics = { onDetail(SettingsDetail.Runtime) })
+                    }
                 }
             }
         }

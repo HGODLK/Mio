@@ -80,7 +80,7 @@ fun DeskIconButton(
         modifier = modifier
             .size(size)
             .clip(RoundedCornerShape(8.dp))
-            .background(if (selected) palette.accentSoft else Color.Transparent)
+            .background(androidx.compose.animation.animateColorAsState(if (selected) palette.accentSoft else Color.Transparent, deskTween(210)).value)
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -180,22 +180,7 @@ fun SpringReveal(
     }
 }
 
-/** 弹层出现时的轻量缩放/透明过渡，不触发布局重组以外的绘制工作。 */
-@Composable
-fun SpringAppear(content: @Composable () -> Unit) {
-    val progress = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { progress.animateTo(1f, deskTween(220)) }
-    Box(
-        modifier = Modifier.graphicsLayer {
-            val p = progress.value
-            alpha = p
-            scaleX = 0.96f + 0.04f * p
-            scaleY = 0.96f + 0.04f * p
-            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 1f)
-        },
-    ) { content() }
-}
-
+/** 根据锚点和可用空间决定弹层方向。 */
 class DeskPopupPositionProvider(
     private val anchor: Rect,
     private val gapPx: Int,
@@ -228,7 +213,12 @@ fun AnchoredPopup(
     alignEnd: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    if (!expanded) return
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(expanded) {
+        progress.animateTo(if (expanded) 1f else 0f, deskTween(if (expanded) 310 else 180))
+    }
+    val mounted by remember { androidx.compose.runtime.derivedStateOf { progress.value > 0f } }
+    if (!expanded && !mounted) return
     val density = LocalDensity.current
     val gap = with(density) { 8.dp.roundToPx() }
     Popup(
@@ -236,7 +226,19 @@ fun AnchoredPopup(
         onDismissRequest = onDismiss,
         properties = PopupProperties(focusable = true, dismissOnBackPress = true, dismissOnClickOutside = true),
     ) {
-        SpringAppear { Box(modifier) { content() } }
+        val topAnchor = anchorBounds.center.y < with(density) {
+            androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp.toPx() / 2
+        }
+        Box(modifier.graphicsLayer {
+            val p = progress.value
+            alpha = p
+            scaleX = 0.94f + 0.06f * p
+            scaleY = scaleX
+            translationY = (if (topAnchor) -10.dp else 10.dp).toPx() * (1f - p)
+            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(
+                if (alignEnd) 1f else 0f, if (topAnchor) 0f else 1f,
+            )
+        }) { content() }
     }
 }
 

@@ -198,13 +198,17 @@ private fun DockedContent(graph: AppGraph, mode: DeskLayoutMode, workbenchVisibl
     val density = LocalDensity.current
     val splitterPx = with(density) { 8.dp.toPx() }
     var containerWidthPx by remember { mutableIntStateOf(0) }
+    val reveal = androidx.compose.animation.core.animateFloatAsState(
+        if (workbenchVisible) 1f else 0f, deskTween(if (workbenchVisible) 420 else 320), label = "工作台展开",
+    )
+    val mounted by remember { androidx.compose.runtime.derivedStateOf { reveal.value > 0f } }
     val availableWidth = (containerWidthPx - splitterPx).coerceAtLeast(1f)
 
     Layout(
         content = {
             ChatPane(graph, mode, Modifier.fillMaxSize())
             // 右侧面板按需组合：关闭时不创建、不测量。
-            if (workbenchVisible) {
+            if (workbenchVisible || mounted) {
                 SplitHandle(
                     currentRatio = { liveSplit },
                     onRatioChange = { liveSplit = it },
@@ -223,15 +227,16 @@ private fun DockedContent(graph: AppGraph, mode: DeskLayoutMode, workbenchVisibl
     ) { measurables, constraints ->
         val w = constraints.maxWidth
         val h = constraints.maxHeight
-        if (!workbenchVisible) {
+        if (measurables.size == 1) {
             val left = measurables[0].measure(Constraints.fixed(w, h))
             layout(w, h) { left.placeRelative(0, 0) }
         } else {
             val splitterWidth = splitterPx.roundToInt()
             val available = (w - splitterWidth).coerceAtLeast(0)
             val fraction = liveSplit.coerceIn(0.32f, 0.62f)
-            val leftWidth = (available * fraction).roundToInt().coerceIn(0, available)
-            val rightWidth = (available - leftWidth).coerceAtLeast(0)
+            // 保持工作台固定宽度，避免浏览器随展开进度反复排版。
+            val rightWidth = (available * (1f - fraction)).roundToInt()
+            val leftWidth = (w - (rightWidth + splitterWidth) * reveal.value).roundToInt().coerceIn(0, w)
             val left = measurables[0].measure(Constraints.fixed(leftWidth, h))
             val splitter = measurables[1].measure(Constraints.fixed(splitterWidth, h))
             val right = measurables[2].measure(Constraints.fixed(rightWidth, h))
@@ -307,8 +312,8 @@ private fun PhoneContent(graph: AppGraph, mode: DeskLayoutMode, workbenchOpen: B
         }
         AnimatedVisibility(
             visible = workbenchOpen,
-            enter = slideInHorizontally(deskTween(220)) { it } + fadeIn(deskTween(220)),
-            exit = slideOutHorizontally(deskTween(180)) { it } + fadeOut(deskTween(180)),
+            enter = slideInHorizontally(deskTween(420)) { it } + fadeIn(deskTween(220)),
+            exit = slideOutHorizontally(deskTween(320)) { it } + fadeOut(deskTween(180)),
             modifier = Modifier.align(Alignment.CenterEnd),
         ) {
             WorkbenchPane(

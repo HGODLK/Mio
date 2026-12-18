@@ -46,12 +46,14 @@ private sealed interface ProviderEditorTarget {
 @Composable
 internal fun ProviderSettingsSection(graph: AppGraph) {
     var target by remember { mutableStateOf<ProviderEditorTarget?>(null) }
-    when (val current = target) {
-        null -> ProviderList(graph, onAdd = { target = ProviderEditorTarget.New }, onEdit = { target = ProviderEditorTarget.Edit(it.id) })
-        ProviderEditorTarget.New -> ProviderEditor(graph, initial = com.deskone.state.ProviderDraft(), onBack = { target = null })
-        is ProviderEditorTarget.Edit -> {
-            val draft = graph.providers.draftFor(current.id)
-            if (draft == null) target = null else ProviderEditor(graph, initial = draft, onBack = { target = null })
+    com.deskone.motion.DeskPage(target, { if (it == null) 0 else 1 }) { current ->
+        when (current) {
+            null -> ProviderList(graph, onAdd = { target = ProviderEditorTarget.New }, onEdit = { target = ProviderEditorTarget.Edit(it.id) })
+            ProviderEditorTarget.New -> ProviderEditor(graph, initial = com.deskone.state.ProviderDraft(), onBack = { target = null })
+            is ProviderEditorTarget.Edit -> {
+                val draft = graph.providers.draftFor(current.id)
+                if (draft != null) ProviderEditor(graph, initial = draft, onBack = { target = null })
+            }
         }
     }
 }

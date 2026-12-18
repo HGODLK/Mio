@@ -57,10 +57,12 @@ fun WorkbenchPane(
         PanelTabBar(graph, active, terminalOpen = shell.terminalOpen)
         DeskDivider()
         Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
-            when (active) {
-                WorkbenchTab.CODE -> CodeTabPane(graph, Modifier.fillMaxSize())
-                WorkbenchTab.BROWSER -> BrowserTabPane(graph, Modifier.fillMaxSize())
-                WorkbenchTab.OFFICE -> OfficeTabPane(graph, Modifier.fillMaxSize())
+            com.deskone.motion.DeskPage(active, { it.ordinal }) { tab ->
+                when (tab) {
+                    WorkbenchTab.CODE -> CodeTabPane(graph, Modifier.fillMaxSize())
+                    WorkbenchTab.BROWSER -> BrowserTabPane(graph, Modifier.fillMaxSize())
+                    WorkbenchTab.OFFICE -> OfficeTabPane(graph, Modifier.fillMaxSize())
+                }
             }
         }
         if (shell.terminalOpen) {
