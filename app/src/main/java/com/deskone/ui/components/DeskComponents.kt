@@ -1,0 +1,269 @@
+package com.deskone.ui.components
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
+import com.deskone.motion.deskSpring
+import com.deskone.motion.deskTween
+import com.deskone.theme.LocalDeskPalette
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+@Composable
+fun DeskIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    enabled: Boolean = true,
+    size: Dp = 32.dp,
+    iconSize: Dp = 18.dp,
+) {
+    val palette = LocalDeskPalette.current
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(RoundedCornerShape(9.dp))
+            .background(if (selected) palette.blueSoft else Color.Transparent)
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = when {
+                !enabled -> palette.textMuted.copy(alpha = 0.45f)
+                selected -> palette.blue
+                else -> palette.textSecondary
+            },
+            modifier = Modifier.size(iconSize),
+        )
+    }
+}
+
+@Composable
+fun DeskPill(
+    text: String,
+    modifier: Modifier = Modifier,
+    color: Color = LocalDeskPalette.current.textSecondary,
+    background: Color = LocalDeskPalette.current.container,
+    border: Color = Color.Transparent,
+    onClick: (() -> Unit)? = null,
+    maxLines: Int = 1,
+) {
+    val base = modifier
+        .clip(RoundedCornerShape(8.dp))
+        .background(background)
+        .then(if (border != Color.Transparent) Modifier.border(1.dp, border, RoundedCornerShape(8.dp)) else Modifier)
+        .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+        .padding(horizontal = 9.dp, vertical = 4.dp)
+    Text(
+        text = text,
+        color = color,
+        fontSize = 11.sp,
+        lineHeight = 15.sp,
+        fontWeight = FontWeight.Medium,
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
+        modifier = base,
+    )
+}
+
+@Composable
+fun DeskCard(
+    modifier: Modifier = Modifier,
+    color: Color = LocalDeskPalette.current.container,
+    borderColor: Color = LocalDeskPalette.current.subtle,
+    corner: Dp = 16.dp,
+    content: @Composable () -> Unit,
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(corner),
+        color = color,
+        border = BorderStroke(1.dp, borderColor),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        content = content,
+    )
+}
+
+/** 可在任意时刻被打断的临界阻尼高度折叠，位移和透明度只在 graphicsLayer 读帧。 */
+@Composable
+fun SpringReveal(
+    visible: Boolean,
+    modifier: Modifier = Modifier,
+    stiffness: Float = 280f,
+    content: @Composable () -> Unit,
+) {
+    val progress = remember { Animatable(if (visible) 1f else 0f) }
+    LaunchedEffect(visible) {
+        val velocity = progress.velocity
+        progress.animateTo(
+            targetValue = if (visible) 1f else 0f,
+            animationSpec = deskSpring(stiffness),
+            initialVelocity = velocity,
+        )
+    }
+    Layout(
+        content = {
+            Box(
+                modifier = Modifier.graphicsLayer {
+                    val p = progress.value.coerceIn(0f, 1f)
+                    alpha = p
+                    translationY = -(1f - p) * 18.dp.toPx()
+                },
+            ) { content() }
+        },
+        modifier = modifier.clipToBounds(),
+    ) { measurables, constraints ->
+        val placeable = measurables.first().measure(constraints.copy(minHeight = 0))
+        val height = (placeable.height * progress.value.coerceIn(0f, 1f)).roundToInt()
+        layout(placeable.width, height) {
+            placeable.placeRelative(0, 0)
+        }
+    }
+}
+
+/** 弹层出现时的轻量缩放/透明过渡，不触发布局重组以外的绘制工作。 */
+@Composable
+fun SpringAppear(content: @Composable () -> Unit) {
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { progress.animateTo(1f, deskTween(220)) }
+    Box(
+        modifier = Modifier.graphicsLayer {
+            val p = progress.value
+            alpha = p
+            scaleX = 0.96f + 0.04f * p
+            scaleY = 0.96f + 0.04f * p
+            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 1f)
+        },
+    ) { content() }
+}
+
+class DeskPopupPositionProvider(
+    private val anchor: Rect,
+    private val gapPx: Int,
+    private val alignEnd: Boolean = true,
+) : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset {
+        val x = if (alignEnd) anchor.right.roundToInt() - popupContentSize.width else anchor.left.roundToInt()
+        val clampedX = x.coerceIn(8, (windowSize.width - popupContentSize.width - 8).coerceAtLeast(8))
+        var y = anchor.bottom.roundToInt() + gapPx
+        if (y + popupContentSize.height > windowSize.height - 8) {
+            y = anchor.top.roundToInt() - gapPx - popupContentSize.height
+        }
+        val clampedY = y.coerceIn(8, (windowSize.height - popupContentSize.height - 8).coerceAtLeast(8))
+        return IntOffset(clampedX, clampedY)
+    }
+}
+
+/** 暴露锚点坐标的弹层，供模型滑块卡与 Git 变更树共用。 */
+@Composable
+fun AnchoredPopup(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    anchorBounds: Rect,
+    modifier: Modifier = Modifier,
+    alignEnd: Boolean = true,
+    content: @Composable () -> Unit,
+) {
+    if (!expanded) return
+    val density = LocalDensity.current
+    val gap = with(density) { 8.dp.roundToPx() }
+    Popup(
+        popupPositionProvider = DeskPopupPositionProvider(anchorBounds, gap, alignEnd),
+        onDismissRequest = onDismiss,
+        properties = PopupProperties(focusable = true, dismissOnBackPress = true, dismissOnClickOutside = true),
+    ) {
+        SpringAppear { Box(modifier) { content() } }
+    }
+}
+
+@Composable
+fun BoundsReporter(onBounds: (Rect) -> Unit): Modifier =
+    Modifier.onGloballyPositioned { onBounds(it.boundsInWindow()) }
+
+@Composable
+fun DeskDivider(modifier: Modifier = Modifier, color: Color = LocalDeskPalette.current.subtle) {
+    Box(modifier.fillMaxWidth().height(1.dp).background(color))
+}
+
+@Composable
+fun LabelValue(label: String, value: String, modifier: Modifier = Modifier) {
+    val palette = LocalDeskPalette.current
+    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = palette.textMuted, fontSize = 11.sp)
+        Spacer(Modifier.width(8.dp))
+        Text(value, color = palette.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+fun EmptyHint(text: String, modifier: Modifier = Modifier) {
+    val palette = LocalDeskPalette.current
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Text(text, color = palette.textMuted, fontSize = 12.sp)
+    }
+}

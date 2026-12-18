@@ -1,0 +1,193 @@
+package com.deskone.ui.chat
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.deskone.AppGraph
+import com.deskone.core.model.ChatMessage
+import com.deskone.core.model.ChatThread
+import com.deskone.core.model.MessageRole
+import com.deskone.core.model.TurnStatsCalculator
+import com.deskone.motion.deskSpring
+import com.deskone.theme.LocalDeskPalette
+import com.deskone.ui.components.MarkdownText
+import kotlinx.coroutines.launch
+
+@Composable
+fun ChatMessageList(
+    graph: AppGraph,
+    thread: ChatThread,
+    onOpenCode: (String) -> Unit,
+) {
+    val palette = LocalDeskPalette.current
+    val listState = rememberLazyListState()
+    val messages = thread.messages
+    val last = messages.lastOrNull()
+    val followAnim = remember { Animatable(0f) }
+    var appliedScroll by remember { mutableFloatStateOf(0f) }
+    val summary = remember(messages) { TurnStatsCalculator.summarize(messages) }
+    val scope = rememberCoroutineScope()
+    val activeTurnIndex by remember(summary) {
+        derivedStateOf {
+            val firstVisible = listState.firstVisibleItemIndex
+            summary.turns.lastOrNull { it.startMessageIndex <= firstVisible }?.index ?: 0
+        }
+    }
+
+    // 流式更新时用临界阻尼弹簧追底；新块到达会打断旧动画，并从当前速度继续。
+    LaunchedEffect(last?.id, last?.content, last?.thinking, last?.toolCalls?.size, last?.safetyGate?.status, messages.size) {
+        if (messages.isEmpty()) return@LaunchedEffect
+        suspend fun followTo(target: Float) {
+            if (target <= 0f) return
+            followAnim.animateTo(
+                targetValue = target,
+                animationSpec = deskSpring(210f),
+                initialVelocity = followAnim.velocity,
+            ) {
+                val delta = value - appliedScroll
+                if (delta != 0f) {
+                    listState.dispatchRawDelta(delta)
+                    appliedScroll = value
+                }
+            }
+        }
+        val lastIndex = messages.lastIndex
+        val info = listState.layoutInfo
+        val lastVisible = info.visibleItemsInfo.lastOrNull()
+        if (lastVisible?.index == lastIndex) {
+            val remaining = (lastVisible.offset + lastVisible.size - info.viewportEndOffset).coerceAtLeast(0)
+            followTo(remaining.toFloat())
+        } else {
+            listState.animateScrollToItem(lastIndex)
+            followAnim.snapTo(0f)
+            appliedScroll = 0f
+            val refreshed = listState.layoutInfo
+            val visible = refreshed.visibleItemsInfo.lastOrNull()
+            if (visible?.index == lastIndex) {
+                val remaining = (visible.offset + visible.size - refreshed.viewportEndOffset).coerceAtLeast(0)
+                followTo(remaining.toFloat())
+            }
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 12.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+        items(messages, key = { it.id }) { message ->
+            if (message.role == MessageRole.USER) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    Surface(
+                        color = palette.high,
+                        shape = RoundedCornerShape(18.dp, 18.dp, 6.dp, 18.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, palette.subtle),
+                    ) {
+                        SelectionContainer {
+                            Text(
+                                text = message.content,
+                                color = palette.textPrimary,
+                                fontSize = 13.5.sp,
+                                lineHeight = 20.sp,
+                                modifier = Modifier.widthIn(max = 560.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+                            )
+                        }
+                    }
+                }
+            } else {
+                AssistantMessage(graph, message, onOpenCode)
+            }
+        }
+        }
+        TurnStatsRail(
+            summary = summary,
+            activeTurnIndex = activeTurnIndex,
+            onSelectTurn = { turn ->
+                scope.launch {
+                    listState.animateScrollToItem(turn.startMessageIndex)
+                    followAnim.snapTo(0f)
+                    appliedScroll = 0f
+                }
+            },
+            modifier = Modifier.align(Alignment.CenterStart).padding(start = 2.dp, top = 4.dp, bottom = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun AssistantMessage(graph: AppGraph, message: ChatMessage, onOpenCode: (String) -> Unit) {
+    val palette = LocalDeskPalette.current
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        if (message.thinking.isNotEmpty() || message.thinkingRunning) ThinkingCard(message)
+        if (message.toolCalls.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                message.toolCalls.forEach { tool -> ToolCallCard(tool = tool, onOpenCode = onOpenCode) }
+            }
+        }
+        message.safetyGate?.let { gate ->
+            SafetyGateCard(
+                gate = gate,
+                onApprove = { graph.chat.approveGate(gate.id) },
+                onDeny = { graph.chat.denyGate(gate.id) },
+            )
+        }
+        if (message.content.isNotBlank()) {
+            SelectionContainer {
+                MarkdownText(source = message.content, modifier = Modifier.fillMaxWidth())
+            }
+        } else if (message.streaming && message.toolCalls.isEmpty() && !message.thinkingRunning) {
+            Text("正在等待模型响应…", color = palette.textMuted, fontSize = 12.sp)
+        }
+        message.error?.let { error ->
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(palette.diffDelBg)
+                    .border(1.dp, palette.danger.copy(alpha = 0.5f), RoundedCornerShape(11.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                Text("请求失败", color = palette.danger, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.padding(top = 2.dp))
+                Text(error, color = palette.textSecondary, fontSize = 11.5.sp, lineHeight = 17.sp)
+            }
+        }
+        if (message.modelId.isNotBlank() && !message.streaming && message.error == null) {
+            Text(message.modelId, color = palette.textMuted.copy(alpha = 0.7f), fontSize = 9.5.sp)
+        }
+    }
+}

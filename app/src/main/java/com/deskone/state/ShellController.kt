@@ -1,0 +1,77 @@
+package com.deskone.state
+
+import com.deskone.core.model.AppToast
+import com.deskone.core.model.DeskLayoutMode
+import com.deskone.core.model.DeskRatio
+import com.deskone.core.storage.AppPreferences
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+enum class WorkbenchTab(val label: String) { BROWSER("浏览器"), CODE("代码"), OFFICE("Office") }
+enum class SettingsSection(val label: String) { MODEL("模型渠道"), RUNTIME("运行引擎"), SECURITY("安全与外观"), ABOUT("关于") }
+
+data class ShellUiState(
+    val layoutRatio: DeskRatio? = null,
+    val sidebarOpen: Boolean = true,
+    val workbenchOpen: Boolean = false,
+    val activeTab: WorkbenchTab = WorkbenchTab.BROWSER,
+    val terminalOpen: Boolean = false,
+    val settingsOpen: Boolean = false,
+    val settingsSection: SettingsSection = SettingsSection.MODEL,
+    val splitRatio: Float = 0.44f,
+    val toast: AppToast? = null,
+)
+
+/** 轻量外壳状态：侧栏、右侧工作台、终端抽屉、分割线与弹窗，不承载业务数据。 */
+class ShellController(
+    private val prefs: AppPreferences,
+    private val scope: CoroutineScope,
+) {
+    private val _state = MutableStateFlow(ShellUiState(splitRatio = prefs.splitRatio))
+    val state: StateFlow<ShellUiState> = _state.asStateFlow()
+    private var toastCounter = 0L
+
+    fun onLayoutMode(mode: DeskLayoutMode) {
+        if (_state.value.layoutRatio == mode.ratio) return
+        _state.update {
+            it.copy(
+                layoutRatio = mode.ratio,
+                sidebarOpen = !mode.sidebarOverlay,
+                workbenchOpen = false,
+                terminalOpen = mode.terminalPersistent,
+            )
+        }
+    }
+
+    fun setSidebar(open: Boolean) = _state.update { it.copy(sidebarOpen = open) }
+    fun toggleSidebar() = _state.update { it.copy(sidebarOpen = !it.sidebarOpen) }
+    fun setWorkbench(open: Boolean) = _state.update { it.copy(workbenchOpen = open) }
+    fun toggleWorkbench() = _state.update { it.copy(workbenchOpen = !it.workbenchOpen) }
+    fun selectTab(tab: WorkbenchTab) = _state.update { it.copy(activeTab = tab, workbenchOpen = true) }
+    fun setTerminal(open: Boolean) = _state.update { it.copy(terminalOpen = open) }
+    fun toggleTerminal() = _state.update { it.copy(terminalOpen = !it.terminalOpen) }
+    fun setSplitRatio(ratio: Float) {
+        val clamped = ratio.coerceIn(0.32f, 0.62f)
+        prefs.splitRatio = clamped
+        _state.update { it.copy(splitRatio = clamped) }
+    }
+
+    fun openSettings(section: SettingsSection = SettingsSection.MODEL) =
+        _state.update { it.copy(settingsOpen = true, settingsSection = section) }
+
+    fun closeSettings() = _state.update { it.copy(settingsOpen = false) }
+
+    fun showToast(text: String) {
+        val id = ++toastCounter
+        _state.update { it.copy(toast = AppToast(id, text)) }
+        scope.launch {
+            delay(2800)
+            _state.update { if (it.toast?.id == id) it.copy(toast = null) else it }
+        }
+    }
+}

@@ -1,0 +1,76 @@
+package com.deskone.core.model
+
+enum class MessageRole { USER, ASSISTANT }
+
+enum class DiffLineType { CONTEXT, ADDED, DELETED }
+
+data class DiffLine(
+    val type: DiffLineType,
+    val oldLine: Int?,
+    val newLine: Int?,
+    val text: String,
+)
+
+data class FileDiff(
+    val path: String,
+    val lines: List<DiffLine>,
+    val added: Int,
+    val deleted: Int,
+    val isBinary: Boolean = false,
+)
+
+data class ToolCallState(
+    val id: String,
+    val name: String,
+    val argumentsJson: String,
+    val status: ToolCallStatus = ToolCallStatus.RUNNING,
+    val summary: String = "",
+    val result: String = "",
+    val diff: FileDiff? = null,
+    val targetPath: String? = null,
+)
+
+enum class ToolCallStatus { RUNNING, WAITING_APPROVAL, SUCCESS, DENIED, FAILED }
+
+enum class GateStatus { PENDING, APPROVED, DENIED }
+
+data class SafetyGateState(
+    val id: String,
+    val toolCallId: String,
+    val toolName: String,
+    val targetPath: String,
+    val reason: String,
+    val diff: FileDiff?,
+    val status: GateStatus = GateStatus.PENDING,
+)
+
+data class ChatMessage(
+    val id: String,
+    val role: MessageRole,
+    val content: String = "",
+    val thinking: String = "",
+    val thinkingDurationMs: Long = 0L,
+    val thinkingRunning: Boolean = false,
+    val toolCalls: List<ToolCallState> = emptyList(),
+    val safetyGate: SafetyGateState? = null,
+    val streaming: Boolean = false,
+    val error: String? = null,
+    val modelId: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+)
+
+data class ChatThread(
+    val id: String,
+    val projectId: String,
+    val title: String,
+    val messages: List<ChatMessage> = emptyList(),
+    val contextTrayVisible: Boolean = true,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+)
+
+data class Project(
+    val id: String,
+    val name: String,
+    val relativePath: String,
+)

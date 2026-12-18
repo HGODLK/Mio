@@ -1,0 +1,33 @@
+package com.deskone
+
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
+import com.deskone.motion.DeskMotionDurationScale
+import com.deskone.ui.DeskOneApp
+
+class MainActivity : ComponentActivity() {
+    private val container: AppContainer
+        get() = (application as DeskOneApplication).container
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
+        container.browserController.attach(this)
+        val composition = window.decorView.createLifecycleAwareWindowRecomposer(DeskMotionDurationScale, lifecycle)
+        setContent(parent = composition) {
+            DeskOneApp(container)
+        }
+    }
+
+    override fun onDestroy() {
+        if (isFinishing) container.browserController.detach(destroy = true)
+        super.onDestroy()
+    }
+}

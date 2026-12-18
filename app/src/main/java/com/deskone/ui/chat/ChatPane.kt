@@ -1,0 +1,171 @@
+package com.deskone.ui.chat
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountTree
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.ViewColumn
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.deskone.AppGraph
+import com.deskone.core.model.DeskLayoutMode
+import com.deskone.state.WorkbenchTab
+import com.deskone.theme.LocalDeskPalette
+import com.deskone.ui.components.AnchoredPopup
+import com.deskone.ui.components.DeskDivider
+import com.deskone.ui.components.DeskIconButton
+import com.deskone.ui.git.GitTreePopover
+
+@Composable
+fun ChatPane(
+    graph: AppGraph,
+    mode: DeskLayoutMode,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalDeskPalette.current
+    val threads by graph.threads.threads.collectAsState()
+    val selectedThreadId by graph.threads.selectedThreadId.collectAsState()
+    val projectId by graph.threads.selectedProjectId.collectAsState()
+    val workspace by graph.workspace.state.collectAsState()
+    val thread = threads.firstOrNull { it.id == selectedThreadId }
+    val project = graph.threads.project(projectId) ?: graph.threads.currentProject()
+    var draft by rememberSaveable(selectedThreadId) { mutableStateOf("") }
+    var gitExpanded by remember { mutableStateOf(false) }
+    var gitAnchor by remember { mutableStateOf(Rect.Zero) }
+
+    Column(modifier.fillMaxSize().background(palette.base)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().height(mode.topBarHeight).padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (mode.sidebarOverlay) {
+                DeskIconButton(
+                    icon = Icons.Rounded.Menu,
+                    contentDescription = "打开侧栏",
+                    onClick = { graph.shell.toggleSidebar() },
+                )
+                Spacer(Modifier.size(4.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = thread?.title ?: "新对话",
+                    color = palette.textPrimary,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = project.name,
+                    color = palette.textMuted,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Box(
+                modifier = Modifier.onGloballyPositioned { gitAnchor = it.boundsInWindow() },
+            ) {
+                DeskIconButton(
+                    icon = Icons.Rounded.AccountTree,
+                    contentDescription = "Git 变更树",
+                    onClick = {
+                        gitExpanded = !gitExpanded
+                        if (gitExpanded) graph.workspace.refresh()
+                    },
+                    selected = gitExpanded,
+                )
+                if (!workspace.git.isClean && !gitExpanded) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 4.dp, end = 4.dp)
+                            .size(6.dp)
+                            .background(palette.claudeAccent, CircleShape),
+                    )
+                }
+            }
+            DeskIconButton(
+                icon = Icons.Rounded.ViewColumn,
+                contentDescription = "显示或隐藏工作台",
+                onClick = { graph.shell.toggleWorkbench() },
+                selected = graph.shell.state.value.workbenchOpen,
+            )
+            AnchoredPopup(
+                expanded = gitExpanded,
+                onDismiss = { gitExpanded = false },
+                anchorBounds = gitAnchor,
+                modifier = Modifier,
+            ) {
+                GitTreePopover(graph) { gitExpanded = false }
+            }
+        }
+        DeskDivider()
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            if (thread == null) {
+                Text("正在准备对话线程…", color = palette.textMuted, fontSize = 12.sp, modifier = Modifier.align(Alignment.Center))
+            } else if (thread.messages.isEmpty()) {
+                WelcomePane(
+                    projectName = project.name,
+                    onPrefill = { draft = it },
+                    onOpenBrowser = { graph.shell.selectTab(WorkbenchTab.BROWSER) },
+                )
+            } else {
+                ChatMessageList(
+                    graph = graph,
+                    thread = thread,
+                    onOpenCode = { path ->
+                        graph.shell.selectTab(WorkbenchTab.CODE)
+                        graph.workspace.openFile(path)
+                    },
+                )
+            }
+        }
+        if (thread != null) {
+            ComposerPane(
+                graph = graph,
+                thread = thread,
+                draft = draft,
+                onDraftChange = { draft = it },
+                onSend = {
+                    val text = draft.trim()
+                    if (text.isNotEmpty()) {
+                        draft = ""
+                        graph.chat.send(thread.id, text)
+                    }
+                },
+                onOpenCode = { graph.shell.selectTab(WorkbenchTab.CODE) },
+                onOpenBrowser = { graph.shell.selectTab(WorkbenchTab.BROWSER) },
+                onOpenOffice = { graph.shell.selectTab(WorkbenchTab.OFFICE) },
+            )
+            Spacer(Modifier.size(8.dp))
+        }
+    }
+}
