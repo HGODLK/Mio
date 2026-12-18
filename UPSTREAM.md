@@ -50,6 +50,21 @@
 | `app/src/main/java/com/deskone/engine/phone/PhoneControl.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneControl.kt` | 仅保留永远关闭的空实现 |
 | `app/src/main/java/com/deskone/engine/phone/PhoneGuest.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneGuest.kt` | 不生成 overlay |
 | `app/src/main/java/com/deskone/engine/phone/PhoneNotificationMarker.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneNotificationMarker.kt` | 通知文字空适配 |
-| `app/src/main/java/com/deskone/engine/files/saf/RootMaintenanceActiveException.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/files/saf/RootMaintenanceActiveException.kt` | 运行时状态读取所用的异常 |
+| `app/src/main/java/com/deskone/engine/files/saf/RootMaintenanceActiveException.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/files/saf/SafShareState.kt` | 运行时状态读取所用的异常（从该文件拆出） |
 | `app/src/main/java/com/deskone/engine/files/saf/SafSharePrefs.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/files/saf/SafSharePrefs.kt` | 第一版不提供 SAF 文档共享，只保留最小状态接口 |
 | `app/src/main/java/com/deskone/engine/i18n/AppStrings.kt` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/i18n/AppStrings.kt` | DeskOne 简体中文资源适配 |
+
+## 客户端协议（Kotlin 重写）
+
+| DeskOne 文件 | 上游路径 @5f65097 | 说明 |
+|---|---|---|
+| `app/src/main/java/com/deskone/dsh/DshConnection.kt` | `packages/dsh_client/lib/src/connection.dart`、`packages/dsh_client/lib/src/carrier.dart` | 连接与鉴权：登录换 cookie、Host/Cookie 头、401 用当前 token 重登 |
+| `app/src/main/java/com/deskone/dsh/DshRpc.kt` | `packages/dsh_client/lib/src/rpc.dart`、`packages/dsh_client/lib/src/rpc_envelope.dart` | 一元 RPC 信封、rpcId 校验、错误映射 |
+| `app/src/main/java/com/deskone/dsh/DshMux.kt` | `packages/dsh_client/lib/src/mux.dart` | mux 流、`$events` ready 握手、重连退避与代次 |
+| `app/src/main/java/com/deskone/dsh/DshModels.kt` | `packages/dsh_client/lib/src/models.dart` | 会话日志事件、宿主事件、审批与提问模型 |
+| `app/src/main/java/com/deskone/dsh/DshSessionApi.kt` | `packages/dsh_client/lib/src/session_api.dart`、`packages/dsh_client/lib/src/providers_api.dart` | 会话、模型、凭据、工作区、提问 API |
+| `app/src/main/java/com/deskone/dsh/DshSessionFollower.kt` | `packages/dsh_client/lib/src/session_api.dart`（follow） | follow 快照优先、seq 去重、`session/page` 补洞 |
+| `app/src/main/java/com/deskone/dsh/DshTranscript.kt` | `packages/dsh_client/lib/src/transcript.dart` | 对话记录折叠与 DSH 工具名映射 |
+| `app/src/main/java/com/deskone/dsh/AgentBackends.kt` | `packages/dsh_client/lib/src/agent_backends_api.dart`、`packages/dsh_client/lib/src/agent_host_ops.dart` | 外部 Agent 的 HTTP 路由与模型 |
+| `app/src/main/java/com/deskone/dsh/AgentChannel.kt` | `packages/dsh_client/lib/src/agent_backends_api.dart`（AgentChannel） | 外部 Agent 通道：`{id, op}` 一对一回复与推送；不接蜂巢数组帧 |
+| `app/src/main/java/com/deskone/dsh/AgentTranscript.kt` | `packages/dsh_client/lib/src/agent_transcript.dart` | 外部 Agent 事件折叠与工具名统一 |

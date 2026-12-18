@@ -187,7 +187,8 @@ private fun DeskOneReady(graph: AppGraph, lightTheme: Boolean) {
 
 @Composable
 private fun DockedContent(graph: AppGraph, mode: DeskLayoutMode, workbenchVisible: Boolean) {
-    val initialSplit = graph.shell.state.value.splitRatio
+    val shellState by graph.shell.state.collectAsState()
+    val initialSplit = shellState.splitRatio
     val split = remember { Animatable(initialSplit) }
     var liveSplit by remember { mutableFloatStateOf(initialSplit) }
     val palette = LocalDeskPalette.current

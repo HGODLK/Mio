@@ -82,6 +82,7 @@ fun WorkbenchPane(
 @Composable
 private fun WorkbenchTabBar(graph: AppGraph, active: WorkbenchTab) {
     val palette = LocalDeskPalette.current
+    val shellState by graph.shell.state.collectAsState()
     val tabs = listOf(WorkbenchTab.BROWSER, WorkbenchTab.CODE, WorkbenchTab.OFFICE)
     val activeIndex = tabs.indexOf(active).coerceAtLeast(0)
     val indicator = remember { Animatable(activeIndex.toFloat()) }
@@ -141,7 +142,7 @@ private fun WorkbenchTabBar(graph: AppGraph, active: WorkbenchTab) {
             icon = Icons.Rounded.Terminal,
             contentDescription = "展开终端",
             onClick = { graph.shell.toggleTerminal() },
-            selected = graph.shell.state.value.terminalOpen,
+            selected = shellState.terminalOpen,
             size = 30.dp,
             iconSize = 16.dp,
         )

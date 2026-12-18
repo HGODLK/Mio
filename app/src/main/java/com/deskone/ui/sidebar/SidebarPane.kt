@@ -64,6 +64,7 @@ import com.deskone.ui.settings.SettingsChoice
 import com.deskone.ui.settings.SettingsField
 import com.deskone.core.model.AgentBackend
 import com.deskone.state.SettingsSection
+import com.deskone.theme.DeskRadius
 import com.deskone.theme.LocalDeskPalette
 import kotlin.math.roundToInt
 import com.deskone.theme.DeskType
@@ -272,7 +273,7 @@ private fun SidebarContent(
                                      fontWeight = FontWeight.SemiBold,
                                      modifier = Modifier
                                          .padding(end = 6.dp)
-                                         .clip(RoundedCornerShape(6.dp))
+                                         .clip(RoundedCornerShape(DeskRadius.control))
                                          .background(palette.low)
                                          .padding(horizontal = 5.dp, vertical = 2.dp),
                                  )

@@ -81,11 +81,12 @@ object LaunchStart {
                 return
             }
             // The same call RootGate makes (runtime_state.dart start()): no env, the current mode.
+            // Modified for DeskOne: 手机文件授权与可视回复固定关闭，不读取 Flutter 偏好。
             controller.start(
                 emptyMap(),
-                phoneStorage = prefs.getBoolean(K_PHONE_STORAGE, false),
+                phoneStorage = false,
                 mode = null,
-                visualReplies = prefs.getBoolean(K_VISUAL_REPLIES, true),
+                visualReplies = false,
             )
             decided = true
         } catch (_: Exception) {

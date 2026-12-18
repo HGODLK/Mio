@@ -52,6 +52,7 @@ fun ChatPane(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalDeskPalette.current
+    val shellState by graph.shell.state.collectAsState()
     val threads by graph.threads.threads.collectAsState()
     val selectedThreadId by graph.threads.selectedThreadId.collectAsState()
     val projectId by graph.threads.selectedProjectId.collectAsState()
@@ -118,7 +119,7 @@ fun ChatPane(
                 icon = Icons.Rounded.ViewColumn,
                 contentDescription = "显示或隐藏工作台",
                 onClick = { graph.shell.toggleWorkbench() },
-                selected = graph.shell.state.value.workbenchOpen,
+                selected = shellState.workbenchOpen,
             )
             AnchoredPopup(
                 expanded = gitExpanded,
