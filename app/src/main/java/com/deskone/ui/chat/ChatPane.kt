@@ -140,7 +140,7 @@ fun ChatPane(
         ) {
             DeskBackdropGlass(
                 backdropLayer = backdrop,
-                backdropBounds = backdropBounds,
+                backdropBounds = { backdropBounds },
                 modifier = Modifier.fillMaxWidth(),
                 shape = RectangleShape,
                 containerColor = if (light) Color.White.copy(alpha = 0.72f) else palette.base.copy(alpha = 0.76f),
@@ -255,7 +255,7 @@ fun ChatPane(
                         } else false
                     },
                     backdropLayer = backdrop,
-                    backdropBounds = backdropBounds,
+                    backdropBounds = { backdropBounds },
                 )
             }
         }

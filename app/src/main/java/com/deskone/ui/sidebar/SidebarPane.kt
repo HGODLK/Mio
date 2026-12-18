@@ -105,6 +105,8 @@ fun SidebarDocked(graph: AppGraph, modifier: Modifier = Modifier) {
     val progress = remember { Animatable(if (open) 1f else 0f) }
     LaunchedEffect(open) { progress.animateTo(if (open) 1f else 0f, deskTween(200)) }
     val density = LocalDensity.current
+    val showContent by remember { androidx.compose.runtime.derivedStateOf { progress.value > 0f } }
+    val showRail by remember { androidx.compose.runtime.derivedStateOf { progress.value < 1f } }
     val railPx = with(density) { 64.dp.toPx() }
     val fullPx = with(density) { 288.dp.toPx() }
     Box(
@@ -119,7 +121,7 @@ fun SidebarDocked(graph: AppGraph, modifier: Modifier = Modifier) {
             .clipToBounds()
             .background(palette.lowest),
     ) {
-        if (progress.value > 0f) {
+        if (showContent) {
             SidebarContent(
                 graph = graph,
                 modifier = Modifier
@@ -131,7 +133,7 @@ fun SidebarDocked(graph: AppGraph, modifier: Modifier = Modifier) {
                 glassPriority = 1,
             )
         }
-        if (progress.value < 1f) {
+        if (showRail) {
             SidebarRail(
                 graph = graph,
                 enabled = !open,

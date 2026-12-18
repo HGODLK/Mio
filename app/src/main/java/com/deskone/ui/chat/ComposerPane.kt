@@ -137,7 +137,7 @@ fun ComposerPane(
     onSend: (List<AgentInputImage>) -> Boolean,
     modifier: Modifier = Modifier,
     backdropLayer: GraphicsLayer? = null,
-    backdropBounds: Rect = Rect.Zero,
+    backdropBounds: () -> Rect = { Rect.Zero },
 ) {
     val palette = LocalDeskPalette.current
     val context = LocalContext.current

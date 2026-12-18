@@ -41,7 +41,7 @@ import kotlin.math.ceil
 @Composable
 fun DeskBackdropGlass(
     backdropLayer: GraphicsLayer?,
-    backdropBounds: Rect,
+    backdropBounds: () -> Rect,
     modifier: Modifier = Modifier,
     shape: Shape,
     blurRadius: Dp = DeskGlassDefaults.BlurRadius,
@@ -57,9 +57,7 @@ fun DeskBackdropGlass(
     val slotAllowed = rememberBlurSlot(priority)
     val hasBackdrop = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
         slotAllowed &&
-        backdropLayer != null &&
-        backdropBounds.width > 0f &&
-        backdropBounds.height > 0f
+        backdropLayer != null
     val resolvedTint = if (hasBackdrop) containerColor else fallbackColor
 
     Box(
@@ -73,7 +71,7 @@ fun DeskBackdropGlass(
             shadowElevation = shadowElevation,
         ) {
             Box {
-                if (hasBackdrop && backdropLayer != null && surfaceBounds.width > 0f) {
+                if (hasBackdrop) {
                     Box(
                         Modifier
                             .matchParentSize()
@@ -94,7 +92,9 @@ fun DeskBackdropGlass(
                                 val sampleDensity = Density(density, fontScale)
                                 val sampleDirection = layoutDirection
                                 onDrawBehind {
-                                    if (surfaceBounds.width > 0f) {
+                                    // 分栏动画只改变采样位置，绘制阶段读取坐标，避免逐帧重组整个输入框。
+                                    val bounds = backdropBounds()
+                                    if (surfaceBounds.width > 0f && bounds.width > 0f && bounds.height > 0f) {
                                         blurredLayer.record(
                                             density = sampleDensity,
                                             layoutDirection = sampleDirection,
@@ -103,8 +103,8 @@ fun DeskBackdropGlass(
                                             drawRect(fallbackColor.copy(alpha = 1f))
                                             scale(sampleScale, sampleScale, Offset.Zero) {
                                                 translate(
-                                                    left = inset + backdropBounds.left - surfaceBounds.left,
-                                                    top = inset + backdropBounds.top - surfaceBounds.top,
+                                                    left = inset + bounds.left - surfaceBounds.left,
+                                                    top = inset + bounds.top - surfaceBounds.top,
                                                 ) {
                                                     drawLayer(backdropLayer)
                                                 }

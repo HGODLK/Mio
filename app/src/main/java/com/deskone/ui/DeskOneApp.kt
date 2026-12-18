@@ -208,7 +208,7 @@ private fun DockedContent(graph: AppGraph, mode: DeskLayoutMode, workbenchVisibl
         if (workbenchVisible) 1f else 0f, deskTween(if (workbenchVisible) 420 else 320), label = "工作台展开",
     )
     val mounted by remember { androidx.compose.runtime.derivedStateOf { reveal.value > 0f } }
-    val availableWidth = (containerWidthPx - splitterPx).coerceAtLeast(1f)
+    val availableWidth = remember(splitterPx) { { (containerWidthPx - splitterPx).coerceAtLeast(1f) } }
 
     Layout(
         content = {
@@ -261,7 +261,7 @@ private fun DockedContent(graph: AppGraph, mode: DeskLayoutMode, workbenchVisibl
 private fun SplitHandle(
     currentRatio: () -> Float,
     onRatioChange: (Float) -> Unit,
-    availableWidth: Float,
+    availableWidth: () -> Float,
     onSettled: (Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -281,7 +281,7 @@ private fun SplitHandle(
                     if (!change.pressed) break
                     val dx = change.positionChange().x
                     change.consume()
-                    onRatioChange((currentRatio() + dx / availableWidth).coerceIn(0.32f, 0.62f))
+                    onRatioChange((currentRatio() + dx / availableWidth()).coerceIn(0.32f, 0.62f))
                 }
                 dragging = false
                 onSettled(currentRatio())
