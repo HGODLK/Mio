@@ -51,7 +51,7 @@ class TerminalNativeView(context: Context) : LinearLayout(context) {
         inputView.setHintTextColor(Color.parseColor("#6F757C"))
         inputView.setTypeface(Typeface.MONOSPACE)
         inputView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-        inputView.hint = "输入命令，例如 pwd / ls / cat README.md"
+        inputView.hint = "输入命令…"
         inputView.isSingleLine = true
         inputView.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         inputView.imeOptions = EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_EXTRACT_UI
@@ -67,10 +67,10 @@ class TerminalNativeView(context: Context) : LinearLayout(context) {
 
         runView.text = "运行"
         runView.gravity = Gravity.CENTER
-        runView.setTextColor(Color.WHITE)
+        runView.setTextColor(Color.parseColor("#121314"))
         runView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
         runView.setTypeface(Typeface.DEFAULT, Typeface.BOLD)
-        runView.setBackgroundDrawable(rounded(Color.parseColor("#0A84FF"), Color.parseColor("#0A84FF"), dp(8)))
+        runView.setBackgroundDrawable(rounded(Color.parseColor("#E3E3E3"), Color.parseColor("#E3E3E3"), dp(8)))
         runView.setOnClickListener { submit() }
         val runParams = LinearLayout.LayoutParams(dp(58), dp(38)).apply { marginStart = dp(7) }
         inputRow.addView(runView, runParams)

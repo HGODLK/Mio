@@ -29,14 +29,16 @@ class TerminalController(
     private val _state = MutableStateFlow(TerminalUiState())
     val state: StateFlow<TerminalUiState> = _state.asStateFlow()
     private var root: File = File(".")
+    private var rootLabel: String = "工作区"
     private var cwd: File = root
 
     fun setProject(project: Project) {
         root = workspaceRepository.root(project).canonicalFile
+        rootLabel = project.name.ifBlank { "工作区" }
         cwd = root
         _state.value = TerminalUiState(
-            output = "DeskOne 轻量终端\n工作目录：$root\n输入命令并回车执行，cd 仅限当前工作区。\n",
-            displayCwd = root.path,
+            output = "",
+            displayCwd = formatDisplayCwd(cwd),
         )
     }
 
@@ -71,8 +73,18 @@ class TerminalController(
             return
         }
         cwd = target
-        _state.update { it.copy(displayCwd = cwd.path) }
-        append("${cwd.path}\n")
+        val shown = formatDisplayCwd(cwd)
+        _state.update { it.copy(displayCwd = shown) }
+        append("$shown\n")
+    }
+
+    /** 把物理路径收成工作区逻辑路径，不把 Android 私有目录裸露到终端标题栏。 */
+    private fun formatDisplayCwd(dir: File): String {
+        val rootPath = root.path
+        val path = dir.path
+        if (path == rootPath) return rootLabel
+        val relative = path.removePrefix(rootPath).trimStart(File.separatorChar, '/')
+        return if (relative.isEmpty()) rootLabel else "$rootLabel/$relative"
     }
 
     private fun resolveInsideRoot(raw: String): File? {

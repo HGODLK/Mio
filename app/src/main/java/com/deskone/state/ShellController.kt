@@ -52,13 +52,21 @@ class ShellController(
 
     fun setSidebar(open: Boolean) = _state.update { it.copy(sidebarOpen = open) }
     fun toggleSidebar() = _state.update { it.copy(sidebarOpen = !it.sidebarOpen) }
-    fun setWorkbench(open: Boolean) = _state.update { it.copy(workbenchOpen = open) }
-    fun toggleWorkbench() = _state.update { it.copy(workbenchOpen = !it.workbenchOpen) }
-    fun selectTab(tab: WorkbenchTab) = _state.update { it.copy(activeTab = tab, workbenchOpen = true) }
+    fun setWorkbench(open: Boolean) = _state.update {
+        it.copy(workbenchOpen = open, sidebarOpen = if (open) false else it.sidebarOpen)
+    }
+    fun toggleWorkbench() = _state.update {
+        val next = !it.workbenchOpen
+        it.copy(workbenchOpen = next, sidebarOpen = if (next) false else it.sidebarOpen)
+    }
+    fun selectTab(tab: WorkbenchTab) = _state.update {
+        it.copy(activeTab = tab, workbenchOpen = true, sidebarOpen = false)
+    }
 
-    /** 顶栏按钮：面板已经开着同一页就收起，否则打开到这一页。 */
+    /** 顶栏按钮：面板已经开着同一页就收起，否则打开到这一页并自动收起侧栏避免三栏挤压。 */
     fun togglePanel(tab: WorkbenchTab) = _state.update {
-        if (it.workbenchOpen && it.activeTab == tab) it.copy(workbenchOpen = false) else it.copy(activeTab = tab, workbenchOpen = true)
+        if (it.workbenchOpen && it.activeTab == tab) it.copy(workbenchOpen = false)
+        else it.copy(activeTab = tab, workbenchOpen = true, sidebarOpen = false)
     }
     fun setTerminal(open: Boolean) = _state.update { it.copy(terminalOpen = open) }
     fun toggleTerminal() = _state.update { it.copy(terminalOpen = !it.terminalOpen) }

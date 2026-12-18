@@ -93,9 +93,9 @@ fun OfficeTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
             }
             DeskIconButton(Icons.Rounded.Refresh, "刷新文档列表", { graph.office.refresh() }, size = 30.dp, iconSize = 16.dp)
             Box(
-                Modifier.clip(RoundedCornerShape(8.dp)).background(palette.accentSoft).clickable { graph.office.openInAdjacentWindow() }.padding(horizontal = 9.dp, vertical = 6.dp),
+                Modifier.clip(RoundedCornerShape(8.dp)).background(palette.high).clickable { graph.office.openInAdjacentWindow() }.padding(horizontal = 9.dp, vertical = 6.dp),
             ) {
-                Text("↗ 分屏精修", color = palette.accent, fontSize = DeskType.caption, fontWeight = FontWeight.SemiBold)
+                Text("分屏精修", color = palette.textPrimary, fontSize = DeskType.caption, fontWeight = FontWeight.Medium)
             }
         }
         DeskDivider()
@@ -138,12 +138,12 @@ private fun OfficeFileRow(file: WorkspaceFile, selected: Boolean, onClick: () ->
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.clip(RoundedCornerShape(5.dp)).background(palette.container).padding(horizontal = 4.dp, vertical = 1.dp)) {
-                Text(ext.take(4), color = palette.accent, fontSize = DeskType.micro, fontWeight = FontWeight.Bold)
+                Text(ext.take(4).ifBlank { "FILE" }, color = palette.textSecondary, fontSize = DeskType.micro, fontWeight = FontWeight.Medium)
             }
             Spacer(Modifier.width(6.dp))
             Text(file.relativePath.substringAfterLast('/'), color = if (selected) palette.textPrimary else palette.textSecondary, fontSize = DeskType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         }
-        val meta = listOf(ext.ifBlank { "文件" }, formatFileSize(file.sizeBytes), SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(file.lastModifiedMs)))
+        val meta = listOf(formatFileSize(file.sizeBytes), SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(file.lastModifiedMs)))
             .joinToString(" · ")
         Text(meta, color = palette.textMuted, fontSize = DeskType.micro, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 2.dp, top = 2.dp))
     }

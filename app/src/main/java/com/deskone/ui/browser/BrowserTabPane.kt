@@ -44,6 +44,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
@@ -57,7 +58,9 @@ import com.deskone.AppGraph
 import com.deskone.core.model.BrowserLoadState
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.theme.MonoFamily
+import com.deskone.ui.components.DeskDivider
 import com.deskone.ui.components.DeskIconButton
+import com.deskone.ui.components.EmptyHint
 import com.deskone.theme.DeskType
 
 @Composable
@@ -150,29 +153,41 @@ fun BrowserTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
                 )
             }
         }
-        Box(Modifier.fillMaxWidth().height(2.dp).background(palette.low)) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(2.dp)
-                    .graphicsLayer {
-                        scaleX = state.progress.coerceIn(0f, 1f)
-                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
-                    }
-                    .background(if (state.loadState == BrowserLoadState.ERROR) palette.danger else palette.accent),
-            )
+        if (state.loadState == BrowserLoadState.LOADING) {
+            Box(Modifier.fillMaxWidth().height(2.dp).background(palette.low)) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(2.dp)
+                        .graphicsLayer {
+                            scaleX = state.progress.coerceIn(0f, 1f)
+                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
+                        }
+                        .background(palette.accent),
+                )
+            }
+        } else {
+            DeskDivider()
         }
-        Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().background(palette.lowest)) {
+        val bgArgb = palette.base.toArgb()
+        val isBlank = active?.url.isNullOrBlank() || active?.url == "about:blank"
+        Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().background(palette.base)) {
             AndroidView(
                 factory = {
                     val view = graph.browser.requireWebView()
                     (view.parent as? ViewGroup)?.removeView(view)
+                    view.setBackgroundColor(bgArgb)
                     view
                 },
                 modifier = Modifier.fillMaxSize(),
-                update = {},
+                update = { view -> view.setBackgroundColor(bgArgb) },
                 onRelease = {},
             )
+            if (isBlank && state.loadState != BrowserLoadState.ERROR) {
+                Box(Modifier.fillMaxSize().background(palette.base)) {
+                    EmptyHint("在上方输入网址开始浏览", Modifier.fillMaxSize())
+                }
+            }
             if (state.loadState == BrowserLoadState.ERROR) {
                 Column(
                     modifier = Modifier.align(Alignment.Center).clip(RoundedCornerShape(12.dp)).background(palette.container).border(1.dp, palette.danger.copy(alpha = 0.5f), RoundedCornerShape(12.dp)).padding(18.dp),

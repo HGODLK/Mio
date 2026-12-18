@@ -122,9 +122,11 @@ fun ChatPane(
                     )
                 }
             }
-            PanelButton(Icons.Rounded.FolderOpen, "文件", WorkbenchTab.CODE, shellState.workbenchOpen, shellState.activeTab) { graph.shell.togglePanel(it) }
-            PanelButton(Icons.Rounded.Language, "浏览器", WorkbenchTab.BROWSER, shellState.workbenchOpen, shellState.activeTab) { graph.shell.togglePanel(it) }
-            PanelButton(Icons.Rounded.Description, "文档", WorkbenchTab.OFFICE, shellState.workbenchOpen, shellState.activeTab) { graph.shell.togglePanel(it) }
+            if (!shellState.workbenchOpen) {
+                PanelButton(Icons.Rounded.FolderOpen, "文件", WorkbenchTab.CODE, shellState.workbenchOpen, shellState.activeTab) { graph.shell.togglePanel(it) }
+                PanelButton(Icons.Rounded.Language, "浏览器", WorkbenchTab.BROWSER, shellState.workbenchOpen, shellState.activeTab) { graph.shell.togglePanel(it) }
+                PanelButton(Icons.Rounded.Description, "文档", WorkbenchTab.OFFICE, shellState.workbenchOpen, shellState.activeTab) { graph.shell.togglePanel(it) }
+            }
             AnchoredPopup(
                 expanded = gitExpanded,
                 onDismiss = { gitExpanded = false },
