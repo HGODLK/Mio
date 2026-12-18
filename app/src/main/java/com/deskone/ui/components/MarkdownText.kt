@@ -82,13 +82,21 @@ fun MarkdownText(
     onOpenLink: (String) -> Unit = {},
     imageLoader: (suspend (String) -> ByteArray?)? = null,
 ) {
-    val palette = LocalDeskPalette.current
+    val latest by androidx.compose.runtime.rememberUpdatedState(source)
     val state = remember { mutableStateOf<List<MdBlock>?>(MarkdownParseCache.get(source)) }
-    LaunchedEffect(source, streaming) {
-        if (streaming) delay(36)
-        val result = withContext(Dispatchers.Default) { MarkdownParser.parse(source) }
-        if (!streaming) MarkdownParseCache.put(source, result)
-        state.value = result
+    // 连续输出时按帧批量取最新正文，避免每个 token 都取消尚未完成的解析。
+    LaunchedEffect(streaming, if (streaming) null else source) {
+        if (streaming) {
+            androidx.compose.runtime.snapshotFlow { latest }.collect {
+                delay(36)
+                val batch = latest
+                state.value = withContext(Dispatchers.Default) { MarkdownParser.parse(batch) }
+            }
+        } else {
+            state.value = MarkdownParseCache.get(source) ?: withContext(Dispatchers.Default) {
+                MarkdownParser.parse(source).also { MarkdownParseCache.put(source, it) }
+            }
+        }
     }
     val blocks = state.value
     if (blocks == null) {
@@ -329,7 +337,17 @@ private fun MarkdownCodeBlock(language: String, text: String, fontSize: Int) {
     val clipboard = LocalClipboardManager.current
     var expanded by remember { mutableStateOf(false) }
     val lines = remember(text) { text.count { it == '\n' } + 1 }
-    val highlighted = remember(text, language, palette) { CodeHighlighter.highlight(text, language, palette) }
+    var wrap by remember { mutableStateOf(false) }
+    var copied by remember(text) { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) { delay(1300); copied = false }
+    }
+    var highlighted by remember(text, language, palette) { mutableStateOf(AnnotatedString(text)) }
+    LaunchedEffect(text, language, palette) {
+        if (text.length <= 100_000) {
+            highlighted = withContext(Dispatchers.Default) { CodeHighlighter.highlight(text, language, palette) }
+        }
+    }
     Column(
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(palette.low)
             .border(1.dp, palette.subtle, RoundedCornerShape(12.dp)),
@@ -343,13 +361,18 @@ private fun MarkdownCodeBlock(language: String, text: String, fontSize: Int) {
                 modifier = Modifier.weight(1f),
             )
             Text(
-                "复制",
-                color = palette.textSecondary,
+                if (wrap) "横向滚动" else "自动换行",
+                color = palette.textSecondary, fontSize = DeskType.caption,
+                modifier = Modifier.clip(RoundedCornerShape(7.dp)).clickable { wrap = !wrap }.padding(7.dp),
+            )
+            Text(
+                if (copied) "已复制" else "复制",
+                color = if (copied) palette.cdp else palette.textSecondary,
                 fontSize = DeskType.caption,
-                modifier = Modifier.clip(RoundedCornerShape(7.dp)).clickable { clipboard.setText(AnnotatedString(text)) }.padding(horizontal = 7.dp, vertical = 3.dp),
+                modifier = Modifier.clip(RoundedCornerShape(7.dp)).clickable { clipboard.setText(AnnotatedString(text)); copied = true }.padding(horizontal = 7.dp, vertical = 3.dp),
             )
         }
-        Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+        Box(Modifier.fillMaxWidth().then(if (wrap) Modifier else Modifier.horizontalScroll(rememberScrollState()))) {
             SelectionContainer {
                 Text(
                     text = highlighted,
@@ -357,7 +380,7 @@ private fun MarkdownCodeBlock(language: String, text: String, fontSize: Int) {
                     fontFamily = MonoFamily,
                     fontSize = (fontSize - 2).coerceAtLeast(13).sp,
                     lineHeight = (fontSize + 4).sp,
-                    softWrap = false,
+                    softWrap = wrap,
                     maxLines = if (expanded) Int.MAX_VALUE else 80,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp, top = 2.dp),
@@ -387,7 +410,7 @@ private fun MarkdownTable(rows: List<MdTableRow>, fontSize: Int, onOpenLink: (St
                 .border(1.dp, palette.subtle, RoundedCornerShape(8.dp)),
         ) {
             Column {
-                rows.take(visibleRows).forEach { row ->
+                rows.take(visibleRows).forEachIndexed { rowIndex, row ->
                     Row {
                         for (column in 0 until columnCount) {
                             val cell = row.cells.getOrNull(column)
@@ -398,7 +421,7 @@ private fun MarkdownTable(rows: List<MdTableRow>, fontSize: Int, onOpenLink: (St
                             }
                             Box(
                                 Modifier.width(164.dp)
-                                    .background(if (row.header) palette.high else if (rows.indexOf(row) % 2 == 1) palette.low.copy(alpha = 0.45f) else Color.Transparent)
+                                    .background(if (row.header) palette.high else if (rowIndex % 2 == 1) palette.low.copy(alpha = 0.45f) else Color.Transparent)
                                     .border(0.5.dp, palette.subtle)
                                     .padding(horizontal = 10.dp, vertical = 7.dp),
                             ) {

@@ -255,7 +255,10 @@ private fun SidebarContent(
                         selected = thread.id == selectedThreadId,
                         subtitle = hit.snippet?.let { "消息：$it" } ?: graph.threads.project(thread.projectId)?.name,
                         indent = false,
-                        onOpen = { openThread(thread) },
+                        onOpen = {
+                            graph.shell.locateMessage(thread.id, hit.messageId)
+                            openThread(thread)
+                        },
                         onMenu = { openMenu(thread, it) },
                     )
                 }
@@ -279,69 +282,71 @@ private fun SidebarContent(
                 projects.forEach { project ->
                     val isCurrent = project.id == selectedProjectId
                     val isCollapsed = collapsed[project.id] ?: false
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 36.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable {
-                                if (isCurrent) collapsed[project.id] = !isCollapsed else graph.threads.selectProject(project.id)
-                            }
-                            .padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Rounded.Folder, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = project.name,
-                            color = if (isCurrent) palette.textPrimary else palette.textSecondary,
-                            fontSize = DeskType.body,
-                            fontWeight = if (isCurrent) FontWeight.Medium else FontWeight.Normal,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Icon(
-                            imageVector = if (isCollapsed) Icons.Rounded.KeyboardArrowRight else Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = if (isCollapsed) "展开项目" else "收起项目",
-                            tint = palette.textMuted,
+                    ProjectGroup(isCurrent) {
+                        Row(
                             modifier = Modifier
-                                .size(28.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { collapsed[project.id] = !isCollapsed }
-                                .padding(6.dp),
-                        )
-                    }
-                    if (!isCollapsed) {
-                        val projectThreads = live.filter { it.projectId == project.id && it.id !in pinnedIds }.sortedByDescending { it.updatedAt }
-                        if (projectThreads.isEmpty()) {
-                            SectionHint("暂无对话")
-                        }
-                        val expandedAll = showAll[project.id] ?: false
-                        val visible = if (expandedAll) projectThreads else projectThreads.take(THREADS_PER_PROJECT)
-                        visible.forEach { thread ->
-                            ThreadRow(
-                                thread = thread,
-                                selected = thread.id == selectedThreadId,
-                                subtitle = null,
-                                indent = true,
-                                onOpen = { openThread(thread) },
-                                onMenu = { openMenu(thread, it) },
-                            )
-                        }
-                        if (projectThreads.size > THREADS_PER_PROJECT) {
+                                .fillMaxWidth()
+                                .heightIn(min = 36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    if (isCurrent) collapsed[project.id] = !isCollapsed else graph.threads.selectProject(project.id)
+                                }
+                                .padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.Folder, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(8.dp))
                             Text(
-                                text = if (expandedAll) "收起" else "展开显示（${projectThreads.size - THREADS_PER_PROJECT}）",
-                                color = palette.textMuted,
-                                fontSize = DeskType.detail,
+                                text = project.name,
+                                color = if (isCurrent) palette.textPrimary else palette.textSecondary,
+                                fontSize = DeskType.body,
+                                fontWeight = if (isCurrent) FontWeight.Medium else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Icon(
+                                imageVector = if (isCollapsed) Icons.Rounded.KeyboardArrowRight else Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = if (isCollapsed) "展开项目" else "收起项目",
+                                tint = palette.textMuted,
                                 modifier = Modifier
-                                    .padding(start = 24.dp, top = 2.dp, bottom = 2.dp)
+                                    .size(28.dp)
                                     .clip(RoundedCornerShape(8.dp))
-                                    .clickable { showAll[project.id] = !expandedAll }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    .clickable { collapsed[project.id] = !isCollapsed }
+                                    .padding(6.dp),
                             )
                         }
-                        Spacer(Modifier.height(6.dp))
+                        if (!isCollapsed) {
+                            val projectThreads = live.filter { it.projectId == project.id && it.id !in pinnedIds }.sortedByDescending { it.updatedAt }
+                            if (projectThreads.isEmpty()) {
+                                SectionHint("暂无对话")
+                            }
+                            val expandedAll = showAll[project.id] ?: false
+                            val visible = if (expandedAll) projectThreads else projectThreads.take(THREADS_PER_PROJECT)
+                            visible.forEach { thread ->
+                                ThreadRow(
+                                    thread = thread,
+                                    selected = thread.id == selectedThreadId,
+                                    subtitle = null,
+                                    indent = true,
+                                    onOpen = { openThread(thread) },
+                                    onMenu = { openMenu(thread, it) },
+                                )
+                            }
+                            if (projectThreads.size > THREADS_PER_PROJECT) {
+                                Text(
+                                    text = if (expandedAll) "收起" else "展开显示（${projectThreads.size - THREADS_PER_PROJECT}）",
+                                    color = palette.textMuted,
+                                    fontSize = DeskType.detail,
+                                    modifier = Modifier
+                                        .padding(start = 24.dp, top = 2.dp, bottom = 2.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { showAll[project.id] = !expandedAll }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                )
+                            }
+                            Spacer(Modifier.height(6.dp))
+                        }
                     }
                 }
             }
@@ -525,7 +530,7 @@ private fun SidebarRail(graph: AppGraph, enabled: Boolean, modifier: Modifier = 
     ) {
         RailAction(Icons.Rounded.Menu, "展开侧栏", enabled) { graph.shell.setSidebar(true) }
         RailAction(Icons.Rounded.EditNote, "新聊天", enabled) { graph.threads.newThread() }
-        RailAction(Icons.Rounded.Search, "搜索", enabled) { graph.shell.setSidebar(true) }
+        RailAction(Icons.Rounded.Search, "搜索", enabled) { graph.shell.setCommands(true) }
         RailAction(Icons.Rounded.PushPin, "置顶", enabled) { graph.shell.setSidebar(true) }
         Spacer(Modifier.weight(1f))
         RailAction(Icons.Rounded.Settings, "设置", enabled) { graph.shell.openSettings(SettingsSection.GENERAL) }

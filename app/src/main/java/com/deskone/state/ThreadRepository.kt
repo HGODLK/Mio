@@ -83,6 +83,16 @@ class ThreadRepository(
         onProjectChanged(project)
     }
 
+    internal fun addBranch(source: ChatThread, key: String): ChatThread {
+        val existing = _threads.value.firstOrNull { it.remoteSessionId == key }
+        val branch = existing ?: createThread(source.projectId, source.backend)
+        updateThread(branch.id, persistNow = true) {
+            it.copy(title = "分叉 · " + source.title.removePrefix("分叉 · "), remoteSessionId = key)
+        }
+        if (_selectedThreadId.value == source.id) selectThread(branch.id)
+        return checkNotNull(thread(branch.id))
+    }
+
     fun newThread(backend: AgentBackend = prefs.agentBackend): ChatThread {
         val thread = createThread(_selectedProjectId.value, backend = backend)
         selectThreadInternal(thread.id)

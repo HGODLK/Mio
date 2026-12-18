@@ -1,5 +1,6 @@
 package com.deskone
 
+import com.deskone.ui.handleShortcut
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -25,6 +26,9 @@ class MainActivity : ComponentActivity() {
             DeskOneApp(container)
         }
     }
+
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean =
+        container.graph?.handleShortcut(event) == true || super.dispatchKeyEvent(event)
 
     override fun onStart() {
         super.onStart()

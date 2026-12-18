@@ -1,0 +1,46 @@
+package com.deskone.ui
+
+import android.view.KeyEvent
+import com.deskone.AppGraph
+import com.deskone.state.WorkbenchTab
+
+internal enum class DesktopCommand(val title: String, val key: Int, val shortcut: String) {
+    PALETTE("命令与会话", KeyEvent.KEYCODE_K, "Ctrl K"),
+    NEW("新建对话", KeyEvent.KEYCODE_N, "Ctrl N"),
+    INPUT("聚焦输入框", KeyEvent.KEYCODE_L, "Ctrl L"),
+    SIDE("切换侧栏", KeyEvent.KEYCODE_B, "Ctrl B"),
+    FILES("文件", KeyEvent.KEYCODE_1, "Ctrl 1"),
+    WEB("浏览器", KeyEvent.KEYCODE_2, "Ctrl 2"),
+    DOCS("文档", KeyEvent.KEYCODE_3, "Ctrl 3"),
+    TERMINAL("切换终端", KeyEvent.KEYCODE_GRAVE, "Ctrl `"),
+    SETTINGS("设置", KeyEvent.KEYCODE_COMMA, "Ctrl ,");
+
+    fun run(graph: AppGraph) {
+        val shell = graph.shell
+        when (this) {
+            PALETTE -> shell.setCommands(true)
+            NEW -> {
+                graph.threads.newThread()
+                shell.setSidebar(false)
+                shell.focusComposer()
+            }
+            INPUT -> {
+                shell.setSidebar(false)
+                shell.focusComposer()
+            }
+            SIDE -> shell.toggleSidebar()
+            FILES -> shell.togglePanel(WorkbenchTab.CODE)
+            WEB -> shell.togglePanel(WorkbenchTab.BROWSER)
+            DOCS -> shell.togglePanel(WorkbenchTab.OFFICE)
+            TERMINAL -> shell.toggleTerminalPanel()
+            SETTINGS -> shell.openSettings()
+        }
+    }
+}
+
+internal fun AppGraph.handleShortcut(event: KeyEvent): Boolean {
+    if (!event.hasModifiers(KeyEvent.META_CTRL_ON) || shell.state.value.settingsOpen || shell.state.value.commandsOpen) return false
+    val command = DesktopCommand.entries.firstOrNull { it.key == event.keyCode } ?: return false
+    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) command.run(this)
+    return true
+}

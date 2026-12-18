@@ -15,7 +15,10 @@ import kotlinx.coroutines.launch
 enum class WorkbenchTab(val label: String) { CODE("文件"), BROWSER("浏览器"), OFFICE("文档") }
 enum class SettingsSection(val label: String) { GENERAL("通用"), MODELS("模型与 Agent"), ABOUT("关于") }
 
+data class MessageTarget(val threadId: String, val messageId: String)
+
 data class ShellUiState(
+    val messageTarget: MessageTarget? = null,
     val layoutRatio: DeskRatio? = null,
     val sidebarOpen: Boolean = true,
     val workbenchOpen: Boolean = false,
@@ -24,6 +27,8 @@ data class ShellUiState(
     val settingsOpen: Boolean = false,
     val settingsSection: SettingsSection = SettingsSection.GENERAL,
     val splitRatio: Float = 0.44f,
+    val composerFocus: Long = 0,
+    val commandsOpen: Boolean = false,
     val toast: AppToast? = null,
     /** 跨页深链：设置弹窗消费后清空，例如运行时失败横幅的“查看日志”。 */
     val detailRequest: String? = null,
@@ -48,6 +53,21 @@ class ShellController(
                 terminalOpen = false,
             )
         }
+    }
+
+    fun locateMessage(threadId: String, messageId: String?) = _state.update {
+        it.copy(messageTarget = messageId?.let { id -> MessageTarget(threadId, id) })
+    }
+
+    fun clearTarget(target: MessageTarget) = _state.update {
+        if (it.messageTarget == target) it.copy(messageTarget = null) else it
+    }
+
+    fun focusComposer() = _state.update { it.copy(composerFocus = it.composerFocus + 1) }
+    fun setCommands(open: Boolean) = _state.update { it.copy(commandsOpen = open) }
+    fun toggleTerminalPanel() = _state.update {
+        val open = !it.workbenchOpen || !it.terminalOpen
+        it.copy(workbenchOpen = true, terminalOpen = open, sidebarOpen = false)
     }
 
     fun setSidebar(open: Boolean) = _state.update { it.copy(sidebarOpen = open) }

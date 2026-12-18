@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CallSplit
+import com.deskone.ui.components.DeskIconButton
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material3.Icon
@@ -24,11 +26,12 @@ import androidx.compose.ui.unit.dp
 import com.deskone.theme.LocalDeskPalette
 import kotlinx.coroutines.delay
 
-/** 消息与回复下方的轻量图标操作槽位（目前提供复制，预留后续分叉会话等操作）。 */
+/** 消息与回复下方的轻量图标操作槽位。 */
 @Composable
 internal fun MessageActionIconBar(
     copyText: String,
     copyDescription: String,
+    onBranch: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (copyText.isBlank()) return
@@ -63,5 +66,6 @@ internal fun MessageActionIconBar(
                 modifier = Modifier.size(15.dp),
             )
         }
+        DeskIconButton(Icons.Rounded.CallSplit, "从这里分叉为新草稿", onBranch, size = 28.dp, iconSize = 16.dp)
     }
 }

@@ -2,6 +2,7 @@ package com.deskone.ui.chat
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountTree
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -176,6 +178,7 @@ fun ChatPane(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
+                        DeskIconButton(Icons.Rounded.Search, "命令与会话 · Ctrl K", { graph.shell.setCommands(true) })
                         Box(
                             modifier = Modifier.onGloballyPositioned { gitAnchor = it.boundsInWindow() },
                         ) {
@@ -233,6 +236,7 @@ fun ChatPane(
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
+                    .widthIn(max = 960.dp)
                     .fillMaxWidth()
                     .onSizeChanged { composerHeightPx = it.height }
                     .padding(bottom = 12.dp),

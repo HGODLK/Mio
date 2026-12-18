@@ -289,7 +289,7 @@ class AgentChatController(
             return false
         }
         // 连续点击、请求还没被主机受理时直接挡住，避免同一输入提交两次。
-        if (threadId in _runningThreads.value) return false
+        if (threadId in _runningThreads.value || threadId in sessionActions) return false
         if (replaceMessageId != null) threads.removeMessage(threadId, replaceMessageId)
         val clientMessageId = UUID.randomUUID().toString()
         val optimistic = ChatMessage(
@@ -405,6 +405,37 @@ class AgentChatController(
         }
         updateThread(thread.id, transcript)
         return runtime
+    }
+
+    private val sessionActions = ConcurrentHashMap.newKeySet<String>()
+
+    internal fun sessionAction(threadId: String, fork: Boolean, report: (String) -> Unit) {
+        val source = threads.thread(threadId) ?: return
+        if (source.remoteSessionId.isNullOrEmpty()) return report("会话尚未连接")
+        if (threadId in runningThreads.value) return report("请等待当前回合结束")
+        val opened = ensureChannel() ?: return report(unavailableMessage())
+        if (!sessionActions.add(threadId)) return report("正在处理该会话")
+        scope.launch {
+            try {
+                val runtime = openOrAttach(opened, source) ?: return@launch report("会话未连接")
+                if (threadId in runningThreads.value) return@launch report("请等待当前回合结束")
+                if (fork) {
+                    if (!runtime.capabilities.fork) return@launch report("该 Agent 不支持原生分叉，可用消息下方的正文分叉")
+                    val branch = threads.addBranch(source, opened.fork(runtime.key))
+                    if (openOrAttach(opened, branch) == null) report("分叉已保存，尚未连接")
+                    else report("已创建原生分叉，与原会话共用工作区文件")
+                } else {
+                    if (!runtime.capabilities.compact) return@launch report("该 Agent 不支持压缩上下文")
+                    opened.compact(runtime.key)
+                    report("已请求压缩上下文")
+                }
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                report("会话操作未确认，请检查主机连接和会话列表")
+            } finally {
+                sessionActions.remove(threadId)
+            }
+        }
     }
 
     fun stop(threadId: String? = _activeThreadId.value) {

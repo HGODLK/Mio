@@ -151,7 +151,6 @@ fun ToolGroupRow(
     var userExpanded by remember(groupId) { mutableStateOf<Boolean?>(null) }
     val expanded = userExpanded ?: (running || failed)
     val totalMs = tools.sumOf { it.durationMs }
-    val arrow by animateFloatAsState(if (expanded) 180f else 0f, com.deskone.motion.deskTween(180), label = "工具组箭头")
     Column(Modifier.fillMaxWidth()) {
         ActivityLine(
             icon = if (running) null else Icons.Rounded.DoneAll,
@@ -202,7 +201,6 @@ private fun ToolRow(
     var userExpanded by remember(tool.id) { mutableStateOf<Boolean?>(null) }
     val expanded = userExpanded ?: defaultExpanded
     val hasDetail = tool.result.isNotBlank() || command.isNotBlank() || tool.diff != null || tool.summary.isNotBlank() || presentation.summary.isNotBlank()
-    val arrow by animateFloatAsState(if (expanded) 180f else 0f, com.deskone.motion.deskTween(180), label = "工具箭头")
     val headerDetail = when {
         targetPath != null -> targetPath
         command.isNotBlank() -> compactCommandSummary(presentation.summary.ifBlank { command })

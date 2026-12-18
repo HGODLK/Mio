@@ -83,17 +83,21 @@ internal fun ActivityLine(
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val palette = LocalDeskPalette.current
+    val activityTint by androidx.compose.animation.animateColorAsState(
+        if (running) palette.accentSoft else Color.Transparent,
+        com.deskone.motion.deskTween(220), label = "过程高亮",
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = RowMinHeight)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(8.dp)).background(activityTint)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.width(LeadWidth), contentAlignment = Alignment.Center) {
             if (running) {
-                CircularProgressIndicator(color = palette.textMuted, strokeWidth = 1.5.dp, modifier = Modifier.size(13.dp))
+                CircularProgressIndicator(color = palette.accent, strokeWidth = 1.5.dp, modifier = Modifier.size(13.dp))
             } else if (icon != null) {
                 Icon(icon, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(16.dp))
             }
@@ -129,6 +133,9 @@ internal fun ActivityLine(
             trailing()
         }
         if (expanded != null) {
+            val angle = androidx.compose.animation.core.animateFloatAsState(
+                if (expanded) 180f else 0f, com.deskone.motion.deskTween(180), label = "过程展开",
+            )
             Icon(
                 Icons.Rounded.ExpandMore,
                 contentDescription = if (expanded) "收起" else "展开",
@@ -136,15 +143,11 @@ internal fun ActivityLine(
                 modifier = Modifier
                     .padding(start = 4.dp, end = 4.dp)
                     .size(16.dp)
-                    .graphicsRotation(if (expanded) 180f else 0f),
+                    .graphicsLayer { rotationZ = angle.value },
             )
         }
     }
 }
-
-@Composable
-private fun Modifier.graphicsRotation(degrees: Float): Modifier =
-    graphicsLayer { rotationZ = degrees }
 
 /** 展开内容：缩进到文字起点，左边在图标列中线画一道细线。 */
 @Composable

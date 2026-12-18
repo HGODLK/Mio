@@ -375,6 +375,9 @@ export function createAgentCommands(hub, {
       if (effort === undefined || effort === '') throw bad('effort must be a level id or null');
       return (await hub.setEffort(str(message.key, 1024) ?? '', effort)) ?? {};
     },
+    async fork(message) {
+      return hub.fork(str(message.key, 1024) ?? '');
+    },
     async compact(message) {
       await hub.compact(str(message.key, 1024) ?? '');
       return {};

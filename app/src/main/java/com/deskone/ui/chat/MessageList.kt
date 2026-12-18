@@ -163,20 +163,33 @@ fun ChatMessageList(
     LaunchedEffect(contentSignal, messages.size, thread.id) {
         if (follow && messages.isNotEmpty()) {
             withFrameNanos { }
-            scrollToBottom(animated = false)
+            if (followNow) scrollToBottom(animated = false)
         }
     }
-    // 输入框多行收起/增长会改变列表视口高度，停在底部时仍然贴住最后一条，不靠滚消息硬拽。
+    // 异步排版和分栏缩放会改变尾条高度，用户上翻时停止追底。
     LaunchedEffect(listState, thread.id) {
-        var previousHeight = -1
-        snapshotFlow { listState.layoutInfo.viewportSize.height }.collect { height ->
-            if (height != previousHeight) {
-                previousHeight = height
-                if (followNow && latestMessages.isNotEmpty()) {
-                    withFrameNanos { }
-                    scrollToBottom(animated = false)
-                }
+        snapshotFlow {
+            val layout = listState.layoutInfo
+            val tail = layout.visibleItemsInfo.lastOrNull()
+            Triple(layout.viewportSize.height, layout.afterContentPadding, tail?.size)
+        }.collect {
+            if (followNow && !listState.isScrollInProgress && listState.canScrollForward) {
+                withFrameNanos { }
+                if (followNow && !listState.isScrollInProgress) scrollToBottom(animated = false)
             }
+        }
+    }
+    val shell by graph.shell.state.collectAsState()
+    val target = shell.messageTarget
+    LaunchedEffect(target, thread.id) {
+        if (target != null && target.threadId == thread.id) {
+            val index = messages.indexOfFirst { it.id == target.messageId }
+            if (index >= 0) {
+                follow = false
+                cancelScroll()
+                listState.scrollToItem(index)
+            }
+            graph.shell.clearTarget(target)
         }
     }
     val showJumpButton by remember(thread.id) { derivedStateOf { !follow && listState.canScrollForward } }
@@ -186,7 +199,7 @@ fun ChatMessageList(
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.align(Alignment.Center).widthIn(max = 960.dp).fillMaxSize(),
             contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topPadding, bottom = bottomPadding),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
@@ -313,6 +326,7 @@ private fun UserMessageRow(
             SendState.SENT -> MessageActionIconBar(
                 copyText = message.content,
                 copyDescription = "复制消息",
+                onBranch = { branchConversation(graph, thread, message.id) },
             )
         }
     }
@@ -480,6 +494,7 @@ private fun AssistantMessageRow(
                     MessageActionIconBar(
                         copyText = replyCopyText,
                         copyDescription = "复制回复",
+                        onBranch = { branchConversation(graph, thread, message.id) },
                     )
                     Spacer(Modifier.weight(1f))
                     if (meta.isNotBlank()) {

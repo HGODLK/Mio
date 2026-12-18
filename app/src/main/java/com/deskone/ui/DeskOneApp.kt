@@ -49,6 +49,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import com.deskone.ui.components.deskPanel
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.Layout
@@ -155,9 +158,9 @@ private fun DeskOneReady(graph: AppGraph, lightTheme: Boolean) {
             // 抽屉侧栏打开时，对真正的底层工作区做一次 26dp RenderEffect 模糊；
             // 侧栏自身在模糊层之外再叠 DeskGlass，预算保证同屏最多两层实时模糊。
             Box(Modifier.fillMaxSize().deskBlurLayer(active = overlayOpen, priority = 10)) {
-                Row(Modifier.fillMaxSize()) {
+                Row(Modifier.fillMaxSize().padding(if (mode.workbenchDocked) 8.dp else 0.dp)) {
                     if (!mode.sidebarOverlay) {
-                        SidebarDocked(graph, Modifier.fillMaxHeight())
+                        SidebarDocked(graph, Modifier.fillMaxHeight().padding(end = 8.dp).deskPanel())
                     }
                     Box(Modifier.weight(1f).fillMaxHeight()) {
                         if (mode.workbenchDocked) {
@@ -184,6 +187,7 @@ private fun DeskOneReady(graph: AppGraph, lightTheme: Boolean) {
                 }
             }
         }
+        if (shell.commandsOpen) CommandPalette(graph)
         if (shell.settingsOpen) {
             SettingsDialog(graph = graph, onDismiss = { graph.shell.closeSettings() })
         }
@@ -206,7 +210,7 @@ private fun DockedContent(graph: AppGraph, mode: DeskLayoutMode, workbenchVisibl
 
     Layout(
         content = {
-            ChatPane(graph, mode, Modifier.fillMaxSize())
+            ChatPane(graph, mode, Modifier.fillMaxSize().deskPanel())
             // 右侧面板按需组合：关闭时不创建、不测量。
             if (workbenchVisible || mounted) {
                 SplitHandle(
@@ -214,11 +218,11 @@ private fun DockedContent(graph: AppGraph, mode: DeskLayoutMode, workbenchVisibl
                     onRatioChange = { liveSplit = it },
                     availableWidth = availableWidth,
                     onSettled = graph.shell::setSplitRatio,
-                    modifier = Modifier.fillMaxHeight().width(8.dp).background(palette.base),
+                    modifier = Modifier.fillMaxHeight().width(8.dp).background(palette.lowest),
                 )
                 WorkbenchPane(
                     graph = graph,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().deskPanel(),
                     terminalPersistent = mode.terminalPersistent,
                 )
             }
@@ -262,7 +266,7 @@ private fun SplitHandle(
     var dragging by remember { mutableStateOf(false) }
 
     Box(
-        modifier = modifier.pointerInput(availableWidth) {
+        modifier = modifier.pointerHoverIcon(PointerIcon(android.view.PointerIcon.TYPE_HORIZONTAL_DOUBLE_ARROW)).pointerInput(availableWidth) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 dragging = true
@@ -281,14 +285,14 @@ private fun SplitHandle(
             }
         },
     ) {
-        Box(Modifier.align(Alignment.Center).width(1.dp).fillMaxHeight().background(palette.subtle))
+        val handleColor by androidx.compose.animation.animateColorAsState(if (dragging) palette.accent else palette.strong, deskTween(150), label = "分隔条")
         Box(
             Modifier
                 .align(Alignment.Center)
                 .width(4.dp)
                 .height(36.dp)
                 .clip(RoundedCornerShape(99.dp))
-                .background(if (dragging) palette.textSecondary else palette.strong),
+                .background(handleColor),
         )
     }
 }

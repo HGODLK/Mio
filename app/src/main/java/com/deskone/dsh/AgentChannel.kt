@@ -334,6 +334,14 @@ class AgentChannel(private val client: DshClient, private val scope: CoroutineSc
         request("effort", JSONObject().put("key", key).put("effort", effort ?: JSONObject.NULL))
     }
 
+    suspend fun fork(key: String): String {
+        val result = checkNotNull(request("fork", JSONObject().put("key", key), 90_000L))
+        val backend = result.getString("backendId")
+        val session = result.getString("sessionId")
+        require(backend == key.substringBefore('/') && session.isNotBlank() && "$backend/$session" != key)
+        return "$backend/$session"
+    }
+
     suspend fun compact(key: String) {
         request("compact", JSONObject().put("key", key), 5 * 60_000L)
     }

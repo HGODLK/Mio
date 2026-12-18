@@ -1764,6 +1764,16 @@ export class AgentHub {
     return this.#capability(key, 'effort', 'has no effort levels').set(effort);
   }
 
+  // 仅从空闲会话末尾分叉，消息级定位由客户端的正文草稿单独处理。
+  async fork(key) {
+    const live = this.#require(key);
+    if (live.activeTurn || ['running', 'requires-action'].includes(live.session.status)) {
+      throw new AgentError('busy', '请等待当前回合结束后再分叉');
+    }
+    const result = await this.#capability(key, 'fork', 'cannot fork').fork();
+    return { backendId: result.backendId, sessionId: result.sessionId };
+  }
+
   async compact(key) {
     await this.#capability(key, 'compact', 'cannot compact').run();
   }

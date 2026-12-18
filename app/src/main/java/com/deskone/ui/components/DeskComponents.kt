@@ -76,12 +76,10 @@ fun DeskIconButton(
     iconSize: Dp = 18.dp,
 ) {
     val palette = LocalDeskPalette.current
+    val source = remember { MutableInteractionSource() }
     Box(
-        modifier = modifier
-            .size(size)
-            .clip(RoundedCornerShape(8.dp))
-            .background(androidx.compose.animation.animateColorAsState(if (selected) palette.accentSoft else Color.Transparent, deskTween(210)).value)
-            .clickable(enabled = enabled, onClick = onClick),
+        modifier = modifier.size(size).deskFeedback(source, selected, enabled)
+            .clickable(interactionSource = source, indication = null, enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(

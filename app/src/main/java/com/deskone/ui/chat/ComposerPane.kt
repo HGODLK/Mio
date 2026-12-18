@@ -77,6 +77,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -211,13 +216,38 @@ fun ComposerPane(
         }
     }
 
+    var field by remember(thread.id) {
+        mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(draft, androidx.compose.ui.text.TextRange(draft.length)))
+    }
+    val displayField = if (field.text == draft) field else
+        androidx.compose.ui.text.input.TextFieldValue(draft, androidx.compose.ui.text.TextRange(draft.length))
+    androidx.compose.runtime.SideEffect { if (field != displayField) field = displayField }
+    val inputFocus = remember { FocusRequester() }
+    val shell by graph.shell.state.collectAsState()
+    LaunchedEffect(shell.composerFocus) {
+        if (shell.composerFocus > 0) inputFocus.requestFocus()
+    }
+    val canSend = !streaming && !imageBusy && (draft.isNotBlank() || pendingImages.isNotEmpty()) &&
+        supportsOrNoImages(pendingImages.size, supportsImages) && thread.backend != AgentBackend.NONE
+    fun submit() {
+        if (!canSend) return
+        val images = pendingImages.map { AgentInputImage(it.image.mediaType, it.image.base64, it.image.name) }
+        if (onSend(images)) {
+            pendingImages.clear()
+            imageMessage = null
+        }
+    }
+
     val lightSurface = palette.base.luminance() > 0.5f
     DeskBackdropGlass(
         backdropLayer = backdropLayer,
         backdropBounds = backdropBounds,
         modifier = modifier.fillMaxWidth().padding(horizontal = 14.dp)
             .onPreviewKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown && event.isCtrlPressed && event.key == Key.V) {
+                if ((event.key == Key.Enter || event.key == Key.NumPadEnter) && !event.isShiftPressed && !event.isAltPressed && field.composition == null) {
+                    if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) submit()
+                    true
+                } else if (event.type == KeyEventType.KeyDown && event.isCtrlPressed && event.key == Key.V) {
                     val uris = clipboardImageUris()
                     if (uris.isNotEmpty()) { addUris(uris); true } else false
                 } else false
@@ -261,19 +291,17 @@ fun ComposerPane(
             imageMessage?.let { Text(it, color = palette.approval, fontSize = DeskType.caption, modifier = Modifier.padding(bottom = 6.dp)) }
 
             BasicTextField(
-                value = draft,
-                onValueChange = onDraftChange,
+                value = displayField,
+                onValueChange = { next ->
+                    field = next
+                    if (next.text != draft) onDraftChange(next.text)
+                },
                 textStyle = TextStyle(color = palette.textPrimary, fontSize = DeskType.body, lineHeight = 22.sp),
                 cursorBrush = SolidColor(palette.accent),
                 maxLines = 8,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = {
-                    if (!streaming && !imageBusy && (draft.isNotBlank() || pendingImages.isNotEmpty()) && supportsOrNoImages(pendingImages.size, supportsImages) && thread.backend != AgentBackend.NONE) {
-                        val images = pendingImages.map { AgentInputImage(it.image.mediaType, it.image.base64, it.image.name) }
-                        if (onSend(images)) { pendingImages.clear(); imageMessage = null }
-                    }
-                }),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 24.dp, max = 176.dp).animateContentSize(deskTween(210)),
+                keyboardActions = KeyboardActions(onSend = { submit() }),
+                modifier = Modifier.focusRequester(inputFocus).fillMaxWidth().heightIn(min = 24.dp, max = 176.dp).animateContentSize(deskTween(210)),
                 decorationBox = { inner ->
                     Box {
                         if (draft.isEmpty()) {
@@ -316,15 +344,11 @@ fun ComposerPane(
                 Spacer(Modifier.weight(1f))
                 AgentModelPicker(graph, thread, caps, activeRecord)
                 Spacer(Modifier.width(6.dp))
-                val canSend = (streaming || (!imageBusy && (draft.isNotBlank() || pendingImages.isNotEmpty()) && supportsOrNoImages(pendingImages.size, supportsImages))) && thread.backend != AgentBackend.NONE
                 SendActionButton(
                     streaming = streaming,
                     enabled = streaming || canSend,
                     onStop = { graph.agent.stop(thread.id) },
-                    onSend = {
-                        val images = pendingImages.map { AgentInputImage(it.image.mediaType, it.image.base64, it.image.name) }
-                        if (onSend(images)) { pendingImages.clear(); imageMessage = null }
-                    },
+                    onSend = ::submit,
                 )
             }
         }
