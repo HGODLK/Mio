@@ -37,8 +37,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -51,6 +55,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import android.provider.OpenableColumns
 import com.deskone.AppGraph
 import com.deskone.core.model.DiffLineType
 import com.deskone.core.model.FileDiff
@@ -62,6 +70,12 @@ import com.deskone.ui.components.DeskDivider
 import com.deskone.ui.components.DeskIconButton
 import com.deskone.ui.components.DeskPill
 import com.deskone.ui.components.EmptyHint
+import com.deskone.ui.components.AnchoredPopup
+import com.deskone.ui.chat.PopupCard
+import com.deskone.ui.chat.PopupOption
+import com.deskone.ui.components.DeskDivider
+import com.deskone.ui.settings.SettingsChoice
+import com.deskone.ui.settings.SettingsField
 import kotlin.math.abs
 import com.deskone.theme.DeskType
 
@@ -70,7 +84,21 @@ private enum class EditorMode { EDIT, DIFF }
 @Composable
 fun CodeTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
     val palette = LocalDeskPalette.current
+    val context = LocalContext.current
     val state by graph.workspace.state.collectAsState()
+    var op by remember { mutableStateOf<FileOp?>(null) }
+    var opInput by remember { mutableStateOf("") }
+    var deleteTarget by remember { mutableStateOf<String?>(null) }
+    val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val name = runCatching {
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(0) else null
+                }
+            }.getOrNull() ?: uri.lastPathSegment ?: "导入文件"
+            graph.workspace.importFromUri(uri, name, context)
+        }
+    }
     Column(modifier.background(palette.base)) {
         Row(
             modifier = Modifier.fillMaxWidth().height(38.dp).padding(horizontal = 8.dp),
@@ -92,6 +120,12 @@ fun CodeTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
                     modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(palette.claudeAccent.copy(alpha = 0.15f)).padding(horizontal = 7.dp, vertical = 3.dp),
                 )
             }
+            if (state.editorExternalConflict) {
+                Box(
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(palette.approval.copy(alpha = 0.18f))
+                        .clickable { graph.workspace.reloadSelected() }.padding(horizontal = 8.dp, vertical = 5.dp),
+                ) { Text("重新加载", color = palette.approval, fontSize = DeskType.caption, fontWeight = FontWeight.SemiBold) }
+            }
             DeskIconButton(Icons.Rounded.Refresh, "刷新工作区", { graph.workspace.refresh(true) }, size = 28.dp, iconSize = 15.dp)
             if (state.editorEditable && state.selectedPath != null) {
                 Box(
@@ -111,6 +145,13 @@ fun CodeTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
                 files = state.files,
                 selectedPath = state.selectedPath,
                 onSelect = graph.workspace::openFile,
+                onCreateFile = { op = FileOp("新建文件", ""); opInput = "" },
+                onCreateFolder = { op = FileOp("新建文件夹", ""); opInput = "" },
+                onRename = { state.selectedPath?.let { op = FileOp("重命名", it.substringAfterLast('/')); opInput = it.substringAfterLast('/') } ?: graph.shell.showToast("先从文件树选择文件或文件夹") },
+                onCopy = { state.selectedPath?.let { val base = it.substringAfterLast('/'); op = FileOp("复制到（相对路径）", "$base.copy"); opInput = "$base.copy" } ?: graph.shell.showToast("先选择要复制的文件") },
+                onMove = { state.selectedPath?.let { op = FileOp("移动到（相对路径）", it); opInput = it } ?: graph.shell.showToast("先选择要移动的文件") },
+                onDelete = { state.selectedPath?.let { deleteTarget = it } ?: graph.shell.showToast("先选择要删除的文件") },
+                onImport = { importer.launch(arrayOf("*/*")) },
                 modifier = Modifier.width(186.dp).fillMaxHeight().background(palette.low),
             )
             Box(Modifier.width(1.dp).fillMaxHeight().background(palette.subtle))
@@ -120,7 +161,53 @@ fun CodeTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
             )
         }
     }
+    op?.let { operation ->
+        Dialog(onDismissRequest = { op = null }) {
+            androidx.compose.material3.Surface(color = palette.container, shape = RoundedCornerShape(18.dp), shadowElevation = 14.dp, border = androidx.compose.foundation.BorderStroke(1.dp, palette.strong.copy(alpha = 0.55f))) {
+                Column(Modifier.widthIn(min = 340.dp, max = 460.dp).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(operation.title, color = palette.textPrimary, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold)
+                    SettingsField(
+                        label = if (operation.title.startsWith("重命名")) "新名称" else "工作区相对路径",
+                        value = opInput, onValueChange = { opInput = it }, modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SettingsChoice("取消", false, { op = null }, Modifier.weight(1f))
+                        SettingsChoice("确定", true, {
+                            val input = opInput.trim()
+                            when {
+                                input.isEmpty() -> graph.shell.showToast("请输入名称或路径")
+                                operation.title == "新建文件" -> if (graph.workspace.createFile(input)) op = null
+                                operation.title == "新建文件夹" -> if (graph.workspace.createFolder(input)) op = null
+                                operation.title == "重命名" -> state.selectedPath?.let { src ->
+                                    val target = if ('/' in src) src.substringBeforeLast('/') + "/" + input else input
+                                    if (graph.workspace.renameEntry(src, target)) op = null
+                                }
+                                operation.title.startsWith("复制") -> state.selectedPath?.let { if (graph.workspace.copyEntry(it, input)) op = null }
+                                operation.title.startsWith("移动") -> state.selectedPath?.let { if (graph.workspace.moveEntry(it, input)) op = null }
+                            }
+                        }, Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+    deleteTarget?.let { path ->
+        Dialog(onDismissRequest = { deleteTarget = null }) {
+            androidx.compose.material3.Surface(color = palette.container, shape = RoundedCornerShape(18.dp), shadowElevation = 14.dp, border = androidx.compose.foundation.BorderStroke(1.dp, palette.strong.copy(alpha = 0.55f))) {
+                Column(Modifier.widthIn(min = 340.dp, max = 460.dp).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("确认删除", color = palette.textPrimary, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold)
+                    Text("将永久删除工作区中的 $path 及其子项，无法撤销。此操作只作用于当前工作区，外部源目录需在同步时按冲突/保留策略处理。", color = palette.textSecondary, fontSize = DeskType.detail, lineHeight = 21.sp)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SettingsChoice("取消", false, { deleteTarget = null }, Modifier.weight(1f))
+                        SettingsChoice("确认删除", false, { graph.workspace.deleteEntry(path); deleteTarget = null }, Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
 }
+
+private data class FileOp(val title: String, val hint: String)
 
 private class MutableFileNode(val name: String, val path: String, val isDir: Boolean) {
     val children = linkedMapOf<String, MutableFileNode>()
@@ -137,7 +224,7 @@ private fun buildFileTree(files: List<WorkspaceFile>): List<FileNode> {
         var prefix = ""
         parts.forEachIndexed { index, part ->
             prefix = if (prefix.isEmpty()) part else "$prefix/$part"
-            val isDir = index < parts.lastIndex
+            val isDir = index < parts.lastIndex || file.isDirectory
             current = current.children.getOrPut(part) { MutableFileNode(part, prefix, isDir) }
         }
     }
@@ -149,19 +236,38 @@ private fun FileTreePane(
     files: List<WorkspaceFile>,
     selectedPath: String?,
     onSelect: (String) -> Unit,
+    onCreateFile: () -> Unit,
+    onCreateFolder: () -> Unit,
+    onRename: () -> Unit,
+    onCopy: () -> Unit,
+    onMove: () -> Unit,
+    onDelete: () -> Unit,
+    onImport: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalDeskPalette.current
     val nodes = remember(files) { buildFileTree(files) }
     val collapsed = remember { mutableStateOf(setOf<String>()) }
+    var menuOpen by remember { mutableStateOf(false) }
+    var menuAnchor by remember { mutableStateOf(Rect.Zero) }
     Column(modifier.padding(vertical = 6.dp)) {
-        Text(
-            "工作区文件",
-            color = palette.textMuted,
-            fontSize = DeskType.caption,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-        )
+        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("工作区文件", color = palette.textMuted, fontSize = DeskType.caption, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).padding(horizontal = 2.dp, vertical = 3.dp))
+            Box(Modifier.onGloballyPositioned { menuAnchor = it.boundsInWindow() }) {
+                Text("操作 ▾", color = palette.accent, fontSize = DeskType.caption, modifier = Modifier.clip(RoundedCornerShape(7.dp)).clickable { menuOpen = true }.padding(horizontal = 6.dp, vertical = 4.dp))
+            }
+        }
+        AnchoredPopup(expanded = menuOpen, onDismiss = { menuOpen = false }, anchorBounds = menuAnchor, alignEnd = false, modifier = Modifier.width(220.dp)) {
+            PopupCard {
+                PopupOption("新建文件", null, false) { menuOpen = false; onCreateFile() }
+                PopupOption("新建文件夹", null, false) { menuOpen = false; onCreateFolder() }
+                PopupOption("重命名", null, false) { menuOpen = false; onRename() }
+                PopupOption("复制", null, false) { menuOpen = false; onCopy() }
+                PopupOption("移动", null, false) { menuOpen = false; onMove() }
+                PopupOption("导入文件", null, false) { menuOpen = false; onImport() }
+                PopupOption("删除", null, false) { menuOpen = false; onDelete() }
+            }
+        }
         Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
             nodes.forEach { node ->
                 FileNodeRow(node, 0, collapsed.value, selectedPath, onSelect, { path ->

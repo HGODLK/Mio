@@ -17,6 +17,7 @@ import com.deskone.state.ShellController
 import com.deskone.state.ThreadRepository
 import com.deskone.state.ToolchainController
 import com.deskone.state.WorkspaceController
+import com.deskone.state.WorkspaceManagerController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -42,6 +43,7 @@ data class AppGraph(
     val engine: EngineHost,
     val toolchains: ToolchainController,
     val providers: ProviderController,
+    val workspaceManager: WorkspaceManagerController,
 )
 
 /** 应用级依赖容器。所有持久化与网络控制器在这里一次性接线，UI 不直接创建全局状态。 */
@@ -92,10 +94,16 @@ class AppContainer(private val app: Application) {
                 val agentController = AgentChatController(scope, threadRepository, engineHost);
                 val toolchainController = ToolchainController(app, engineHost, scope)
                 val providerController = ProviderController(app, scope, agentController, engineHost, secrets)
+                val workspaceManager = WorkspaceManagerController(app, workspaceRepository, threadRepository, scope)
                 threadRepository.onProjectChanged = { project ->
                     workspaceController.setProject(project)
                     officeController.setProject(project)
                     terminalController.setProject(project)
+                }
+                agentController.onWorkspaceChanged = {
+                    workspaceController.refresh()
+                    officeController.refresh()
+                    workspaceManager.syncCurrentIfExternal()
                 }
                 val initialProject = threadRepository.currentProject()
                 workspaceController.setProject(initialProject)
@@ -115,6 +123,7 @@ class AppContainer(private val app: Application) {
                     engine = engineHost,
                     toolchains = toolchainController,
                     providers = providerController,
+                    workspaceManager = workspaceManager,
                 )
                 _bootstrap.value = BootstrapState(ready = true)
                 agentController.initialize()

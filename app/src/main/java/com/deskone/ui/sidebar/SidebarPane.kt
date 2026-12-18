@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.KeyboardArrowRight
@@ -83,6 +84,7 @@ import com.deskone.ui.components.AnchoredPopup
 import com.deskone.ui.components.DeskIconButton
 import com.deskone.ui.settings.SettingsChoice
 import com.deskone.ui.settings.SettingsField
+import com.deskone.ui.settings.WorkspaceManagerDialog
 import kotlin.math.roundToInt
 
 /** 每个项目默认露出的会话数，多的收进"展开显示"。 */
@@ -192,6 +194,7 @@ private fun SidebarContent(
     var menuAnchor by remember { mutableStateOf(Rect.Zero) }
     var renameTarget by remember { mutableStateOf<ChatThread?>(null) }
     var renameText by remember { mutableStateOf("") }
+    var managerOpen by remember { mutableStateOf(false) }
 
     val live = threads.filter { !it.archived }
     val openThread: (ChatThread) -> Unit = {
@@ -234,6 +237,7 @@ private fun SidebarContent(
         } else {
             SidebarAction(Icons.Rounded.Search, "搜索") { searching = true }
         }
+        SidebarAction(Icons.Rounded.FolderOpen, "工作区管理") { managerOpen = true }
         Spacer(Modifier.height(6.dp))
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp)) {
             if (searching) {
@@ -374,8 +378,7 @@ private fun SidebarContent(
 
     renameTarget?.let { target ->
         Dialog(onDismissRequest = { renameTarget = null }) {
-            DialogBackdropBlur()
-            DeskGlass(modifier = Modifier.width(360.dp), priority = 21) {
+            Surface(modifier = Modifier.width(360.dp), color = palette.container, shape = RoundedCornerShape(18.dp), border = androidx.compose.foundation.BorderStroke(1.dp, palette.strong.copy(alpha = 0.55f)), shadowElevation = 14.dp) {
                 Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("重命名会话", color = palette.textPrimary, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold)
                     SettingsField(
@@ -390,10 +393,11 @@ private fun SidebarContent(
                             graph.agent.renameThread(target.id, renameText)
                             renameTarget = null
                         }, Modifier.weight(1f))
-                    }
-                }
             }
         }
+    }
+    if (managerOpen) WorkspaceManagerDialog(graph, onDismiss = { managerOpen = false })
+}
         }
     }
 }

@@ -11,12 +11,18 @@ import android.view.DragEvent as AndroidDragEvent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,6 +52,7 @@ import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -66,6 +73,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -86,6 +94,7 @@ import androidx.compose.ui.unit.sp
 import com.deskone.AppGraph
 import com.deskone.core.model.AgentBackend
 import com.deskone.core.model.ChatThread
+import com.deskone.core.model.ModelLabels
 import com.deskone.core.model.effortTitle
 import com.deskone.data.image.CompressedImage
 import com.deskone.data.image.ImageCompressor
@@ -96,6 +105,7 @@ import com.deskone.state.SettingsSection
 import com.deskone.state.VisualPolicy
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
+import com.deskone.motion.deskTween
 import com.deskone.ui.components.AnchoredPopup
 import com.deskone.ui.components.DeskGlass
 import kotlinx.coroutines.Dispatchers
@@ -115,15 +125,15 @@ fun ComposerPane(
     thread: ChatThread,
     draft: String,
     onDraftChange: (String) -> Unit,
-    onSend: (List<AgentInputImage>) -> Unit,
+    onSend: (List<AgentInputImage>) -> Boolean,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalDeskPalette.current
     val context = LocalContext.current
     val resolver = context.contentResolver
     val scope = rememberCoroutineScope()
-    val agentThreadId by graph.agent.activeThreadId.collectAsState()
-    val streaming = agentThreadId == thread.id || thread.messages.lastOrNull()?.streaming == true
+    val runningThreads by graph.agent.runningThreads.collectAsState()
+    val streaming = thread.id in runningThreads
     val allCaps by graph.agent.threadCapabilities.collectAsState()
     val caps = allCaps[thread.id]
     val snapshot by graph.agent.snapshot.collectAsState()
@@ -246,10 +256,10 @@ fun ComposerPane(
                 keyboardActions = KeyboardActions(onSend = {
                     if (!streaming && !imageBusy && (draft.isNotBlank() || pendingImages.isNotEmpty()) && supportsOrNoImages(pendingImages.size, supportsImages) && thread.backend != AgentBackend.NONE) {
                         val images = pendingImages.map { AgentInputImage(it.image.mediaType, it.image.base64, it.image.name) }
-                        pendingImages.clear(); imageMessage = null; onSend(images)
+                        if (onSend(images)) { pendingImages.clear(); imageMessage = null }
                     }
                 }),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 24.dp, max = 176.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 24.dp, max = 176.dp).animateContentSize(deskTween(210)),
                 decorationBox = { inner ->
                     Box {
                         if (draft.isEmpty()) {
@@ -289,23 +299,15 @@ fun ComposerPane(
                 AgentModelPicker(graph, thread, caps, activeRecord)
                 Spacer(Modifier.width(6.dp))
                 val canSend = (streaming || (!imageBusy && (draft.isNotBlank() || pendingImages.isNotEmpty()) && supportsOrNoImages(pendingImages.size, supportsImages))) && thread.backend != AgentBackend.NONE
-                Box(
-                    modifier = Modifier.size(32.dp).clip(CircleShape).background(if (!streaming && canSend) palette.sendBg else palette.high).clickable(enabled = streaming || canSend) {
-                        if (streaming) graph.agent.stop()
-                        else {
-                            val images = pendingImages.map { AgentInputImage(it.image.mediaType, it.image.base64, it.image.name) }
-                            pendingImages.clear(); imageMessage = null; onSend(images)
-                        }
+                SendActionButton(
+                    streaming = streaming,
+                    enabled = streaming || canSend,
+                    onStop = { graph.agent.stop(thread.id) },
+                    onSend = {
+                        val images = pendingImages.map { AgentInputImage(it.image.mediaType, it.image.base64, it.image.name) }
+                        if (onSend(images)) { pendingImages.clear(); imageMessage = null }
                     },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = if (streaming) Icons.Rounded.Stop else Icons.Rounded.ArrowUpward,
-                        contentDescription = if (streaming) "停止" else "发送",
-                        tint = when { streaming -> palette.textPrimary; canSend -> palette.sendFg; else -> palette.textMuted },
-                        modifier = Modifier.size(17.dp),
-                    )
-                }
+                )
             }
         }
     }
@@ -327,6 +329,31 @@ private fun ComposerIconButton(icon: ImageVector, label: String, onClick: () -> 
     }
 }
 
+/** 发送/停止共用一个按钮：按下立即缩放与变色，状态切换短淡入，不改变输入框焦点。 */
+@Composable
+private fun SendActionButton(streaming: Boolean, enabled: Boolean, onStop: () -> Unit, onSend: () -> Unit) {
+    val palette = LocalDeskPalette.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed && enabled) 0.88f else 1f, deskTween(if (pressed) 90 else 150), label = "发送按压")
+    val background by animateColorAsState(if (!streaming && enabled) palette.sendBg else palette.high, deskTween(140), label = "发送背景")
+    Box(
+        modifier = Modifier.size(34.dp).graphicsLayer { scaleX = scale; scaleY = scale }.clip(CircleShape)
+            .background(background)
+            .clickable(interactionSource = interaction, indication = null, enabled = enabled) { if (streaming) onStop() else onSend() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Crossfade(targetState = streaming, animationSpec = deskTween(110), label = "发送与停止") { isStop ->
+            Icon(
+                imageVector = if (isStop) Icons.Rounded.Stop else Icons.Rounded.ArrowUpward,
+                contentDescription = if (isStop) "停止" else "发送",
+                tint = when { isStop -> palette.textPrimary; enabled -> palette.sendFg; else -> palette.textMuted },
+                modifier = Modifier.size(17.dp),
+            )
+        }
+    }
+}
+
 @Composable
 private fun PermissionModeChip(graph: AppGraph, thread: ChatThread, caps: AgentSessionCapabilities?) {
     val palette = LocalDeskPalette.current
@@ -334,7 +361,8 @@ private fun PermissionModeChip(graph: AppGraph, thread: ChatThread, caps: AgentS
     var anchor by remember { mutableStateOf(Rect.Zero) }
     val modes = caps?.modes.orEmpty()
     val current = modes.firstOrNull { it.id == caps?.mode }
-    val title = current?.label ?: modes.firstOrNull()?.label ?: "权限模式"
+    val title = if (current != null) ModelLabels.modeTitle(current.id, current.label)
+        else modes.firstOrNull()?.let { ModelLabels.modeTitle(it.id, it.label) } ?: "权限模式"
     val icon = if (caps?.mode?.contains("bypass", ignoreCase = true) == true || caps?.mode == "full-access") Icons.Rounded.LockOpen else Icons.Rounded.Shield
     val enabled = modes.isNotEmpty()
 
@@ -354,7 +382,7 @@ private fun PermissionModeChip(graph: AppGraph, thread: ChatThread, caps: AgentS
             if (modes.isEmpty()) Text("当前会话没有报告可切换的权限模式", color = palette.textMuted, fontSize = DeskType.caption, modifier = Modifier.padding(10.dp))
             Column(Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState())) {
                 modes.forEach { mode ->
-                    PopupOption(title = mode.label, subtitle = mode.description, selected = mode.id == caps?.mode, onClick = {
+                    PopupOption(title = ModelLabels.modeTitle(mode.id, mode.label), subtitle = mode.description, selected = mode.id == caps?.mode, onClick = {
                         graph.agent.setMode(thread.id, mode.id); expanded = false
                     })
                 }
@@ -385,7 +413,15 @@ private fun AgentModelPicker(graph: AppGraph, thread: ChatThread, caps: AgentSes
     }
 
     val options = VisualPolicy.modelOptions(activeRecord, caps?.models.orEmpty())
-    val modelLabel = caps?.model?.let { id -> options.firstOrNull { it.id == id }?.label ?: id }
+    val providers by graph.providers.providers.collectAsState()
+    val names = remember(providers) {
+        providers.flatMap { it.models }.associate { it.id.trim() to it.displayName.ifBlank { ModelLabels.pretty(it.id) } }
+    }
+    val modelId = ModelLabels.extractModelId(caps?.model.orEmpty())
+    val modelLabel = modelId.takeIf { it.isNotBlank() }?.let { id ->
+        options.firstOrNull { it.id == id }?.label?.let { label -> ModelLabels.display(id, names + (id to label)) }
+            ?: ModelLabels.display(id, names)
+    }
     val effortLabel = caps?.effort?.takeIf { it.isNotBlank() }?.let(::effortTitle)
     val label = if (thread.backend == AgentBackend.NONE) "选择 Agent" else listOfNotNull(thread.backend.label, modelLabel, effortLabel).joinToString(" · ")
 
@@ -426,28 +462,24 @@ private fun AgentModelPicker(graph: AppGraph, thread: ChatThread, caps: AgentSes
                 options.takeIf { it.isNotEmpty() }?.let { list ->
                     PopupDivider()
                     PopupHeading(activeRecord?.let { "模型 · ${it.name}" } ?: "模型")
-                    Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
-                        list.forEach { item ->
-                            PopupOption(title = item.label, subtitle = item.description, selected = item.id == caps?.model, onClick = {
-                                graph.agent.setModel(thread.id, item.id, graph.shell::showToast); expanded = false
-                            })
-                        }
+                    list.forEach { item ->
+                        PopupOption(title = ModelLabels.display(item.id, names + (item.id to item.label)), subtitle = item.description, selected = item.id == modelId, onClick = {
+                            graph.agent.setModel(thread.id, item.id, graph.shell::showToast); expanded = false
+                        })
                     }
                 }
                 // 优先使用当前服务商模型的推理档位；走账号登录没有模型配置时才回落到会话能力。
-                val levels = VisualPolicy.reasoningLevels(activeRecord, caps?.model, caps?.efforts.orEmpty().map { it.id })
+                val levels = VisualPolicy.reasoningLevels(activeRecord, modelId.takeIf { it.isNotBlank() }, caps?.efforts.orEmpty().map { it.id })
                 if (levels.isNotEmpty()) {
                     PopupDivider()
                     PopupHeading("思考强度")
-                    Column(Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState())) {
-                        levels.forEach { level ->
-                            PopupOption(
-                                title = effortTitle(level),
-                                subtitle = null,
-                                selected = caps?.effort == level,
-                                onClick = { graph.agent.setEffort(thread.id, level, graph.shell::showToast); expanded = false },
-                            )
-                        }
+                    levels.forEach { level ->
+                        PopupOption(
+                            title = effortTitle(level),
+                            subtitle = null,
+                            selected = caps?.effort == level,
+                            onClick = { graph.agent.setEffort(thread.id, level, graph.shell::showToast); expanded = false },
+                        )
                     }
                 }
             }
@@ -459,8 +491,16 @@ private fun AgentModelPicker(graph: AppGraph, thread: ChatThread, caps: AgentSes
 
 @Composable
 internal fun PopupCard(content: @Composable () -> Unit) {
-    DeskGlass(modifier = Modifier.fillMaxWidth().padding(2.dp), priority = 20) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(6.dp)) { content() }
+    val palette = LocalDeskPalette.current
+    val maxPopupHeight = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.72f).coerceIn(220f, 560f).dp
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(2.dp),
+        shape = RoundedCornerShape(18.dp),
+        color = palette.container,
+        border = BorderStroke(1.dp, palette.strong.copy(alpha = 0.55f)),
+        shadowElevation = 12.dp,
+    ) {
+        Column(Modifier.fillMaxWidth().heightIn(max = maxPopupHeight).verticalScroll(rememberScrollState()).padding(6.dp)) { content() }
     }
 }
 
@@ -478,7 +518,9 @@ internal fun PopupDivider() {
 internal fun PopupOption(title: String, subtitle: String?, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
     val palette = LocalDeskPalette.current
     Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 38.dp).clip(RoundedCornerShape(10.dp)).clickable(enabled = enabled, onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 38.dp).clip(RoundedCornerShape(10.dp))
+            .background(if (selected) palette.high.copy(alpha = 0.75f) else Color.Transparent)
+            .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {

@@ -3,11 +3,15 @@ package com.deskone.ui.settings
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -15,15 +19,21 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
+import androidx.compose.material3.Surface
+import androidx.compose.animation.core.Animatable
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -37,8 +47,7 @@ import com.deskone.core.model.AgentBackend
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.theme.MonoFamily
-import com.deskone.ui.components.DeskGlass
-import com.deskone.ui.components.DialogBackdropBlur
+import kotlinx.coroutines.launch
 
 /**
  * 手动登录弹窗。网页一律交给系统浏览器（Intent.ACTION_VIEW）；Codex 显示设备码并自动轮询，
@@ -59,6 +68,19 @@ internal fun LoginDialog(graph: AppGraph) {
     val state = current.state
     val terminal = state in setOf("completed", "failed", "timed-out", "cancelled", "error") || !current.error.isNullOrBlank()
     val isCodex = current.backend == "codex"
+    val progress = remember(current.eventIdOrBackendKey()) { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    var closing by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { progress.animateTo(1f, com.deskone.motion.deskTween(220)) }
+    val requestClose: () -> Unit = {
+        if (!closing && !busy) {
+            closing = true
+            scope.launch {
+                progress.animateTo(0f, com.deskone.motion.deskTween(150))
+                graph.agent.dismissAuth()
+            }
+        }
+    }
     val canSubmitCode = !isCodex && current.loginId != null && (current.input == "code" || state == "waiting") && current.url != null
     fun openBrowser() {
         val url = current.url?.takeIf { it.isNotBlank() } ?: return
@@ -66,9 +88,14 @@ internal fun LoginDialog(graph: AppGraph) {
             .onFailure { localStatus = "无法打开系统浏览器：${it.message}" }
     }
 
-    Dialog(onDismissRequest = { if (!busy) graph.agent.dismissAuth() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        DialogBackdropBlur()
-        DeskGlass(shape = RoundedCornerShape(28.dp), priority = 21, modifier = Modifier.widthIn(max = 480.dp).padding(20.dp)) {
+    Dialog(onDismissRequest = requestClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.38f)).clickable(interactionSource = null, indication = null, onClick = requestClose), contentAlignment = Alignment.Center) {
+        val p = progress.value.coerceIn(0f, 1f)
+        Surface(
+            shape = RoundedCornerShape(18.dp), color = palette.container,
+            border = BorderStroke(1.dp, palette.strong.copy(alpha = 0.55f)), shadowElevation = 18.dp,
+            modifier = Modifier.widthIn(max = 480.dp).padding(20.dp).graphicsLayer { alpha = p; scaleX = 0.97f + 0.03f * p; scaleY = scaleX }.clickable { },
+        ) {
             Column(Modifier.fillMaxWidth().padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("登录 $backend", color = palette.textPrimary, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold)
                 when {
@@ -112,12 +139,15 @@ internal fun LoginDialog(graph: AppGraph) {
                     if (!terminal && current.loginId != null) {
                         SettingsChoice("取消登录", false, { graph.agent.cancelLogin(current.backend, current.loginId.orEmpty()) }, Modifier.weight(1f), enabled = !busy)
                     }
-                    SettingsChoice(if (terminal) "关闭" else "稍后处理", terminal, { graph.agent.dismissAuth() }, Modifier.weight(1f))
+                    SettingsChoice(if (terminal) "关闭" else "稍后处理", terminal, requestClose, Modifier.weight(1f))
                 }
             }
         }
+        }
     }
 }
+
+private fun com.deskone.dsh.AgentBackendAuthView.eventIdOrBackendKey(): String = "$backend:${loginId ?: state}"
 
 /** 非 Codex 的粘贴码流程已显示大按钮，URL 文本只用于没有可提交输入的状态。 */
 private fun elseBranchNeedsUrl(view: com.deskone.dsh.AgentBackendAuthView): Boolean =

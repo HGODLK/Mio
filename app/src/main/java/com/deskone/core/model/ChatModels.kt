@@ -26,13 +26,18 @@ data class ToolCallState(
     val status: ToolCallStatus = ToolCallStatus.RUNNING,
     val summary: String = "",
     val result: String = "",
+    /** 输出超过客户端缓冲上限时保留末尾并明确标记，避免静默丢内容或无限占内存。 */
+    val resultTruncated: Boolean = false,
     val diff: FileDiff? = null,
     val targetPath: String? = null,
     /** 工具实际执行耗时；0 表示未执行或旧记录。 */
     val durationMs: Long = 0L,
+    /** 真实事件时间，用于运行中计时；旧记录为 0。 */
+    val startedAtMs: Long = 0L,
+    val endedAtMs: Long = 0L,
 )
 
-enum class ToolCallStatus { RUNNING, WAITING_APPROVAL, SUCCESS, DENIED, FAILED }
+enum class ToolCallStatus { RUNNING, WAITING_APPROVAL, SUCCESS, DENIED, FAILED, INTERRUPTED }
 
 enum class GateStatus { PENDING, APPROVED, DENIED }
 
@@ -69,6 +74,8 @@ data class ChatMessage(
     val thinkingDurationMs: Long = 0L,
     val thinkingRunning: Boolean = false,
     val toolCalls: List<ToolCallState> = emptyList(),
+    /** 真实事件顺序；旧数据由 [legacyMessageBlocks] 兼容。 */
+    val blocks: List<MessageContentBlock> = emptyList(),
     val safetyGate: SafetyGateState? = null,
     val questionGate: QuestionGateState? = null,
     val streaming: Boolean = false,
@@ -77,6 +84,12 @@ data class ChatMessage(
     val createdAt: Long = System.currentTimeMillis(),
     /** 整轮回复从发出到结束的耗时；0 表示仍在生成或旧记录。 */
     val durationMs: Long = 0L,
+    /** 仅用户消息：本地提交与主机回传的合并标识。 */
+    val clientMessageId: String? = null,
+    val sendState: SendState = SendState.SENT,
+    /** 只有主机明确上报 Token 时才记录，否则保持 null。 */
+    val inputTokens: Long? = null,
+    val outputTokens: Long? = null,
 )
 
 data class ChatThread(
@@ -98,4 +111,13 @@ data class Project(
     val relativePath: String,
     val workspaceId: String? = null,
     val guestPath: String? = null,
+    val storageKind: WorkspaceStorageKind = WorkspaceStorageKind.DEFAULT,
+    /** SAF 源目录授权 URI；运行时操作的是 rootfs 内真实工作副本。 */
+    val sourceTreeUri: String? = null,
+    val locationLabel: String = "/root/workspace",
 )
+
+enum class WorkspaceStorageKind(val label: String) {
+    DEFAULT("DeskOne 工作区"),
+    SAF_WORKING_COPY("外部目录 · 工作副本"),
+}

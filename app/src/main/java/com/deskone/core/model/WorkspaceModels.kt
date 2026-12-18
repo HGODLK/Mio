@@ -1,10 +1,13 @@
 package com.deskone.core.model
 
 data class WorkspaceFile(
-    val relativePath: String,
-    val isDirectory: Boolean,
-    val sizeBytes: Long,
-    val editable: Boolean,
+    val relativePath: String = "",
+    val isDirectory: Boolean = false,
+    val sizeBytes: Long = 0L,
+    val editable: Boolean = false,
+    val lastModifiedMs: Long = 0L,
+    /** 目录子项数量；-1 表示尚未按需加载。 */
+    val childCount: Int = -1,
 )
 
 data class GitFileChange(
@@ -38,6 +41,7 @@ data class WorkspaceUiState(
     val editorOriginal: String = "",
     val editorDirty: Boolean = false,
     val editorEditable: Boolean = true,
+    val editorExternalConflict: Boolean = false,
     val selectedDiff: FileDiff? = null,
     val loading: Boolean = false,
     val statusMessage: String? = null,
@@ -45,15 +49,91 @@ data class WorkspaceUiState(
 
 sealed interface OfficeDocument {
     data class Markdown(val source: String) : OfficeDocument
+    data class Text(val source: String) : OfficeDocument
     data class Csv(val rows: List<List<String>>) : OfficeDocument
     data class Spreadsheet(val sheets: List<SheetPreview>) : OfficeDocument
     data class Docx(val blocks: List<DocxBlock>) : OfficeDocument
+    data class Pptx(val presentation: PptxPresentation) : OfficeDocument
+    data class Pdf(val fileName: String, val pageCount: Int) : OfficeDocument
+    data class Image(val fileName: String, val bytes: ByteArray) : OfficeDocument
     data class Unsupported(val fileName: String, val message: String) : OfficeDocument
 }
 
-data class SheetPreview(val name: String, val rows: List<List<String>>)
+data class SheetPreview(
+    val name: String,
+    val rows: List<List<String>>,
+    /** Excel 字符列宽，单位约为默认字体字符数。 */
+    val columnWidths: List<Float> = emptyList(),
+    /** 合并区域，格式如 A1:C1。 */
+    val mergedCells: List<String> = emptyList(),
+)
 
 sealed interface DocxBlock {
-    data class Paragraph(val text: String, val heading: Boolean = false) : DocxBlock
+    data class Paragraph(val text: String, val heading: Boolean = false, val bold: Boolean = false, val italic: Boolean = false) : DocxBlock
     data class Table(val rows: List<List<String>>) : DocxBlock
+    data class Image(val bytes: ByteArray, val alt: String = "") : DocxBlock
 }
+
+enum class PptxAlign { LEFT, CENTER, RIGHT }
+
+data class PptxRun(
+    val text: String,
+    val fontSizePt: Float = 18f,
+    val bold: Boolean = false,
+    val italic: Boolean = false,
+    val colorArgb: Int? = null,
+    val fontFamily: String? = null,
+)
+
+data class PptxParagraph(
+    val runs: List<PptxRun>,
+    val align: PptxAlign = PptxAlign.LEFT,
+    val bullet: Boolean = false,
+)
+
+sealed interface PptxElement {
+    val id: String
+    val x: Float
+    val y: Float
+    val width: Float
+    val height: Float
+    val rotation: Float
+
+    data class Shape(
+        override val id: String,
+        override val x: Float,
+        override val y: Float,
+        override val width: Float,
+        override val height: Float,
+        override val rotation: Float,
+        val preset: String,
+        val fillArgb: Int?,
+        val lineArgb: Int?,
+        val paragraphs: List<PptxParagraph>,
+    ) : PptxElement
+
+    data class Picture(
+        override val id: String,
+        override val x: Float,
+        override val y: Float,
+        override val width: Float,
+        override val height: Float,
+        override val rotation: Float,
+        val bytes: ByteArray,
+        val alt: String,
+    ) : PptxElement
+}
+
+data class PptxSlide(
+    val index: Int,
+    val backgroundArgb: Int?,
+    val elements: List<PptxElement>,
+    val notes: String = "",
+)
+
+data class PptxPresentation(
+    val widthEmu: Long,
+    val heightEmu: Long,
+    val slides: List<PptxSlide>,
+    val warnings: List<String> = emptyList(),
+)

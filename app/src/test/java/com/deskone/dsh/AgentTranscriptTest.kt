@@ -72,7 +72,7 @@ class AgentTranscriptTest {
         assertTrue(JSONObject(execute.argumentsJson).getString("command") == "pwd")
         assertEquals("edit", AgentToolNormalizer.normalize("Edit", JSONObject().put("file_path", "a.kt").toString()).name)
         val bash = DshToolPresenter.describe("bash", execute.argumentsJson)
-        assertEquals("运行", bash.verb)
+        assertEquals("运行命令", bash.verb)
     }
 
     @Test fun hiddenTaskToolsDoNotDrawRowsAndTodosUpdateTheDock() {
@@ -108,7 +108,7 @@ class AgentTranscriptTest {
         val waiting = transcript.messages().single()
         assertEquals("p1", waiting.safetyGate?.id)
         assertEquals("bash", waiting.toolCalls.single().name)
-        assertEquals("运行", DshToolPresenter.describe(waiting.toolCalls.single().name, waiting.toolCalls.single().argumentsJson).verb)
+        assertEquals("运行命令", DshToolPresenter.describe(waiting.toolCalls.single().name, waiting.toolCalls.single().argumentsJson).verb)
 
         transcript.apply(
             listOf(
@@ -166,6 +166,6 @@ class AgentTranscriptTest {
         assertEquals("edit", tool.name)
         assertEquals(1, tool.diff?.added)
         assertEquals(1, tool.diff?.deleted)
-        assertEquals("编辑", DshToolPresenter.describe(tool.name, tool.argumentsJson).verb)
+        assertEquals("编辑文件", DshToolPresenter.describe(tool.name, tool.argumentsJson).verb)
     }
 }

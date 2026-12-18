@@ -14,22 +14,28 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.deskone.AppGraph
 import com.deskone.state.WorkbenchTab
+import com.deskone.motion.deskTween
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.ui.browser.BrowserTabPane
@@ -53,16 +59,23 @@ fun WorkbenchPane(
     val palette = LocalDeskPalette.current
     val shell by graph.shell.state.collectAsState()
     val active = shell.activeTab
+    // 不同时组合两套重量级页面：切换时只保留当前页并做短淡入/位移动画，WebView/编辑器/文档解析器不重复创建。
+    val reveal = remember { Animatable(1f) }
+    LaunchedEffect(active) {
+        reveal.snapTo(0.82f)
+        reveal.animateTo(1f, deskTween(180))
+    }
     Column(modifier.clipToBounds().background(palette.base)) {
         PanelTabBar(graph, active, terminalOpen = shell.terminalOpen)
         DeskDivider()
-        Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
-            com.deskone.motion.DeskPage(active, { it.ordinal }) { tab ->
-                when (tab) {
-                    WorkbenchTab.CODE -> CodeTabPane(graph, Modifier.fillMaxSize())
-                    WorkbenchTab.BROWSER -> BrowserTabPane(graph, Modifier.fillMaxSize())
-                    WorkbenchTab.OFFICE -> OfficeTabPane(graph, Modifier.fillMaxSize())
-                }
+        Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().graphicsLayer {
+            alpha = reveal.value
+            translationX = (1f - reveal.value) * 10.dp.toPx()
+        }) {
+            when (active) {
+                WorkbenchTab.CODE -> CodeTabPane(graph, Modifier.fillMaxSize())
+                WorkbenchTab.BROWSER -> BrowserTabPane(graph, Modifier.fillMaxSize())
+                WorkbenchTab.OFFICE -> OfficeTabPane(graph, Modifier.fillMaxSize())
             }
         }
         if (shell.terminalOpen) {
@@ -84,11 +97,12 @@ private fun PanelTabBar(graph: AppGraph, active: WorkbenchTab, terminalOpen: Boo
         ) {
             WorkbenchTab.entries.forEach { tab ->
                 val selected = tab == active
+                val tabBackground by animateColorAsState(if (selected) palette.high else Color.Transparent, deskTween(180), label = "工作台页签背景")
                 Box(
                     modifier = Modifier
                         .height(28.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(if (selected) palette.high else Color.Transparent)
+                        .background(tabBackground)
                         .clickable { graph.shell.selectTab(tab) }
                         .padding(horizontal = 12.dp),
                     contentAlignment = Alignment.Center,

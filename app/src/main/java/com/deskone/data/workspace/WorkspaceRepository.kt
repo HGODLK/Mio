@@ -1,23 +1,105 @@
 package com.deskone.data.workspace
 
 import android.content.Context
+import android.net.Uri
+import android.provider.DocumentsContract
 import com.deskone.core.model.FileDiff
 import com.deskone.core.model.GitChangeSet
 import com.deskone.core.model.OfficeDocument
 import com.deskone.core.model.Project
+import com.deskone.core.model.WorkspaceStorageKind
 import com.deskone.core.model.WorkspaceFile
 import com.deskone.engine.files.GuestFiles
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.security.MessageDigest
+import java.util.UUID
 
-/** 工作区文件系统入口；DSH 工作区直接映射到 rootfs 的客人路径。 */
+/** 工作区文件系统入口；默认工作区直接映射 rootfs，外部 SAF 目录使用 rootfs 内真实工作副本。 */
 class WorkspaceRepository(private val context: Context) {
     private val baseDir = File(context.filesDir, "workspaces")
     private val rootfs get() = GuestFiles.rootfs(context)
+    private val prefs = context.getSharedPreferences("deskone_workspaces", Context.MODE_PRIVATE)
+    private var cached: List<Project>? = null
 
-    val projects: List<Project> = listOf(
-        Project("root-workspace", "工作区", "/root/workspace", guestPath = "/root/workspace"),
-    )
+    val projects: List<Project> get() = cached ?: loadProjects().also { cached = it }
+
+    private fun defaultProject() = Project("root-workspace", "工作区", "/root/workspace", guestPath = "/root/workspace", locationLabel = "/root/workspace")
+
+    private fun loadProjects(): List<Project> {
+        val raw = prefs.getString(KEY_PROJECTS, null)
+        val saved = if (raw.isNullOrBlank()) emptyList() else runCatching {
+            val array = JSONArray(raw)
+            (0 until array.length()).mapNotNull { index ->
+                val item = array.optJSONObject(index) ?: return@mapNotNull null
+                val id = item.optString("id")
+                val guest = item.optString("guestPath")
+                if (id.isBlank() || guest.isBlank() || id == DEFAULT_ID) return@mapNotNull null
+                Project(
+                    id = id, name = item.optString("name").ifBlank { "外部目录" }, relativePath = guest,
+                    guestPath = guest,
+                    storageKind = runCatching { WorkspaceStorageKind.valueOf(item.optString("storageKind")) }.getOrDefault(WorkspaceStorageKind.SAF_WORKING_COPY),
+                    sourceTreeUri = item.optString("sourceTreeUri").ifBlank { null },
+                    locationLabel = item.optString("locationLabel").ifBlank { guest },
+                )
+            }
+        }.getOrDefault(emptyList())
+        return listOf(defaultProject()) + saved
+    }
+
+    private fun persist(projects: List<Project>) {
+        cached = listOf(defaultProject()) + projects.filter { it.id != DEFAULT_ID }
+        prefs.edit().putString(KEY_PROJECTS, JSONArray().apply {
+            cached!!.filter { it.id != DEFAULT_ID }.forEach { project ->
+                put(JSONObject().put("id", project.id).put("name", project.name).put("guestPath", project.guestPath)
+                    .put("storageKind", project.storageKind.name).put("sourceTreeUri", project.sourceTreeUri ?: "")
+                    .put("locationLabel", project.locationLabel))
+            }
+        }.toString()).apply()
+    }
+
+    /** 新建外部目录工作副本；源目录只通过 SAF 授权访问，运行时 cwd 是 rootfs 内的真实目录。 */
+    fun addExternalWorkspace(displayName: String, treeUri: Uri): Project {
+        val id = "workspace-${UUID.randomUUID().toString().take(8)}"
+        val guestPath = "/root/workspaces/$id"
+        val kind = storageDescription(treeUri)
+        val project = Project(
+            id = id, name = displayName.trim().ifBlank { "外部目录" }, relativePath = guestPath, guestPath = guestPath,
+            storageKind = WorkspaceStorageKind.SAF_WORKING_COPY, sourceTreeUri = treeUri.toString(),
+            locationLabel = kind,
+        )
+        root(project).mkdirs()
+        persist(projects + project)
+        return project
+    }
+
+    fun renameWorkspace(id: String, name: String): List<Project> {
+        if (id == DEFAULT_ID || name.isBlank()) return projects
+        persist(projects.map { if (it.id == id) it.copy(name = name.trim()) else it })
+        return projects
+    }
+
+    /** 只移除记录，不删除外部原目录；工作副本留在 rootfs 以免误删尚未同步内容。 */
+    fun removeWorkspace(id: String): List<Project> {
+        if (id == DEFAULT_ID) return projects
+        persist(projects.filterNot { it.id == id })
+        return projects
+    }
+
+    private fun storageDescription(uri: Uri): String {
+        val docId = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull().orEmpty()
+        val volume = docId.substringBefore(':', "")
+        val suffix = docId.substringAfter(':', "").let { if (it.isBlank()) "" else "/$it" }
+        return when {
+            volume.equals("primary", true) -> "内部共享存储$suffix · 工作副本"
+            volume.matches(Regex("[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}")) -> "外接存储（TF/U 盘/硬盘）$suffix · 工作副本"
+            volume.isNotBlank() -> "外部目录（$volume）$suffix · 工作副本"
+            else -> "系统文件选择器目录 · 工作副本"
+        }
+    }
 
     fun ensureWorkspaces(): List<Project> {
         projects.forEach { project -> root(project).mkdirs() }
@@ -31,21 +113,19 @@ class WorkspaceRepository(private val context: Context) {
     }
 
     fun listFiles(project: Project): List<WorkspaceFile> {
-        val root = root(project)
-        if (!root.isDirectory) return emptyList()
-        return root.walkTopDown()
-            .onEnter { it.name !in SKIP_DIRS && it != root }
-            .filter { it.isFile }
-            .map { file ->
-                WorkspaceFile(
-                    relativePath = file.relativeTo(root).invariantSeparatorsPath,
-                    isDirectory = false,
-                    sizeBytes = file.length(),
-                    editable = isTextPath(file.name),
-                )
-            }
-            .sortedBy { it.relativePath.lowercase() }
-            .toList()
+        val root = runCatching { root(project).canonicalFile }.getOrNull() ?: return emptyList()
+        return WorkspaceScanner.scan(root)
+    }
+
+    /** 按需读取单层目录；大目录不会在展开前递归扫描。 */
+    fun listChildren(project: Project, relativeDir: String = ""): List<WorkspaceFile> {
+        val root = runCatching { root(project).canonicalFile }.getOrNull() ?: return emptyList()
+        return WorkspaceScanner.listChildren(root, relativeDir)
+    }
+
+    private fun inside(root: File, target: File): Boolean {
+        val rootPath = root.path
+        return target.path == rootPath || target.path.startsWith(rootPath + File.separator)
     }
 
     fun readText(project: Project, path: String): String {
@@ -106,7 +186,10 @@ class WorkspaceRepository(private val context: Context) {
     }
 
     private companion object {
-        val SKIP_DIRS = setOf(".git", "node_modules", "build", ".dsh", ".gradle")
+        const val KEY_PROJECTS = "projects_v1"
+        const val DEFAULT_ID = "root-workspace"
+        const val MAX_SCAN_ENTRIES = WorkspaceScanner.MAX_SCAN_ENTRIES
+        val SKIP_DIRS = setOf(".git", "node_modules", "build", ".dsh", ".gradle", ".venv", "__pycache__", ".cache", "dist", "target")
         val TEXT_EXTENSIONS = setOf(
             "kt", "kts", "java", "xml", "json", "md", "markdown", "txt", "html", "htm", "css", "js", "ts",
             "csv", "tsv", "yml", "yaml", "gradle", "properties", "sh", "py", "c", "h", "cpp", "hpp",

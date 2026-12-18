@@ -1,6 +1,7 @@
 package com.deskone.ui.settings
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -32,17 +33,20 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.animation.core.Animatable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -58,8 +62,7 @@ import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.theme.MonoFamily
 import com.deskone.ui.components.DeskIconButton
-import com.deskone.ui.components.DeskGlass
-import com.deskone.ui.components.DialogBackdropBlur
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 private sealed interface SettingsDetail {
@@ -74,6 +77,18 @@ fun SettingsDialog(graph: AppGraph, onDismiss: () -> Unit) {
     val palette = LocalDeskPalette.current
     val shell by graph.shell.state.collectAsState()
     val section = shell.settingsSection
+    val progress = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    var closing by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { progress.animateTo(1f, com.deskone.motion.deskTween(240)) }
+    fun requestClose() {
+        if (closing) return
+        closing = true
+        scope.launch {
+            progress.animateTo(0f, com.deskone.motion.deskTween(160))
+            onDismiss()
+        }
+    }
     var detail by remember(section) { mutableStateOf<SettingsDetail?>(null) }
     LaunchedEffect(shell.detailRequest) {
         when (shell.detailRequest) {
@@ -82,25 +97,31 @@ fun SettingsDialog(graph: AppGraph, onDismiss: () -> Unit) {
         }
     }
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        DialogBackdropBlur()
+    Dialog(onDismissRequest = { requestClose() }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val wide = maxWidth >= 700.dp
             val cardWidth = if (wide) minOf(960.dp, maxWidth * 0.86f) else maxWidth * 0.94f
             val cardHeight = if (maxHeight < 600.dp) maxHeight * 0.94f else maxHeight * 0.88f
             Box(Modifier.fillMaxSize()) {
-                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.34f)).clickable(interactionSource = null, indication = null, onClick = onDismiss))
-                DeskGlass(modifier = Modifier.align(Alignment.Center).width(cardWidth).height(cardHeight), shape = RoundedCornerShape(28.dp), priority = 20) {
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.42f)).clickable(interactionSource = null, indication = null, onClick = { requestClose() }))
+                val p = progress.value.coerceIn(0f, 1f)
+                Surface(
+                    modifier = Modifier.align(Alignment.Center).width(cardWidth).height(cardHeight).graphicsLayer {
+                        alpha = p; scaleX = 0.975f + 0.025f * p; scaleY = scaleX
+                    }.clickable { },
+                    shape = RoundedCornerShape(20.dp), color = palette.container,
+                    border = BorderStroke(1.dp, palette.strong.copy(alpha = 0.55f)), shadowElevation = 18.dp,
+                ) {
                     if (wide) {
                         Row(Modifier.fillMaxSize()) {
-                            SettingsNav(section, { graph.shell.openSettings(it) }, Modifier.width(220.dp).fillMaxHeight().background(palette.low.copy(alpha = 0.38f)))
-                            SettingsContent(graph, section, detail, { detail = it }, onDismiss, Modifier.weight(1f).fillMaxHeight())
+                            SettingsNav(section, { graph.shell.openSettings(it) }, Modifier.width(220.dp).fillMaxHeight().background(palette.low))
+                            SettingsContent(graph, section, detail, { detail = it }, { requestClose() }, Modifier.weight(1f).fillMaxHeight())
                         }
                     } else {
                         Column(Modifier.fillMaxSize()) {
                             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 10.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text("设置", color = palette.textPrimary, fontSize = DeskType.display, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                                DeskIconButton(Icons.Rounded.Close, "关闭设置", onDismiss)
+                                DeskIconButton(Icons.Rounded.Close, "关闭设置", { requestClose() })
                             }
                             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 SettingsSection.entries.forEach { item -> SettingsChoice(item.label, item == section, { graph.shell.openSettings(item) }) }

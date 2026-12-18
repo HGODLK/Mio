@@ -1,5 +1,6 @@
 package com.deskone.state
 
+import com.deskone.core.model.ModelLabels
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
@@ -250,8 +251,9 @@ object VisualPolicy {
         } ?: session
 
     fun supportsImages(record: ProviderRecord?, currentModelId: String?, loggedInAccount: Boolean, sessionImages: Boolean?): Boolean {
+        val current = ModelLabels.extractModelId(currentModelId.orEmpty())
         if (record != null && record.hasKey && !record.pending) {
-            val model = record.models.firstOrNull { it.id == currentModelId } ?: record.models.firstOrNull()
+            val model = record.models.firstOrNull { it.id.trim() == current } ?: record.models.firstOrNull()
             if (model != null) return model.supportsImage
         }
         if (loggedInAccount && record == null) return true
@@ -260,7 +262,8 @@ object VisualPolicy {
     }
 
     fun reasoningLevels(record: ProviderRecord?, currentModelId: String?, sessionLevels: List<String>): List<String> {
-        val model = record?.models?.firstOrNull { it.id == currentModelId }
+        val current = ModelLabels.extractModelId(currentModelId.orEmpty())
+        val model = record?.models?.firstOrNull { it.id.trim() == current }
         if (model != null) return if (model.reasoningEnabled) model.tiers.map { it.level }.distinct() else emptyList()
         return sessionLevels
     }

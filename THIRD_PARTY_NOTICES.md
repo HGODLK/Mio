@@ -19,3 +19,12 @@ DeskOne 是 [ccch1mneyyy/dsh-go](https://github.com/ccch1mneyyy/dsh-go) 的非�
 - Termux PRoot 5.1.107.105、libtalloc 2.5.0、libandroid-shmem 0.7：GPL/LGPL 等各自许可，见运行时许可目录。
 
 未预装 `@deepseek-ai/dsh`、`dsh-go-bridge`、pnpm 或补丁文件；DSH 仅在用户从设置手动下载时由 npm 安装到 rootfs。
+
+## 本轮新增的 Android 端第三方库
+
+- CommonMark Java `0.24.0`（`org.commonmark:commonmark`）及其官方扩展 `commonmark-ext-gfm-tables`、`commonmark-ext-gfm-strikethrough`、`commonmark-ext-task-list-items`、`commonmark-ext-autolink`：BSD-2-Clause，用于 Markdown 块/行内解析；DeskOne 自行实现 Compose 渲染、代码着色、数学 Unicode 展示与工作区本地图片加载。
+- AndroidX DocumentFile `1.0.1`：Apache-2.0，用于系统文件选择器（SAF）外部目录的工作副本同步。
+
+## 仅测试依赖（不进入 APK）
+
+- `net.sf.kxml:kxml2:2.3.0`：BSD 许可，仅用于 JVM 单元测试的 XmlPullParser 实现；Android 运行时使用系统 XmlPullParser。

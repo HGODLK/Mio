@@ -1,7 +1,10 @@
 package com.deskone.ui.components
 
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image as ComposeImage
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,266 +13,450 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.LinkInteractionListener
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.theme.MonoFamily
-import com.deskone.theme.DeskType
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import java.util.Collections
 
-private sealed interface MdBlock {
-    data class Heading(val level: Int, val text: String) : MdBlock
-    data class Paragraph(val text: String) : MdBlock
-    data class Bullets(val items: List<String>, val ordered: Boolean) : MdBlock
-    data class Quote(val text: String) : MdBlock
-    data class Code(val language: String, val text: String) : MdBlock
-    data class Table(val rows: List<List<String>>) : MdBlock
-    data object Space : MdBlock
+/** 解析缓存只保存已完成消息的不可变块；流式过程按 36ms 合并，稳定块由数据结构相等跳过重组。 */
+internal object MarkdownParseCache {
+    private val cache = Collections.synchronizedMap(object : LinkedHashMap<String, List<MdBlock>>(24, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<MdBlock>>?): Boolean = size > 96
+    })
+    fun get(source: String): List<MdBlock>? = cache[source]
+    fun put(source: String, blocks: List<MdBlock>) { cache[source] = blocks }
 }
 
-/** 轻量 Markdown 渲染器：标题、段落、列表、引用、代码块、表格与行内强调。 */
+/**
+ * CommonMark AST 驱动的正文渲染：标题、嵌套列表、引用、代码高亮、表格、任务列表、链接、本地图片与数学公式。
+ * 不创建 WebView、不执行 HTML/JS；解析在后台调度器运行，避免流式 token 阻塞主线程。
+ */
 @Composable
 fun MarkdownText(
     source: String,
     modifier: Modifier = Modifier,
     baseColor: Color = LocalDeskPalette.current.textPrimary,
-    fontSize: Int = 15,
+    fontSize: Int = 16,
+    streaming: Boolean = false,
+    onOpenLink: (String) -> Unit = {},
+    imageLoader: (suspend (String) -> ByteArray?)? = null,
 ) {
     val palette = LocalDeskPalette.current
-    val blocks = rememberMarkdown(source)
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(9.dp)) {
+    val state = remember { mutableStateOf<List<MdBlock>?>(MarkdownParseCache.get(source)) }
+    LaunchedEffect(source, streaming) {
+        if (streaming) delay(36)
+        val result = withContext(Dispatchers.Default) { MarkdownParser.parse(source) }
+        if (!streaming) MarkdownParseCache.put(source, result)
+        state.value = result
+    }
+    val blocks = state.value
+    if (blocks == null) {
+        // 首帧只占原有正文位置，不把长文档同步解析卡在主线程。
+        Spacer(modifier.heightIn(min = 22.dp))
+        return
+    }
+    MarkdownBlocks(
+        blocks = blocks,
+        modifier = modifier,
+        baseColor = baseColor,
+        fontSize = fontSize,
+        compact = false,
+        onOpenLink = onOpenLink,
+        imageLoader = imageLoader,
+    )
+}
+
+@Composable
+private fun MarkdownBlocks(
+    blocks: List<MdBlock>,
+    modifier: Modifier,
+    baseColor: Color,
+    fontSize: Int,
+    compact: Boolean,
+    onOpenLink: (String) -> Unit,
+    imageLoader: (suspend (String) -> ByteArray?)?,
+) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp)) {
         blocks.forEach { block ->
-            when (block) {
-                is MdBlock.Heading -> Text(
-                    text = inlineMarkdown(block.text, palette.textEmph, palette.high),
+            MarkdownBlockView(block, baseColor, fontSize, compact, onOpenLink, imageLoader)
+        }
+    }
+}
+
+@Composable
+private fun MarkdownBlockView(
+    block: MdBlock,
+    baseColor: Color,
+    fontSize: Int,
+    compact: Boolean,
+    onOpenLink: (String) -> Unit,
+    imageLoader: (suspend (String) -> ByteArray?)?,
+) {
+    val palette = LocalDeskPalette.current
+    when (block) {
+        is MdBlock.Heading -> {
+            val size = when (block.level) {
+                1 -> 22; 2 -> 19; 3 -> 17; 4 -> 16; 5 -> 15; else -> 14
+            }
+            InlineRichText(
+                inlines = block.inlines,
+                color = baseColor,
+                fontSize = size,
+                fontWeight = FontWeight.SemiBold,
+                lineHeight = (size * 1.45f).sp,
+                onOpenLink = onOpenLink,
+            )
+        }
+        is MdBlock.Paragraph -> {
+            val hasText = block.inlines.any { it !is MdInline.Image && it !is MdInline.SoftBreak && it !is MdInline.HardBreak }
+            if (hasText) {
+                InlineRichText(
+                    inlines = block.inlines,
                     color = baseColor,
-                    fontSize = when (block.level) { 1 -> DeskType.headline; 2 -> DeskType.title; else -> DeskType.reading },
-                    lineHeight = when (block.level) { 1 -> 28.sp; 2 -> 24.sp; else -> 24.sp },
-                    fontWeight = FontWeight.SemiBold,
+                    fontSize = fontSize,
+                    lineHeight = (fontSize * 1.62f).sp,
+                    onOpenLink = onOpenLink,
                 )
-                is MdBlock.Paragraph -> Text(
-                    text = inlineMarkdown(block.text, palette.textEmph, palette.high),
-                    color = baseColor,
-                    fontSize = fontSize.sp,
-                    lineHeight = (fontSize + 7).sp,
-                )
-                is MdBlock.Bullets -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    block.items.forEachIndexed { index, item ->
-                        Row {
-                            Text(
-                                text = if (block.ordered) "${index + 1}." else "•",
-                                color = palette.textMuted,
-                                fontSize = fontSize.sp,
-                                lineHeight = (fontSize + 7).sp,
-                                modifier = Modifier.width(24.dp),
-                            )
-                            Text(
-                                text = inlineMarkdown(item, palette.textEmph, palette.high),
-                                color = baseColor,
-                                fontSize = fontSize.sp,
-                                lineHeight = (fontSize + 7).sp,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
+            }
+            block.inlines.filterIsInstance<MdInline.Image>().forEach { image ->
+                MarkdownImage(image, imageLoader, onOpenLink)
+            }
+        }
+        is MdBlock.CodeBlock -> MarkdownCodeBlock(block.language, block.text, fontSize)
+        is MdBlock.Quote -> Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(palette.low.copy(alpha = 0.45f)).padding(vertical = 8.dp),
+        ) {
+            Box(Modifier.width(3.dp).height(22.dp).padding(start = 0.dp).background(palette.accent.copy(alpha = 0.7f), RoundedCornerShape(2.dp)))
+            Spacer(Modifier.width(10.dp))
+            MarkdownBlocks(
+                blocks = block.blocks,
+                modifier = Modifier.weight(1f).padding(end = 10.dp),
+                baseColor = palette.textSecondary,
+                fontSize = (fontSize - 1).coerceAtLeast(13),
+                compact = true,
+                onOpenLink = onOpenLink,
+                imageLoader = imageLoader,
+            )
+        }
+        is MdBlock.ListBlock -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            block.items.forEachIndexed { index, item ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                    val marker = when {
+                        item.checked == true -> "☑"
+                        item.checked == false -> "☐"
+                        block.ordered -> "${block.start + index}."
+                        else -> "•"
                     }
-                }
-                is MdBlock.Quote -> Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(palette.low)
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                ) {
-                    Box(Modifier.width(3.dp).height(20.dp).background(palette.accent, RoundedCornerShape(2.dp)))
-                    Spacer(Modifier.width(10.dp))
                     Text(
-                        text = inlineMarkdown(block.text, palette.textEmph, palette.high),
-                        color = palette.textSecondary,
-                        fontSize = (fontSize - 1).sp,
-                        lineHeight = (fontSize + 5).sp,
+                        text = marker,
+                        color = when {
+                            item.checked == true -> palette.accent
+                            item.checked == false -> palette.textMuted
+                            else -> palette.textMuted
+                        },
+                        fontSize = fontSize.sp,
+                        lineHeight = (fontSize * 1.62f).sp,
+                        modifier = Modifier.width(if (block.ordered) 30.dp else 22.dp),
+                    )
+                    MarkdownBlocks(
+                        blocks = item.blocks,
                         modifier = Modifier.weight(1f),
+                        baseColor = baseColor,
+                        fontSize = fontSize,
+                        compact = true,
+                        onOpenLink = onOpenLink,
+                        imageLoader = imageLoader,
                     )
                 }
-                is MdBlock.Code -> Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(palette.low),
-                ) {
-                    if (block.language.isNotBlank()) {
-                        Text(
-                            text = block.language,
-                            color = palette.textMuted,
-                            fontSize = DeskType.caption,
-                            fontFamily = MonoFamily,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        )
-                    }
-                    Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-                        Text(
-                            text = block.text,
-                            color = palette.textPrimary,
-                            fontFamily = MonoFamily,
-                            fontSize = DeskType.detail,
-                            lineHeight = 20.sp,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        )
-                    }
-                }
-                is MdBlock.Table -> MarkdownTable(block.rows, palette.high, palette.subtle, palette.textPrimary)
-                MdBlock.Space -> Spacer(Modifier.height(2.dp))
             }
+        }
+        is MdBlock.Table -> MarkdownTable(block.rows, fontSize, onOpenLink)
+        is MdBlock.MathBlock -> Box(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(palette.low.copy(alpha = 0.7f)).padding(horizontal = 14.dp, vertical = 14.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = MathUnicode.format(block.formula),
+                color = palette.textPrimary,
+                fontSize = (fontSize + 1).sp,
+                lineHeight = (fontSize * 1.7f).sp,
+                textAlign = TextAlign.Center,
+            )
+        }
+        is MdBlock.Html -> Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(palette.low).padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text("HTML 原文（仅作文本显示，未执行）", color = palette.textMuted, fontSize = DeskType.micro)
+            SelectionContainer {
+                Text(block.raw, color = palette.textSecondary, fontSize = DeskType.caption, lineHeight = 18.sp, fontFamily = MonoFamily)
+            }
+        }
+        MdBlock.Divider -> Box(Modifier.fillMaxWidth().padding(vertical = 6.dp).height(1.dp).background(palette.subtle))
+    }
+}
+
+@Composable
+private fun InlineRichText(
+    inlines: List<MdInline>,
+    color: Color,
+    fontSize: Int,
+    lineHeight: androidx.compose.ui.unit.TextUnit,
+    onOpenLink: (String) -> Unit,
+    fontWeight: FontWeight = FontWeight.Normal,
+) {
+    val palette = LocalDeskPalette.current
+    val linkStyles = remember(palette.accent) {
+        TextLinkStyles(style = SpanStyle(color = palette.accent, fontWeight = FontWeight.Medium, textDecoration = TextDecoration.Underline))
+    }
+    val listener = remember(onOpenLink) {
+        object : LinkInteractionListener {
+            override fun onClick(link: LinkAnnotation) {
+                when (link) {
+                    is LinkAnnotation.Clickable -> onOpenLink(link.tag)
+                    is LinkAnnotation.Url -> onOpenLink(link.url)
+                }
+            }
+        }
+    }
+    val annotated = buildAnnotatedString {
+        appendInlines(inlines, palette, linkStyles, listener)
+    }
+    Text(
+        text = annotated,
+        color = color,
+        fontSize = fontSize.sp,
+        lineHeight = lineHeight,
+        fontWeight = fontWeight,
+    )
+}
+
+private val localPathPattern = Regex("""(?:(?:/root/workspaces?/)|(?:[A-Za-z0-9._\-\u4e00-\u9fff]+/))[A-Za-z0-9._\-\u4e00-\u9fff/]+\.[A-Za-z0-9]{1,8}""")
+
+private fun AnnotatedString.Builder.appendInlines(
+    inlines: List<MdInline>,
+    palette: com.deskone.theme.DeskPalette,
+    linkStyles: TextLinkStyles,
+    listener: LinkInteractionListener,
+) {
+    fun appendText(value: String) {
+        var cursor = 0
+        for (match in localPathPattern.findAll(value)) {
+            if (match.range.first > cursor) append(value.substring(cursor, match.range.first))
+            withLink(LinkAnnotation.Clickable(match.value, linkStyles, listener)) { append(match.value) }
+            cursor = match.range.last + 1
+        }
+        if (cursor < value.length) append(value.substring(cursor))
+    }
+    inlines.forEach { inline ->
+        when (inline) {
+            is MdInline.Literal -> appendText(inline.text.replace("\\$", "$"))
+            is MdInline.Strong -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                appendInlines(inline.children, palette, linkStyles, listener)
+            }
+            is MdInline.Emphasis -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
+                appendInlines(inline.children, palette, linkStyles, listener)
+            }
+            is MdInline.Strike -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough, color = palette.textMuted)) {
+                appendInlines(inline.children, palette, linkStyles, listener)
+            }
+            is MdInline.Code -> withStyle(SpanStyle(fontFamily = MonoFamily, color = palette.textEmph, background = palette.high)) {
+                append(inline.text)
+            }
+            is MdInline.Math -> withStyle(SpanStyle(color = palette.textEmph, fontStyle = FontStyle.Italic)) {
+                append(MathUnicode.format(inline.formula))
+            }
+            is MdInline.Link -> {
+                val dest = inline.destination
+                val link = if (dest.startsWith("http://") || dest.startsWith("https://") || dest.startsWith("mailto:")) {
+                    LinkAnnotation.Url(dest, linkStyles)
+                } else LinkAnnotation.Clickable(dest, linkStyles, listener)
+                withLink(link) { appendInlines(inline.children, palette, linkStyles, listener) }
+            }
+            is MdInline.Image -> withLink(LinkAnnotation.Clickable(inline.destination, linkStyles, listener)) {
+                append("[图片：${inline.alt.ifBlank { inline.destination }}]")
+            }
+            MdInline.SoftBreak -> append("\n")
+            MdInline.HardBreak -> append("\n")
         }
     }
 }
 
 @Composable
-private fun MarkdownTable(rows: List<List<String>>, header: Color, border: Color, textColor: Color) {
-    val columnCount = rows.maxOfOrNull { it.size } ?: 0
-    if (columnCount == 0) return
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .clip(RoundedCornerShape(8.dp))
-            .border(1.dp, border, RoundedCornerShape(8.dp)),
+private fun MarkdownCodeBlock(language: String, text: String, fontSize: Int) {
+    val palette = LocalDeskPalette.current
+    val clipboard = LocalClipboardManager.current
+    var expanded by remember { mutableStateOf(false) }
+    val lines = remember(text) { text.count { it == '\n' } + 1 }
+    val highlighted = remember(text, language, palette) { CodeHighlighter.highlight(text, language, palette) }
+    Column(
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(palette.low)
+            .border(1.dp, palette.subtle, RoundedCornerShape(12.dp)),
     ) {
-        Column {
-            rows.forEachIndexed { rowIndex, row ->
-                Row {
-                    for (column in 0 until columnCount) {
-                        Box(
-                            modifier = Modifier
-                                .width(148.dp)
-                                .background(if (rowIndex == 0) header else Color.Transparent)
-                                .border(0.5.dp, border)
-                                .padding(horizontal = 10.dp, vertical = 7.dp),
-                        ) {
-                            Text(
-                                text = inlineMarkdown(row.getOrNull(column).orEmpty(), LocalDeskPalette.current.textEmph, LocalDeskPalette.current.high),
-                                color = textColor,
-                                fontSize = DeskType.detail,
-                                fontWeight = if (rowIndex == 0) FontWeight.SemiBold else FontWeight.Normal,
-                            )
+        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 5.dp, bottom = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = language.ifBlank { "代码" }.lowercase(),
+                color = palette.textMuted,
+                fontSize = DeskType.caption,
+                fontFamily = MonoFamily,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                "复制",
+                color = palette.textSecondary,
+                fontSize = DeskType.caption,
+                modifier = Modifier.clip(RoundedCornerShape(7.dp)).clickable { clipboard.setText(AnnotatedString(text)) }.padding(horizontal = 7.dp, vertical = 3.dp),
+            )
+        }
+        Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+            SelectionContainer {
+                Text(
+                    text = highlighted,
+                    color = palette.textPrimary,
+                    fontFamily = MonoFamily,
+                    fontSize = (fontSize - 2).coerceAtLeast(13).sp,
+                    lineHeight = (fontSize + 4).sp,
+                    softWrap = false,
+                    maxLines = if (expanded) Int.MAX_VALUE else 80,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp, top = 2.dp),
+                )
+            }
+        }
+        if (lines > 80) {
+            Text(
+                text = if (expanded) "收起代码" else "展开全部代码（$lines 行）",
+                color = palette.accent,
+                fontSize = DeskType.caption,
+                modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(horizontal = 12.dp, vertical = 7.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun MarkdownTable(rows: List<MdTableRow>, fontSize: Int, onOpenLink: (String) -> Unit) {
+    if (rows.isEmpty()) return
+    val palette = LocalDeskPalette.current
+    val columnCount = rows.maxOfOrNull { it.cells.size }?.coerceAtLeast(1) ?: 1
+    var visibleRows by remember { mutableIntStateOf(minOf(rows.size, 80)) }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).clip(RoundedCornerShape(8.dp))
+                .border(1.dp, palette.subtle, RoundedCornerShape(8.dp)),
+        ) {
+            Column {
+                rows.take(visibleRows).forEach { row ->
+                    Row {
+                        for (column in 0 until columnCount) {
+                            val cell = row.cells.getOrNull(column)
+                            val align = when (cell?.align) {
+                                MdAlign.CENTER -> TextAlign.Center
+                                MdAlign.END -> TextAlign.End
+                                else -> TextAlign.Start
+                            }
+                            Box(
+                                Modifier.width(164.dp)
+                                    .background(if (row.header) palette.high else if (rows.indexOf(row) % 2 == 1) palette.low.copy(alpha = 0.45f) else Color.Transparent)
+                                    .border(0.5.dp, palette.subtle)
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                            ) {
+                                if (cell != null) {
+                                    InlineRichText(
+                                        inlines = cell.inlines,
+                                        color = palette.textPrimary,
+                                        fontSize = (fontSize - 1).coerceAtLeast(13),
+                                        lineHeight = ((fontSize + 4)).sp,
+                                        onOpenLink = onOpenLink,
+                                        fontWeight = if (row.header) FontWeight.SemiBold else FontWeight.Normal,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
         }
+        if (rows.size > visibleRows) {
+            Text(
+                "显示更多行（剩余 ${rows.size - visibleRows} 行）",
+                color = palette.accent,
+                fontSize = DeskType.caption,
+                modifier = Modifier.clip(RoundedCornerShape(7.dp)).clickable { visibleRows = minOf(rows.size, visibleRows + 80) }.padding(horizontal = 4.dp, vertical = 4.dp),
+            )
+        }
+        if (rows.any { it.cells.size > 1 }) {
+            Text("表格较宽时可左右滑动查看", color = palette.textMuted, fontSize = DeskType.micro)
+        }
     }
 }
 
 @Composable
-private fun rememberMarkdown(source: String): List<MdBlock> {
-    val key = source
-    return androidx.compose.runtime.remember(key) { parseMarkdown(key) }
-}
-
-private fun parseMarkdown(source: String): List<MdBlock> {
-    val lines = source.replace("\r\n", "\n").split('\n')
-    val blocks = mutableListOf<MdBlock>()
-    var i = 0
-    while (i < lines.size) {
-        val line = lines[i]
-        val trimmed = line.trimStart()
-        if (trimmed.isBlank()) {
-            if (blocks.lastOrNull() != MdBlock.Space) blocks += MdBlock.Space
-            i++; continue
-        }
-        if (trimmed.startsWith("```")) {
-            val lang = trimmed.removePrefix("```").trim()
-            val code = StringBuilder()
-            i++
-            while (i < lines.size && !lines[i].trimStart().startsWith("```")) {
-                if (code.isNotEmpty()) code.append('\n')
-                code.append(lines[i]); i++
-            }
-            if (i < lines.size) i++
-            blocks += MdBlock.Code(lang, code.toString())
-            continue
-        }
-        val heading = Regex("^#{1,6}\\s+(.*)$").find(trimmed)
-        if (heading != null) {
-            blocks += MdBlock.Heading(trimmed.takeWhile { it == '#' }.length, heading.groupValues[1].trim())
-            i++; continue
-        }
-        if (trimmed.startsWith(">")) {
-            val quote = mutableListOf<String>()
-            while (i < lines.size && lines[i].trimStart().startsWith(">")) {
-                quote += lines[i].trimStart().removePrefix(">").trimStart(); i++
-            }
-            blocks += MdBlock.Quote(quote.joinToString("\n"))
-            continue
-        }
-        val bullet = Regex("^([-*+]|\\d+[.)])\\s+(.*)$")
-        if (bullet.matches(trimmed)) {
-            val items = mutableListOf<String>()
-            val ordered = trimmed.first().isDigit()
-            while (i < lines.size) {
-                val match = bullet.matchEntire(lines[i].trimStart()) ?: break
-                items += match.groupValues[2]; i++
-            }
-            blocks += MdBlock.Bullets(items, ordered); continue
-        }
-        if (looksLikeTableRow(line) && i + 1 < lines.size && isTableSeparator(lines[i + 1])) {
-            val rows = mutableListOf<List<String>>()
-            rows += parseTableRow(line)
-            i += 2
-            while (i < lines.size && looksLikeTableRow(lines[i])) {
-                rows += parseTableRow(lines[i]); i++
-            }
-            blocks += MdBlock.Table(rows); continue
-        }
-        val paragraph = mutableListOf<String>()
-        while (i < lines.size) {
-            val current = lines[i]
-            val currentTrim = current.trimStart()
-            if (currentTrim.isBlank() || currentTrim.startsWith("```") || Regex("^#{1,6}\\s+").containsMatchIn(currentTrim) ||
-                currentTrim.startsWith(">") || bullet.matches(currentTrim) || (looksLikeTableRow(current) && i + 1 < lines.size && isTableSeparator(lines[i + 1]))) break
-            paragraph += current; i++
-        }
-        if (paragraph.isNotEmpty()) blocks += MdBlock.Paragraph(paragraph.joinToString("\n"))
+private fun MarkdownImage(image: MdInline.Image, imageLoader: (suspend (String) -> ByteArray?)?, onOpenLink: (String) -> Unit) {
+    val palette = LocalDeskPalette.current
+    val bitmapState = remember(image.destination) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(image.destination, imageLoader) {
+        val bytes = runCatching { imageLoader?.invoke(image.destination) }.getOrNull()
+        bitmapState.value = if (bytes != null) {
+            withContext(Dispatchers.Default) { runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }.getOrNull() }
+        } else null
     }
-    return blocks
-}
-
-private fun looksLikeTableRow(line: String): Boolean = line.contains('|') && line.trim().count { it == '|' } >= 1
-private fun isTableSeparator(line: String): Boolean = line.trim().trim('|').split('|').all { Regex("^\\s*:?-{3,}:?\\s*$").matches(it) }
-private fun parseTableRow(line: String): List<String> = line.trim().trim('|').split('|').map { it.trim() }
-
-fun inlineMarkdown(text: String, codeColor: Color, codeBackground: Color = Color.Unspecified): AnnotatedString = buildAnnotatedString {
-    var i = 0
-    while (i < text.length) {
-        when {
-            text.startsWith("**", i) -> {
-                val end = text.indexOf("**", i + 2)
-                if (end > i) {
-                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(text.substring(i + 2, end)) }
-                    i = end + 2
-                } else { append(text[i]); i++ }
-            }
-            text[i] == '`' -> {
-                val end = text.indexOf('`', i + 1)
-                if (end > i) {
-                    withStyle(SpanStyle(fontFamily = FontFamily.Monospace, color = codeColor, background = codeBackground)) { append(text.substring(i + 1, end)) }
-                    i = end + 1
-                } else { append(text[i]); i++ }
-            }
-            else -> { append(text[i]); i++ }
-        }
+    val bitmap = bitmapState.value
+    if (bitmap != null) {
+        ComposeImage(
+            bitmap = bitmap,
+            contentDescription = image.alt,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp).clip(RoundedCornerShape(10.dp)).clickable { onOpenLink(image.destination) },
+        )
+    } else {
+        Text(
+            text = "图片：${image.alt.ifBlank { image.destination }}（点击打开）",
+            color = palette.textMuted,
+            fontSize = DeskType.caption,
+            modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(palette.low).clickable { onOpenLink(image.destination) }
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+        )
     }
 }

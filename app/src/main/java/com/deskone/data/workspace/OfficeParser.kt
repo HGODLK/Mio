@@ -6,19 +6,44 @@ import com.deskone.core.model.SheetPreview
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
 import java.io.File
+import java.io.InputStream
 import java.util.zip.ZipFile
 
-/** 端内 Office 轻量解析器：Markdown、CSV、XLSX、DOCX，不依赖远程服务。 */
+/** 端内文档解析：Markdown、纯文本、CSV、XLSX、DOCX、PPTX、PDF 与常见图片；不依赖远程服务。 */
 object OfficeParser {
-    fun parse(file: File): OfficeDocument = when (file.extension.lowercase()) {
-        "md", "markdown", "txt" -> OfficeDocument.Markdown(file.readText())
-        "csv" -> OfficeDocument.Csv(parseCsv(file.readText()))
-        "xlsx" -> OfficeDocument.Spreadsheet(parseXlsx(file))
-        "docx" -> OfficeDocument.Docx(parseDocx(file))
-        else -> OfficeDocument.Unsupported(file.name, "该文件类型暂不支持端内预览")
+    private const val MAX_ZIP_FILE_BYTES = 100L * 1024 * 1024
+    private const val MAX_IMAGE_BYTES = 16L * 1024 * 1024
+    private const val MAX_TEXT_BYTES = 4L * 1024 * 1024
+
+    fun parse(file: File): OfficeDocument {
+        if (!file.isFile) return OfficeDocument.Unsupported(file.name, "文件不存在或已无法读取")
+        val ext = file.extension.lowercase()
+        if (file.length() == 0L) return OfficeDocument.Unsupported(file.name, "文件为空")
+        return runCatching {
+            when (ext) {
+                "md", "markdown" -> OfficeDocument.Markdown(file.readText())
+                "txt", "log", "json", "yaml", "yml", "xml", "kt", "kts", "java", "py", "js", "ts", "css", "html", "htm", "sh" -> {
+                    if (file.length() > MAX_TEXT_BYTES) OfficeDocument.Unsupported(file.name, "文本文件超过 4MB，无法端内预览")
+                    else OfficeDocument.Text(file.readText())
+                }
+                "csv", "tsv" -> OfficeDocument.Csv(parseCsv(file.readText(), if (ext == "tsv") '\t' else ','))
+                "xlsx" -> OfficeDocument.Spreadsheet(parseXlsx(file))
+                "docx" -> OfficeDocument.Docx(parseDocx(file))
+                "pptx" -> OfficeDocument.Pptx(PptxParser.parse(file))
+                "pdf" -> OfficeDocument.Pdf(file.name, 0)
+                "png", "jpg", "jpeg", "webp", "gif", "bmp" -> {
+                    if (file.length() > MAX_IMAGE_BYTES) OfficeDocument.Unsupported(file.name, "图片超过 16MB，端内预览已停止")
+                    else OfficeDocument.Image(file.name, file.readBytes())
+                }
+                "doc", "xls", "ppt" -> OfficeDocument.Unsupported(file.name, "旧版 Office 格式（.$ext）无法端内还原，请用“分屏精修”交给外部 Office 应用打开")
+                else -> OfficeDocument.Unsupported(file.name, "该文件类型暂不支持端内预览")
+            }
+        }.getOrElse { error ->
+            OfficeDocument.Unsupported(file.name, "无法读取或文件已损坏：${error.message ?: "格式不兼容"}")
+        }
     }
 
-    fun parseCsv(text: String): List<List<String>> {
+    fun parseCsv(text: String, delimiter: Char = ','): List<List<String>> {
         val rows = mutableListOf<List<String>>()
         var row = mutableListOf<String>()
         val cell = StringBuilder()
@@ -34,7 +59,7 @@ object OfficeParser {
                 } else cell.append(ch)
             } else when (ch) {
                 '"' -> quoted = true
-                ',' -> { row += cell.toString(); cell.clear() }
+                delimiter -> { row += cell.toString(); cell.clear() }
                 '\n' -> { row += cell.toString().trimEnd('\r'); cell.clear(); rows += row; row = mutableListOf() }
                 else -> cell.append(ch)
             }
@@ -47,46 +72,50 @@ object OfficeParser {
         return rows.filter { it.any { cellValue -> cellValue.isNotBlank() } }
     }
 
-    private fun parseXlsx(file: File): List<SheetPreview> = ZipFile(file).use { zip ->
-        val shared = zip.getEntry("xl/sharedStrings.xml")?.let { entry ->
-            val items = mutableListOf<String>()
-            val parser = parser()
-            parser.setInput(zip.getInputStream(entry), "UTF-8")
-            val current = StringBuilder()
-            var inItem = false
-            var inText = false
-            while (parser.eventType != XmlPullParser.END_DOCUMENT) {
-                val event = parser.next()
-                val local = parser.name.orEmpty().substringAfter(':')
-                when (event) {
-                    XmlPullParser.START_TAG -> when (local) {
-                        "si" -> { inItem = true; current.clear() }
-                        "t" -> if (inItem) inText = true
-                    }
-                    XmlPullParser.TEXT -> if (inItem && inText) current.append(parser.text.orEmpty())
-                    XmlPullParser.END_TAG -> when (local) {
-                        "t" -> inText = false
-                        "si" -> { items += current.toString(); inItem = false }
-                    }
+    private data class ParsedSheet(val rows: List<List<String>>, val widths: List<Float>, val merges: List<String>)
+
+    private fun parseXlsx(file: File): List<SheetPreview> {
+        require(file.length() <= MAX_ZIP_FILE_BYTES) { "工作簿超过 100MB，端内预览已取消" }
+        return ZipFile(file).use { zip ->
+            val shared = parseSharedStrings(zip)
+            val entries = zip.entries().asSequence().filter { it.name.matches(Regex("xl/worksheets/sheet\\d+\\.xml")) }
+                .sortedBy { it.name.substringAfter("sheet").substringBefore('.').toIntOrNull() ?: Int.MAX_VALUE }.toList()
+            val names = parseWorkbookSheetNames(zip)
+            entries.mapIndexed { index, entry ->
+                val parsed = parseSheet(zip.getInputStream(entry), shared)
+                SheetPreview(names.getOrNull(index) ?: "Sheet${index + 1}", parsed.rows, parsed.widths, parsed.merges)
+            }.ifEmpty { listOf(SheetPreview("空工作簿", emptyList())) }
+        }
+    }
+
+    private fun parseSharedStrings(zip: ZipFile): List<String> {
+        val entry = zip.getEntry("xl/sharedStrings.xml") ?: return emptyList()
+        val items = mutableListOf<String>()
+        val parser = parser(zip.getInputStream(entry))
+        val current = StringBuilder()
+        var inItem = false
+        var inText = false
+        while (parser.eventType != XmlPullParser.END_DOCUMENT) {
+            val event = parser.next()
+            val local = parser.name.orEmpty().substringAfter(':')
+            when (event) {
+                XmlPullParser.START_TAG -> when (local) {
+                    "si" -> { inItem = true; current.clear() }
+                    "t" -> if (inItem) inText = true
+                }
+                XmlPullParser.TEXT -> if (inItem && inText) current.append(parser.text.orEmpty())
+                XmlPullParser.END_TAG -> when (local) {
+                    "t" -> inText = false
+                    "si" -> { items += current.toString(); inItem = false }
                 }
             }
-            items
-        }.orEmpty()
-
-        val sheetEntries = zip.entries().asSequence()
-            .filter { it.name.matches(Regex("xl/worksheets/sheet\\d+\\.xml")) }
-            .sortedBy { it.name }
-            .toList()
-        val names = parseWorkbookSheetNames(zip)
-        sheetEntries.mapIndexed { index, entry ->
-            SheetPreview(names.getOrNull(index) ?: "Sheet${index + 1}", parseSheet(zip.getInputStream(entry), shared))
-        }.ifEmpty { listOf(SheetPreview("空工作簿", emptyList())) }
+        }
+        return items
     }
 
     private fun parseWorkbookSheetNames(zip: ZipFile): List<String> {
         val entry = zip.getEntry("xl/workbook.xml") ?: return emptyList()
-        val parser = parser()
-        parser.setInput(zip.getInputStream(entry), "UTF-8")
+        val parser = parser(zip.getInputStream(entry))
         val names = mutableListOf<String>()
         while (parser.eventType != XmlPullParser.END_DOCUMENT) {
             if (parser.next() == XmlPullParser.START_TAG && parser.name.orEmpty().substringAfter(':') == "sheet") {
@@ -96,15 +125,17 @@ object OfficeParser {
         return names.filter { it.isNotBlank() }
     }
 
-    private fun parseSheet(input: java.io.InputStream, shared: List<String>): List<List<String>> {
+    private fun parseSheet(input: InputStream, shared: List<String>): ParsedSheet {
         val rows = mutableListOf<MutableList<String>>()
-        val parser = parser()
-        parser.setInput(input, "UTF-8")
+        val widths = HashMap<Int, Float>()
+        val maxWidths = HashMap<Int, Float>()
+        val merges = mutableListOf<String>()
+        val parser = parser(input)
         var currentRow = mutableListOf<String>()
         var cellCol = 0
         var cellType = ""
-        var value = StringBuilder()
-        var inline = StringBuilder()
+        val value = StringBuilder()
+        val inline = StringBuilder()
         var inValue = false
         var inInlineText = false
         while (parser.eventType != XmlPullParser.END_DOCUMENT) {
@@ -120,6 +151,15 @@ object OfficeParser {
                     }
                     "v" -> inValue = true
                     "t" -> if (cellType == "inlineStr") inInlineText = true
+                    "col" -> {
+                        val min = parser.getAttributeValue(null, "min")?.toIntOrNull()
+                        val max = parser.getAttributeValue(null, "max")?.toIntOrNull()
+                        val width = parser.getAttributeValue(null, "width")?.toFloatOrNull()
+                        if (min != null && max != null && width != null) {
+                            for (col in min..max) if (maxWidths[col] == null) maxWidths[col] = width
+                        }
+                    }
+                    "mergeCell" -> parser.getAttributeValue(null, "ref")?.let { if (it.isNotBlank()) merges += it }
                 }
                 XmlPullParser.TEXT -> {
                     if (inValue) value.append(parser.text.orEmpty())
@@ -134,6 +174,7 @@ object OfficeParser {
                             "s" -> raw.toIntOrNull()?.let { shared.getOrNull(it) }.orEmpty()
                             "inlineStr" -> inline.toString()
                             "b" -> if (raw == "1") "TRUE" else "FALSE"
+                            "str", "e" -> raw
                             else -> raw
                         }
                         while (currentRow.size <= cellCol) currentRow += ""
@@ -143,7 +184,9 @@ object OfficeParser {
                 }
             }
         }
-        return rows
+        val maxCol = maxOf(maxWidths.keys.maxOrNull() ?: 0, rows.maxOfOrNull { it.size } ?: 0)
+        for (col in 1..maxCol) maxWidths[col]?.let { widths[col - 1] = it }
+        return ParsedSheet(rows, (0 until maxCol).map { widths[it] ?: 14f }, merges)
     }
 
     private fun columnIndex(ref: String): Int {
@@ -152,55 +195,110 @@ object OfficeParser {
         return (result - 1).coerceAtLeast(0)
     }
 
-    private fun parseDocx(file: File): List<DocxBlock> = ZipFile(file).use { zip ->
-        val entry = zip.getEntry("word/document.xml") ?: return emptyList()
-        val blocks = mutableListOf<DocxBlock>()
-        val parser = parser()
-        parser.setInput(zip.getInputStream(entry), "UTF-8")
-        val rows = mutableListOf<List<String>>()
-        var row = mutableListOf<String>()
-        var cell = StringBuilder()
-        val paragraph = StringBuilder()
-        var paragraphStyle = ""
-        var inCell = false
-        var inParagraph = false
-        while (parser.eventType != XmlPullParser.END_DOCUMENT) {
-            val event = parser.next()
-            val local = parser.name.orEmpty().substringAfter(':')
-            when (event) {
-                XmlPullParser.START_TAG -> when (local) {
-                    "tbl" -> rows.clear()
-                    "tr" -> row = mutableListOf()
-                    "tc" -> { cell.clear(); inCell = true }
-                    "p" -> { paragraph.clear(); paragraphStyle = ""; inParagraph = true }
-                    "pStyle" -> {
-                        val count = parser.attributeCount
-                        paragraphStyle = (0 until count).firstOrNull { parser.getAttributeName(it).substringAfter(':') == "val" }
-                            ?.let { parser.getAttributeValue(it) }.orEmpty()
-                    }
-                }
-                XmlPullParser.TEXT -> if (inParagraph) paragraph.append(parser.text.orEmpty())
-                XmlPullParser.END_TAG -> when (local) {
-                    "p" -> if (inParagraph) {
-                        val text = paragraph.toString().trim()
-                        if (inCell) {
-                            if (text.isNotEmpty()) { if (cell.isNotEmpty()) cell.append('\n'); cell.append(text) }
-                        } else if (text.isNotEmpty()) {
-                            val heading = paragraphStyle.contains("Title", true) || paragraphStyle.contains("Heading", true)
-                            blocks += DocxBlock.Paragraph(text, heading)
+    private fun parseDocx(file: File): List<DocxBlock> {
+        require(file.length() <= MAX_ZIP_FILE_BYTES) { "文档超过 100MB，端内预览已取消" }
+        return ZipFile(file).use { zip ->
+            val entry = zip.getEntry("word/document.xml") ?: error("DOCX 缺少 word/document.xml")
+            val rels = parseDocxImages(zip)
+            val blocks = mutableListOf<DocxBlock>()
+            val parser = parser(zip.getInputStream(entry))
+            val rows = mutableListOf<List<String>>()
+            var row = mutableListOf<String>()
+            val cell = StringBuilder()
+            val paragraph = StringBuilder()
+            var paragraphStyle = ""
+            var paragraphBold = false
+            var paragraphItalic = false
+            var paragraphList = false
+            var pendingImage: String? = null
+            var inCell = false
+            var inParagraph = false
+            var inRun = false
+            while (parser.eventType != XmlPullParser.END_DOCUMENT) {
+                val event = parser.next()
+                val local = parser.name.orEmpty().substringAfter(':')
+                when (event) {
+                    XmlPullParser.START_TAG -> when (local) {
+                        "tbl" -> rows.clear()
+                        "tr" -> row = mutableListOf()
+                        "tc" -> { cell.clear(); inCell = true }
+                        "p" -> { paragraph.clear(); paragraphStyle = ""; paragraphBold = false; paragraphItalic = false; paragraphList = false; inParagraph = true }
+                        "numPr" -> paragraphList = true
+                        "pStyle" -> {
+                            val count = parser.attributeCount
+                            paragraphStyle = (0 until count).firstOrNull { parser.getAttributeName(it).substringAfter(':') == "val" }
+                                ?.let { parser.getAttributeValue(it) }.orEmpty()
                         }
-                        inParagraph = false
+                        "r" -> inRun = true
+                        "b" -> if (inRun) paragraphBold = true
+                        "i" -> if (inRun) paragraphItalic = true
+                        "blip" -> {
+                            val rel = (0 until parser.attributeCount).firstNotNullOfOrNull { i ->
+                                val name = parser.getAttributeName(i)
+                                if (name.substringAfter(':') == "embed") parser.getAttributeValue(i) else null
+                            }
+                            pendingImage = rel ?: pendingImage
+                        }
+                        "tab" -> if (inParagraph) paragraph.append('\t')
                     }
-                    "tc" -> { row += cell.toString().trim(); inCell = false }
-                    "tr" -> if (row.isNotEmpty()) rows.add(row.toList())
-                    "tbl" -> if (rows.isNotEmpty()) blocks += DocxBlock.Table(rows.toList())
+                    XmlPullParser.TEXT -> if (inParagraph) paragraph.append(parser.text.orEmpty())
+                    XmlPullParser.END_TAG -> when (local) {
+                        "r" -> inRun = false
+                        "p" -> if (inParagraph) {
+                            val text = paragraph.toString().trim()
+                            if (inCell) {
+                                if (text.isNotEmpty()) { if (cell.isNotEmpty()) cell.append('\n'); cell.append(text) }
+                            } else {
+                                if (text.isNotEmpty()) {
+                                    val heading = paragraphStyle.contains("Title", true) || paragraphStyle.contains("Heading", true)
+                                    blocks += DocxBlock.Paragraph(if (paragraphList) "• $text" else text, heading, paragraphBold, paragraphItalic)
+                                }
+                                val rel = pendingImage
+                                if (rel != null) {
+                                    val mediaPath = rels[rel]
+                                    val bytes = mediaPath?.let { path ->
+                                        zip.getEntry(path)?.let { imageEntry ->
+                                            if (imageEntry.size in 1..MAX_IMAGE_BYTES) runCatching { zip.getInputStream(imageEntry).use { it.readBytes() } }.getOrNull() else null
+                                        }
+                                    }
+                                    if (bytes != null) blocks += DocxBlock.Image(bytes)
+                                    pendingImage = null
+                                }
+                            }
+                            inParagraph = false
+                        }
+                        "tc" -> { row += cell.toString().trim(); inCell = false }
+                        "tr" -> if (row.isNotEmpty()) rows.add(row.toList())
+                        "tbl" -> if (rows.isNotEmpty()) blocks += DocxBlock.Table(rows.toList())
+                    }
                 }
             }
+            blocks
         }
-        blocks
     }
 
-    private fun parser(): XmlPullParser = XmlPullParserFactory.newInstance().apply {
-        isNamespaceAware = false
-    }.newPullParser()
+    private fun parseDocxImages(zip: ZipFile): Map<String, String> {
+        val entry = zip.getEntry("word/_rels/document.xml.rels") ?: return emptyMap()
+        val result = HashMap<String, String>()
+        val parser = parser(zip.getInputStream(entry))
+        while (parser.eventType != XmlPullParser.END_DOCUMENT) {
+            if (parser.next() == XmlPullParser.START_TAG && parser.name.orEmpty().substringAfter(':') == "Relationship") {
+                val id = parser.getAttributeValue(null, "Id") ?: continue
+                val target = parser.getAttributeValue(null, "Target") ?: continue
+                val path = when {
+                    target.startsWith("/") -> target.removePrefix("/")
+                    target.startsWith("../") -> "word/" + target.removePrefix("../")
+                    else -> "word/$target"
+                }
+                if (path.startsWith("word/media/")) result[id] = path
+            }
+        }
+        return result
+    }
+
+    private fun parser(input: InputStream): XmlPullParser {
+        val parser = XmlPullParserFactory.newInstance().apply { isNamespaceAware = false }.newPullParser()
+        parser.setInput(input, "UTF-8")
+        return parser
+    }
 }

@@ -1,8 +1,12 @@
 package com.deskone.ui.office
 
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,24 +17,43 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -38,76 +61,67 @@ import androidx.compose.ui.unit.sp
 import com.deskone.AppGraph
 import com.deskone.core.model.DocxBlock
 import com.deskone.core.model.OfficeDocument
+import com.deskone.core.model.SheetPreview
+import com.deskone.core.model.WorkspaceFile
+import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
+import com.deskone.theme.MonoFamily
+import com.deskone.ui.chat.openWorkspaceFile
 import com.deskone.ui.components.DeskDivider
+import com.deskone.ui.components.DeskIconButton
 import com.deskone.ui.components.EmptyHint
 import com.deskone.ui.components.MarkdownText
-import com.deskone.theme.DeskType
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun OfficeTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
     val palette = LocalDeskPalette.current
     val state by graph.office.state.collectAsState()
     Column(modifier.background(palette.base)) {
-        Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    state.selectedPath ?: "Office 预览",
-                    color = palette.textPrimary,
-                    fontSize = DeskType.detail,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                state.statusMessage?.let {
-                    Text(it, color = palette.textMuted, fontSize = DeskType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(190.dp))
-                    Spacer(Modifier.width(8.dp))
-                }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(palette.accentSoft)
-                        .clickable { graph.office.openInAdjacentWindow() }
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                ) {
-                    Text("↗ 分屏精修", color = palette.accent, fontSize = DeskType.caption, fontWeight = FontWeight.SemiBold)
-                }
+        Row(Modifier.fillMaxWidth().height(42.dp).padding(start = 10.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                state.selectedPath ?: "文档工作台",
+                color = palette.textPrimary, fontSize = DeskType.detail, fontWeight = FontWeight.Medium,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+            )
+            state.statusMessage?.let {
+                Text(it, color = palette.textMuted, fontSize = DeskType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 170.dp).padding(horizontal = 4.dp))
+            }
+            DeskIconButton(Icons.Rounded.Refresh, "刷新文档列表", { graph.office.refresh() }, size = 30.dp, iconSize = 16.dp)
+            Box(
+                Modifier.clip(RoundedCornerShape(8.dp)).background(palette.accentSoft).clickable { graph.office.openInAdjacentWindow() }.padding(horizontal = 9.dp, vertical = 6.dp),
+            ) {
+                Text("↗ 分屏精修", color = palette.accent, fontSize = DeskType.caption, fontWeight = FontWeight.SemiBold)
             }
         }
         DeskDivider()
         Row(Modifier.weight(1f).fillMaxWidth()) {
-            Column(
-                modifier = Modifier.width(184.dp).fillMaxHeight().background(palette.low).verticalScroll(rememberScrollState()).padding(7.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                Text("Office 文件", color = palette.textMuted, fontSize = DeskType.caption, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 5.dp, vertical = 4.dp))
-                state.files.forEach { file ->
-                    val selected = file.relativePath == state.selectedPath
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (selected) palette.high else Color.Transparent)
-                            .clickable { graph.office.selectFile(file.relativePath) }
-                            .padding(horizontal = 8.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        val ext = file.relativePath.substringAfterLast('.', "").uppercase()
-                        Box(Modifier.clip(RoundedCornerShape(8.dp)).background(palette.container).padding(horizontal = 5.dp, vertical = 2.dp)) {
-                            Text(ext.take(4), color = palette.accent, fontSize = DeskType.micro, fontWeight = FontWeight.Bold)
-                        }
-                        Spacer(Modifier.width(7.dp))
-                        Text(file.relativePath.substringAfterLast('/'), color = if (selected) palette.textPrimary else palette.textSecondary, fontSize = DeskType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    }
+            Column(Modifier.width(200.dp).fillMaxHeight().background(palette.low).verticalScroll(rememberScrollState()).padding(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("工作区文档", color = palette.textMuted, fontSize = DeskType.caption, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp))
+                if (state.files.isEmpty()) {
+                    Text("当前工作区没有可预览的文档", color = palette.textMuted, fontSize = DeskType.caption, lineHeight = 18.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp))
                 }
+                state.files.forEach { file -> OfficeFileRow(file, file.relativePath == state.selectedPath) { graph.office.selectFile(file.relativePath) } }
             }
             Box(Modifier.width(1.dp).fillMaxHeight().background(palette.subtle))
             Box(Modifier.weight(1f).fillMaxHeight()) {
                 when {
-                    state.loading -> EmptyHint("正在解析文档…", Modifier.fillMaxSize())
-                    state.document == null -> EmptyHint(if (state.files.isEmpty()) "当前工作区没有 Office 文件" else "选择文件开始预览", Modifier.fillMaxSize())
-                    else -> DocumentPreview(state.document!!, Modifier.fillMaxSize(), state.selectedPath.orEmpty())
+                    state.loading -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                        CircularProgressIndicator(color = palette.accent, strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
+                        Spacer(Modifier.height(10.dp))
+                        Text("正在解析文档…", color = palette.textSecondary, fontSize = DeskType.detail)
+                        Spacer(Modifier.height(8.dp))
+                        Text("取消", color = palette.accent, fontSize = DeskType.caption, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { graph.office.cancelLoading() }.padding(horizontal = 12.dp, vertical = 6.dp))
+                    }
+                    state.document == null -> EmptyHint(
+                        if (state.files.isEmpty()) "当前工作区没有可预览的文档" else "选择文件开始预览",
+                        Modifier.fillMaxSize(),
+                    )
+                    else -> DocumentPreview(graph, state.document!!, state.selectedPath.orEmpty(), Modifier.fillMaxSize())
                 }
             }
         }
@@ -115,91 +129,114 @@ fun OfficeTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun DocumentPreview(document: OfficeDocument, modifier: Modifier, path: String) {
+private fun OfficeFileRow(file: WorkspaceFile, selected: Boolean, onClick: () -> Unit) {
+    val palette = LocalDeskPalette.current
+    val ext = file.relativePath.substringAfterLast('.', "").uppercase()
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(if (selected) palette.high else Color.Transparent)
+            .clickable(onClick = onClick).padding(horizontal = 7.dp, vertical = 6.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.clip(RoundedCornerShape(5.dp)).background(palette.container).padding(horizontal = 4.dp, vertical = 1.dp)) {
+                Text(ext.take(4), color = palette.accent, fontSize = DeskType.micro, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.width(6.dp))
+            Text(file.relativePath.substringAfterLast('/'), color = if (selected) palette.textPrimary else palette.textSecondary, fontSize = DeskType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        }
+        val meta = listOf(ext.ifBlank { "文件" }, formatFileSize(file.sizeBytes), SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(file.lastModifiedMs)))
+            .joinToString(" · ")
+        Text(meta, color = palette.textMuted, fontSize = DeskType.micro, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 2.dp, top = 2.dp))
+    }
+}
+
+@Composable
+private fun DocumentPreview(graph: AppGraph, document: OfficeDocument, path: String, modifier: Modifier) {
     val palette = LocalDeskPalette.current
     when (document) {
         is OfficeDocument.Markdown -> Box(modifier.verticalScroll(rememberScrollState()).padding(22.dp), contentAlignment = Alignment.TopCenter) {
-            MarkdownText(document.source, modifier = Modifier.widthIn(max = 840.dp).fillMaxWidth())
-        }
-        is OfficeDocument.Csv -> TablePreview(document.rows, palette, modifier, headerRow = true)
-        is OfficeDocument.Spreadsheet -> {
-            var sheetIndex by remember(document) { mutableIntStateOf(0) }
-            val sheet = document.sheets.getOrNull(sheetIndex.coerceIn(0, document.sheets.lastIndex))
-            Column(modifier) {
-                if (document.sheets.size > 1) {
-                    Row(Modifier.fillMaxWidth().background(palette.low).padding(horizontal = 8.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        document.sheets.forEachIndexed { index, item ->
-                            Text(item.name, color = if (index == sheetIndex) palette.accent else palette.textMuted, fontSize = DeskType.caption, modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(if (index == sheetIndex) palette.accentSoft else Color.Transparent).clickable { sheetIndex = index }.padding(horizontal = 8.dp, vertical = 4.dp))
-                        }
-                    }
-                    DeskDivider()
-                }
-                if (sheet != null) TablePreview(sheet.rows, palette, Modifier.weight(1f).fillMaxWidth(), headerRow = true) else EmptyHint("空工作表", Modifier.weight(1f).fillMaxWidth())
+            SelectionContainer {
+                MarkdownText(
+                    source = document.source,
+                    modifier = Modifier.widthIn(max = 880.dp).fillMaxWidth(),
+                    fontSize = 16,
+                    onOpenLink = { openWorkspaceFile(graph, it) },
+                    imageLoader = { graph.workspace.readBytes(it) },
+                )
             }
         }
-        is OfficeDocument.Docx -> DocxPreview(document.blocks, modifier)
-        is OfficeDocument.Unsupported -> EmptyHint(document.message + " · " + document.fileName, modifier)
-    }
-}
-
-@Composable
-private fun TablePreview(rows: List<List<String>>, palette: com.deskone.theme.DeskPalette, modifier: Modifier, headerRow: Boolean) {
-    if (rows.isEmpty()) {
-        EmptyHint("表格为空", modifier)
-        return
-    }
-    val columns = rows.maxOfOrNull { it.size }?.coerceAtLeast(1) ?: 1
-    Box(modifier.verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState()).padding(12.dp)) {
-        Column(Modifier.clip(RoundedCornerShape(8.dp)).border(1.dp, palette.subtle, RoundedCornerShape(8.dp))) {
-            rows.forEachIndexed { rowIndex, row ->
-                Row {
-                    for (column in 0 until columns) {
-                        Box(
-                            modifier = Modifier
-                                .width(152.dp)
-                                .background(if (headerRow && rowIndex == 0) palette.high else if (rowIndex % 2 == 1) palette.low.copy(alpha = 0.45f) else Color.Transparent)
-                                .border(0.5.dp, palette.subtle)
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                        ) {
-                            Text(
-                                text = row.getOrNull(column).orEmpty(),
-                                color = palette.textPrimary,
-                                fontSize = DeskType.detail,
-                                fontWeight = if (headerRow && rowIndex == 0) FontWeight.SemiBold else FontWeight.Normal,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
+        is OfficeDocument.Text -> Box(modifier.verticalScroll(rememberScrollState()).padding(22.dp), contentAlignment = Alignment.TopCenter) {
+            SelectionContainer {
+                Text(document.source, color = palette.textPrimary, fontSize = DeskType.reading, lineHeight = 24.sp, modifier = Modifier.widthIn(max = 900.dp).fillMaxWidth())
+            }
+        }
+        is OfficeDocument.Csv -> SpreadsheetPreview(
+            rows = document.rows, columnWidths = emptyList(), mergedCells = emptyList(),
+            modifier = modifier, headerRow = true,
+        )
+        is OfficeDocument.Spreadsheet -> SpreadsheetDocument(document.sheets, modifier)
+        is OfficeDocument.Docx -> DocxDocumentPreview(document.blocks, modifier)
+        is OfficeDocument.Pptx -> PptxPreview(document.presentation, modifier)
+        is OfficeDocument.Pdf -> {
+            val file = graph.office.absoluteFile(path)
+            if (file != null) PdfPreview(file, modifier) else EmptyHint("PDF 文件已移动、删除或当前工作区不可用", modifier)
+        }
+        is OfficeDocument.Image -> ImageDocumentPreview(document, modifier)
+        is OfficeDocument.Unsupported -> Column(modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Text("无法端内预览", color = palette.textPrimary, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(8.dp))
+            Text(document.message, color = palette.textSecondary, fontSize = DeskType.body, lineHeight = 22.sp)
+            Spacer(Modifier.height(6.dp))
+            Text(document.fileName, color = palette.textMuted, fontSize = DeskType.caption, fontFamily = MonoFamily)
+            if (document.fileName.substringAfterLast('.', "").lowercase() in setOf("doc", "xls", "ppt", "pptx", "docx", "xlsx", "pdf")) {
+                Spacer(Modifier.height(10.dp))
+                Text("可用上方“分屏精修”交给外部 Office 应用打开", color = palette.accent, fontSize = DeskType.caption)
             }
         }
     }
 }
 
 @Composable
-private fun DocxPreview(blocks: List<DocxBlock>, modifier: Modifier) {
+private fun SpreadsheetDocument(sheets: List<SheetPreview>, modifier: Modifier) {
+    val palette = LocalDeskPalette.current
+    var index by remember(sheets) { mutableIntStateOf(0) }
+    val sheet = sheets.getOrNull(index.coerceIn(0, sheets.lastIndex.coerceAtLeast(0)))
+    Column(modifier) {
+        if (sheets.size > 1) {
+            Row(Modifier.fillMaxWidth().background(palette.low).horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                sheets.forEachIndexed { i, item ->
+                    Text(
+                        item.name, color = if (i == index) palette.accent else palette.textMuted, fontSize = DeskType.caption,
+                        fontWeight = if (i == index) FontWeight.SemiBold else FontWeight.Normal,
+                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(if (i == index) palette.accentSoft else Color.Transparent).clickable { index = i }.padding(horizontal = 9.dp, vertical = 5.dp),
+                    )
+                }
+            }
+            DeskDivider()
+        }
+        if (sheet != null) {
+            SpreadsheetPreview(sheet.rows, sheet.columnWidths, sheet.mergedCells, Modifier.weight(1f).fillMaxWidth())
+        } else EmptyHint("空工作表", Modifier.weight(1f).fillMaxWidth())
+    }
+}
+
+@Composable
+private fun DocxDocumentPreview(blocks: List<DocxBlock>, modifier: Modifier) {
     val palette = LocalDeskPalette.current
     val paper = Color(0xFFF6F4EE)
     val ink = Color(0xFF232323)
     val border = Color(0xFFD6D2C7)
     Box(modifier.fillMaxSize().background(palette.lowest).verticalScroll(rememberScrollState()).padding(18.dp), contentAlignment = Alignment.TopCenter) {
-        Surface(
-            modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth(),
-            color = paper,
-            shape = RoundedCornerShape(8.dp),
-            shadowElevation = 14.dp,
-        ) {
-            Column(Modifier.padding(horizontal = 34.dp, vertical = 30.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+        Surface(modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth(), color = paper, shape = RoundedCornerShape(8.dp), shadowElevation = 12.dp) {
+            Column(Modifier.padding(horizontal = 38.dp, vertical = 32.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
                 if (blocks.isEmpty()) Text("文档正文为空", color = ink.copy(alpha = 0.6f), fontSize = DeskType.detail)
                 blocks.forEach { block ->
                     when (block) {
                         is DocxBlock.Paragraph -> Text(
-                            block.text,
-                            color = ink,
-                            fontSize = if (block.heading) 18.sp else 12.5.sp,
-                            lineHeight = if (block.heading) 26.sp else 20.sp,
-                            fontWeight = if (block.heading) FontWeight.Bold else FontWeight.Normal,
+                            block.text, color = ink,
+                            fontSize = if (block.heading) 19.sp else 13.sp,
+                            lineHeight = if (block.heading) 27.sp else 21.sp,
+                            fontWeight = if (block.heading || block.bold) FontWeight.Bold else FontWeight.Normal,
+                            fontStyle = if (block.italic) FontStyle.Italic else FontStyle.Normal,
                         )
                         is DocxBlock.Table -> {
                             val columns = block.rows.maxOfOrNull { it.size }?.coerceAtLeast(1) ?: 1
@@ -207,9 +244,7 @@ private fun DocxPreview(blocks: List<DocxBlock>, modifier: Modifier) {
                                 block.rows.forEachIndexed { rowIndex, row ->
                                     Row(Modifier.fillMaxWidth()) {
                                         for (column in 0 until columns) {
-                                            Box(
-                                                Modifier.weight(1f).background(if (rowIndex == 0) Color(0xFFEAE7DF) else paper).border(0.5.dp, border).padding(horizontal = 7.dp, vertical = 6.dp),
-                                            ) {
+                                            Box(Modifier.weight(1f).background(if (rowIndex == 0) Color(0xFFEAE7DF) else paper).border(0.5.dp, border).padding(horizontal = 7.dp, vertical = 6.dp)) {
                                                 Text(row.getOrNull(column).orEmpty(), color = ink, fontSize = DeskType.caption, fontWeight = if (rowIndex == 0) FontWeight.SemiBold else FontWeight.Normal)
                                             }
                                         }
@@ -217,9 +252,59 @@ private fun DocxPreview(blocks: List<DocxBlock>, modifier: Modifier) {
                                 }
                             }
                         }
+                        is DocxBlock.Image -> {
+                            val bitmap by produceState<ImageBitmap?>(null, block.bytes) {
+                                value = withContext(Dispatchers.Default) {
+                                    runCatching { BitmapFactory.decodeByteArray(block.bytes, 0, block.bytes.size)?.asImageBitmap() }.getOrNull()
+                                }
+                            }
+                            val bmp = bitmap
+                            if (bmp != null) Image(bmp, contentDescription = block.alt.ifBlank { "文档图片" }, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp).clip(RoundedCornerShape(4.dp)))
+                            else Text("文档中的图片无法解码", color = ink.copy(alpha = 0.55f), fontSize = DeskType.caption)
+                        }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun ImageDocumentPreview(document: OfficeDocument.Image, modifier: Modifier) {
+    val palette = LocalDeskPalette.current
+    val bitmap by produceState<ImageBitmap?>(null, document.bytes) {
+        value = withContext(Dispatchers.Default) {
+            runCatching { BitmapFactory.decodeByteArray(document.bytes, 0, document.bytes.size)?.asImageBitmap() }.getOrNull()
+        }
+    }
+    var zoom by remember(document.fileName) { mutableFloatStateOf(1f) }
+    var offsetX by remember(document.fileName) { mutableFloatStateOf(0f) }
+    var offsetY by remember(document.fileName) { mutableFloatStateOf(0f) }
+    val transform = rememberTransformableState { scale, pan, _ ->
+        zoom = (zoom * scale).coerceIn(0.5f, 5f)
+        offsetX += pan.x; offsetY += pan.y
+    }
+    Box(modifier.fillMaxSize().background(palette.lowest), contentAlignment = Alignment.Center) {
+        val current = bitmap
+        if (current != null) {
+            Image(
+                bitmap = current, contentDescription = document.fileName, contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize().clipToBounds().transformable(transform)
+                    .graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = offsetX; translationY = offsetY }.padding(12.dp),
+            )
+        } else Text("正在解码图片…", color = palette.textMuted, fontSize = DeskType.detail)
+        if (zoom != 1f) {
+            Text(
+                "重置缩放", color = Color.White, fontSize = DeskType.caption,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp).clip(RoundedCornerShape(99.dp)).background(Color.Black.copy(alpha = 0.55f))
+                    .clickable { zoom = 1f; offsetX = 0f; offsetY = 0f }.padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+        }
+    }
+}
+
+private fun formatFileSize(bytes: Long): String = when {
+    bytes < 1024L -> "$bytes B"
+    bytes < 1024L * 1024L -> String.format(Locale.US, "%.1f KB", bytes / 1024f)
+    else -> String.format(Locale.US, "%.1f MB", bytes / 1024f / 1024f)
 }

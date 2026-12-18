@@ -177,6 +177,12 @@ class ThreadRepository(
         }
     }
 
+    fun removeMessage(threadId: String, messageId: String, persistNow: Boolean = false) {
+        updateThread(threadId, persistNow) { thread ->
+            thread.copy(messages = thread.messages.filterNot { it.id == messageId }, updatedAt = System.currentTimeMillis())
+        }
+    }
+
     fun flushPersist() {
         persistJob?.cancel()
         val snapshot = _threads.value

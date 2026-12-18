@@ -6,6 +6,7 @@ import com.deskone.core.model.AgentBackend
 import com.deskone.core.model.ChatMessage
 import com.deskone.core.model.ChatThread
 import com.deskone.core.model.MessageRole
+import com.deskone.core.model.SendState
 import com.deskone.dsh.AgentAttachment
 import com.deskone.dsh.AgentApiKeys
 import com.deskone.dsh.AgentBackendAuthView
@@ -55,6 +56,10 @@ class AgentChatController(
     private val _activeThreadId = MutableStateFlow<String?>(null)
     val activeThreadId: StateFlow<String?> = _activeThreadId.asStateFlow()
 
+    /** 每个会话独立的运行状态，发送、等待工具与停止不再共用一个 activeThreadId。 */
+    private val _runningThreads = MutableStateFlow<Set<String>>(emptySet())
+    val runningThreads: StateFlow<Set<String>> = _runningThreads.asStateFlow()
+
     private val _snapshot = MutableStateFlow(AgentBackendsSnapshot())
     val snapshot: StateFlow<AgentBackendsSnapshot> = _snapshot.asStateFlow()
 
@@ -92,6 +97,8 @@ class AgentChatController(
     private val opening = Mutex()
     private val runtimes = ConcurrentHashMap<String, Runtime>()
     private val keyToThread = ConcurrentHashMap<String, String>()
+    /** 工具结束或回合变化后通知工作区、Office 与 Git 同步；主线程之外由消费者自行调度。 */
+    var onWorkspaceChanged: (() -> Unit)? = null
 
     fun initialize() {
         if (started) return
@@ -125,6 +132,7 @@ class AgentChatController(
         activeUrl = null; activeToken = null
         runtimes.clear(); keyToThread.clear(); transcripts.clear()
         _threadCapabilities.value = emptyMap()
+        _runningThreads.value = emptySet()
     }
 
     /** ProviderController 等同一通道的使用者复用这一个带鉴权的 WebSocket。 */
@@ -159,11 +167,18 @@ class AgentChatController(
                 transcript.apply(push.events)
                 runtimes[threadId]?.turn = push.turn
                 updateThread(threadId, transcript)
-                if (push.turn == null && _activeThreadId.value == threadId) _activeThreadId.value = null
+                val pendingLocal = threads.thread(threadId)?.messages?.any {
+                    it.role == MessageRole.USER && (it.sendState == SendState.SENDING || it.sendState == SendState.ACCEPTED)
+                } == true
+                val nowRunning = push.turn != null || transcript.running || pendingLocal
+                setThreadRunning(threadId, nowRunning)
+                if (!nowRunning && _activeThreadId.value == threadId) _activeThreadId.value = null
+                if (push.events.any { it.optString("type") in setOf("tool.result", "turn.end") }) onWorkspaceChanged?.invoke()
             }
             is AgentChannelPush.Closed -> {
                 val threadId = keyToThread.remove(push.key) ?: return
                 runtimes.remove(threadId)?.closedReason = push.reason
+                setThreadRunning(threadId, false)
                 val transcript = transcripts.getOrPut(threadId) { AgentTranscript() }
                 transcript.applyEvent(JSONObject().put("type", "notice").put("level", "info").put("text", closedText(push.reason)))
                 updateThread(threadId, transcript)
@@ -209,11 +224,49 @@ class AgentChatController(
 
     private fun updateThread(threadId: String, transcript: AgentTranscript) {
         val thread = threads.thread(threadId) ?: return
-        val messages = transcript.messages()
+        val messages = mergeLocalMessages(thread.messages, transcript.messages())
         val title = transcript.title?.takeIf { it.isNotBlank() } ?: thread.title
         threads.updateThread(threadId) { current ->
             current.copy(messages = messages, title = title, updatedAt = System.currentTimeMillis())
         }
+    }
+
+    /** 主机尚未回传用户消息时保留本地乐观条目；同 ID 回传后由主机版本原位替换，绝不重复。 */
+    private fun mergeLocalMessages(existing: List<ChatMessage>, incoming: List<ChatMessage>): List<ChatMessage> {
+        val incomingIds = incoming.mapTo(HashSet()) { it.id }
+        val pending = existing.filter {
+            it.role == MessageRole.USER && it.sendState != SendState.SENT && it.id !in incomingIds
+        }
+        if (pending.isEmpty()) return incoming
+        val merged = incoming.toMutableList()
+        for (message in pending) {
+            val insertAt = merged.indexOfLast { it.role == MessageRole.ASSISTANT && it.createdAt >= message.createdAt }
+                .let { if (it < 0) merged.size else it }
+            merged.add(insertAt, message)
+        }
+        return merged
+    }
+
+    private fun setThreadRunning(threadId: String, running: Boolean) {
+        _runningThreads.update { current -> if (running) current + threadId else current - threadId }
+    }
+
+    private fun updateUserMessage(threadId: String, messageId: String, transform: (ChatMessage) -> ChatMessage): Boolean {
+        val message = threads.thread(threadId)?.messages?.firstOrNull { it.id == messageId && it.role == MessageRole.USER } ?: return false
+        threads.updateMessage(threadId, messageId) { current -> if (current.role == MessageRole.USER) transform(current) else current }
+        return true
+    }
+
+    private fun failUserMessage(threadId: String, messageId: String, reason: String) {
+        updateUserMessage(threadId, messageId) { it.copy(sendState = SendState.FAILED, error = reason) }
+        setThreadRunning(threadId, false)
+        if (_activeThreadId.value == threadId) _activeThreadId.value = null
+    }
+
+    private fun unknownUserMessage(threadId: String, messageId: String, reason: String) {
+        updateUserMessage(threadId, messageId) { it.copy(sendState = SendState.UNKNOWN, error = reason) }
+        setThreadRunning(threadId, false)
+        if (_activeThreadId.value == threadId) _activeThreadId.value = null
     }
 
     private fun failThread(threadId: String, message: String) {
@@ -231,44 +284,73 @@ class AgentChatController(
 
     // ── 对话 ─────────────────────────────────────────────────────────────────
 
-    fun send(threadId: String, rawText: String, images: List<AgentInputImage> = emptyList()) {
-        if (rawText.isBlank() && images.isEmpty()) return
-        val thread = threads.thread(threadId) ?: return
+    fun send(threadId: String, rawText: String, images: List<AgentInputImage> = emptyList(), replaceMessageId: String? = null): Boolean {
+        if (rawText.isBlank() && images.isEmpty()) return false
+        val thread = threads.thread(threadId) ?: return false
         if (thread.backend == AgentBackend.NONE) {
             _notice.value = "先到 设置 → 模型与 Agent 选择并下载一个 Agent"
-            return
+            return false
         }
         val capabilities = _threadCapabilities.value[threadId]
         if (images.isNotEmpty() && capabilities != null && capabilities.images == null) {
             _notice.value = "当前模型不支持图片"
-            return
+            return false
         }
+        // 连续点击、请求还没被主机受理时直接挡住，避免同一输入提交两次。
+        if (threadId in _runningThreads.value) return false
+        if (replaceMessageId != null) threads.removeMessage(threadId, replaceMessageId)
+        val clientMessageId = UUID.randomUUID().toString()
+        val optimistic = ChatMessage(
+            id = "u:$clientMessageId",
+            role = MessageRole.USER,
+            content = rawText,
+            createdAt = System.currentTimeMillis(),
+            clientMessageId = clientMessageId,
+            sendState = SendState.SENDING,
+        )
         _activeThreadId.value = threadId
+        setThreadRunning(threadId, true)
+        threads.appendMessage(threadId, optimistic)
         scope.launch {
             val opened = ensureChannel()
             if (opened == null) {
-                failThread(threadId, unavailableMessage())
+                failUserMessage(threadId, optimistic.id, unavailableMessage())
                 return@launch
             }
-            val runtime = runtimes[threadId] ?: openOrAttach(opened, thread) ?: return@launch
-            val clientMessageId = UUID.randomUUID().toString()
+            val runtime = runtimes[threadId] ?: openOrAttach(opened, thread)
+            if (runtime == null) {
+                failUserMessage(threadId, optimistic.id, "无法打开 Agent 会话，输入已保留，可稍后重试")
+                return@launch
+            }
             runtime.lastClientMessageId = clientMessageId
             try {
                 // 原文、原图片原样转发；主机不接收的输入会明确拒绝，不在客户端改写。
                 val receipt = opened.submit(runtime.key, rawText, clientMessageId, images = images)
-                if (receipt.accepted) runtime.lastOutcome = "accepted"
-                else {
+                if (receipt.accepted) {
+                    runtime.lastOutcome = "accepted"
+                    updateUserMessage(threadId, optimistic.id) {
+                        if (it.sendState == SendState.SENDING) it.copy(sendState = SendState.ACCEPTED) else it
+                    }
+                } else {
                     runtime.lastOutcome = if (receipt.dropped) "dropped" else "refused"
-                    failThread(threadId, "后端未受理：${receipt.reason ?: "原因未知"}")
+                    failUserMessage(threadId, optimistic.id, "后端未受理：${receipt.reason ?: "原因未知"}")
                 }
             } catch (error: DshRemoteException) {
                 runtime.lastOutcome = "refused"
-                failThread(threadId, "后端未受理：${error.message ?: error.code}")
+                failUserMessage(threadId, optimistic.id, "后端未受理：${error.message ?: error.code}")
             } catch (error: Throwable) {
                 runtime.lastOutcome = "unknown"
-                failThread(threadId, "发送结果未知，不会自动重发：${error.message ?: error.javaClass.simpleName}")
+                unknownUserMessage(threadId, optimistic.id, "发送结果未知，不会自动重发：${error.message ?: error.javaClass.simpleName}")
             }
         }
+        return true
+    }
+
+    /** 失败或结果未知的用户消息由用户明确触发重试；新提交使用新的 clientMessageId。 */
+    fun retrySend(threadId: String, messageId: String, images: List<AgentInputImage> = emptyList()): Boolean {
+        val message = threads.thread(threadId)?.messages?.firstOrNull { it.id == messageId && it.role == MessageRole.USER } ?: return false
+        if (message.sendState == SendState.SENT || message.sendState == SendState.SENDING || message.sendState == SendState.ACCEPTED) return false
+        return send(threadId, message.content, images, replaceMessageId = messageId)
     }
 
     private suspend fun openOrAttach(opened: AgentChannel, thread: ChatThread): Runtime? = opening.withLock {
@@ -320,6 +402,7 @@ class AgentChatController(
         if (key.isNotEmpty()) keyToThread[key] = thread.id
         val transcript = transcripts.getOrPut(thread.id) { AgentTranscript() }
         transcript.reset(attachment.events)
+        setThreadRunning(thread.id, attachment.session.turn != null || transcript.running)
         publishCapabilities(thread.id, attachment.capabilities)
         threads.updateThread(thread.id, persistNow = true) { current ->
             current.copy(
@@ -332,10 +415,9 @@ class AgentChatController(
         return runtime
     }
 
-    fun stop() {
-        val threadId = _activeThreadId.value ?: return
-        _activeThreadId.value = null
-        val runtime = runtimes[threadId] ?: return
+    fun stop(threadId: String? = _activeThreadId.value) {
+        val targetThread = threadId ?: return
+        val runtime = runtimes[targetThread] ?: return
         scope.launch {
             val opened = ensureChannel() ?: return@launch
             runCatching { opened.cancel(runtime.key, runtime.turn) }.onFailure { error ->

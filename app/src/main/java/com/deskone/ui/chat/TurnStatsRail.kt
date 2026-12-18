@@ -1,6 +1,8 @@
 package com.deskone.ui.chat
 
 import androidx.compose.foundation.background
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -46,6 +48,7 @@ import androidx.compose.ui.window.PopupProperties
 import com.deskone.core.model.ChatTurn
 import com.deskone.core.model.TurnStatsSummary
 import com.deskone.theme.LocalDeskPalette
+import com.deskone.motion.deskTween
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import com.deskone.theme.DeskType
@@ -124,12 +127,15 @@ private fun TurnTick(
     LaunchedEffect(hovered) { onHoverChange(turn.index, bounds, hovered) }
 
     val ratio = if (maxChars <= 0) 0f else sqrt(turn.answerChars.toFloat() / maxChars).coerceIn(0f, 1f)
-    val barWidth = 8f + 10f * ratio
+    val barWidth = (8f + 10f * ratio).dp
     val barColor = when {
         hovered -> palette.accent
         active -> palette.textPrimary
         else -> palette.strong
     }
+    val animatedColor by animateColorAsState(barColor, deskTween(180), label = "轮次高亮颜色")
+    val animatedWidth by animateDpAsState(barWidth, deskTween(180), label = "轮次高亮宽度")
+    val animatedHeight by animateDpAsState(if (active || hovered) 2.5.dp else 2.dp, deskTween(140), label = "轮次高亮高度")
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -141,10 +147,10 @@ private fun TurnTick(
     ) {
         Box(
             modifier = Modifier
-                .width(barWidth.dp)
-                .height(if (active || hovered) 2.5.dp else 2.dp)
+                .width(animatedWidth)
+                .height(animatedHeight)
                 .clip(RoundedCornerShape(1.5.dp))
-                .background(barColor),
+                .background(animatedColor),
         )
     }
 }

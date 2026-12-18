@@ -41,6 +41,8 @@ import androidx.compose.ui.unit.sp
 import com.deskone.AppGraph
 import com.deskone.core.model.AgentBackend
 import com.deskone.core.model.DeskLayoutMode
+import com.deskone.core.model.MessageRole
+import com.deskone.core.model.SendState
 import com.deskone.state.WorkbenchTab
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.ui.components.AnchoredPopup
@@ -154,9 +156,23 @@ fun ChatPane(
                     graph = graph,
                     thread = thread,
                     projectName = project.name,
-                    onOpenCode = { path ->
+                    onOpenFile = { path -> openWorkspaceFile(graph, path) },
+                    onRevealFile = { path ->
                         graph.shell.selectTab(WorkbenchTab.CODE)
                         graph.workspace.openFile(path)
+                    },
+                    onEditUser = { content ->
+                        val target = thread.messages.lastOrNull {
+                            it.role == MessageRole.USER && it.content == content &&
+                                (it.sendState == SendState.FAILED || it.sendState == SendState.UNKNOWN)
+                        }
+                        if (target != null) graph.threads.removeMessage(thread.id, target.id)
+                        draft = content
+                    },
+                    onRegenerate = { content ->
+                        if (content.isNotBlank() && !graph.agent.send(thread.id, content)) {
+                            graph.shell.showToast("当前会话仍在处理，稍后再试")
+                        }
                     },
                 )
             }
@@ -170,13 +186,30 @@ fun ChatPane(
                 onSend = { images ->
                     val text = draft.trim()
                     if (text.isNotEmpty() || images.isNotEmpty()) {
-                        draft = ""
-                        graph.agent.send(thread.id, text, images)
-                    }
+                        val accepted = graph.agent.send(thread.id, text, images)
+                        if (accepted) draft = ""
+                        accepted
+                    } else false
                 },
             )
             Spacer(Modifier.size(8.dp))
         }
+    }
+}
+
+/** 消息里的工作区路径按文件类型进入对应工作台，避免 Office 文件只在代码区报二进制。 */
+internal fun openWorkspaceFile(graph: AppGraph, path: String) {
+    val ext = path.substringAfterLast('.', "").lowercase()
+    val office = ext in setOf(
+        "md", "markdown", "txt", "csv", "tsv", "xlsx", "xls", "docx", "doc", "pptx", "ppt", "pdf",
+        "png", "jpg", "jpeg", "webp", "gif", "bmp",
+    )
+    if (office) {
+        graph.shell.selectTab(WorkbenchTab.OFFICE)
+        graph.office.openPath(path)
+    } else {
+        graph.shell.selectTab(WorkbenchTab.CODE)
+        graph.workspace.openFile(path)
     }
 }
 
