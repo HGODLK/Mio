@@ -41,6 +41,9 @@ class ThreadRepository(
     private val _selectedThreadId = MutableStateFlow("")
     val selectedThreadId: StateFlow<String> = _selectedThreadId.asStateFlow()
 
+    private val _pinnedIds = MutableStateFlow(prefs.pinnedThreadIds)
+    val pinnedIds: StateFlow<Set<String>> = _pinnedIds.asStateFlow()
+
     var onProjectChanged: (Project) -> Unit = {}
     private var persistJob: Job? = null
 
@@ -172,6 +175,13 @@ class ThreadRepository(
 
     fun renameThread(threadId: String, title: String) {
         updateThread(threadId, persistNow = true) { it.copy(title = title.ifBlank { it.title }, updatedAt = System.currentTimeMillis()) }
+    }
+
+    fun togglePin(threadId: String) {
+        val current = _pinnedIds.value
+        val next = if (threadId in current) current - threadId else current + threadId
+        _pinnedIds.value = next
+        prefs.pinnedThreadIds = next
     }
 
     fun archiveThread(threadId: String) {

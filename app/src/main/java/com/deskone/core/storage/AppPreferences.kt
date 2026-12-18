@@ -52,6 +52,11 @@ class AppPreferences(context: Context) {
         get() = prefs.getFloat(KEY_SPLIT_RATIO, 0.44f).coerceIn(0.32f, 0.62f)
         set(value) = prefs.edit().putFloat(KEY_SPLIT_RATIO, value.coerceIn(0.32f, 0.62f)).apply()
 
+    /** 侧栏置顶的会话。 */
+    var pinnedThreadIds: Set<String>
+        get() = prefs.getStringSet(KEY_PINNED_THREADS, emptySet())?.toSet() ?: emptySet()
+        set(value) = prefs.edit().putStringSet(KEY_PINNED_THREADS, value.toSet()).apply()
+
     var commitMessageDraft: String
         get() = prefs.getString(KEY_COMMIT_MESSAGE, "DeskOne 工作区更新") ?: "DeskOne 工作区更新"
         set(value) = prefs.edit().putString(KEY_COMMIT_MESSAGE, value).apply()
@@ -66,6 +71,7 @@ class AppPreferences(context: Context) {
         const val KEY_DSH_MODEL = "dsh_model"
         const val KEY_DSH_EFFORT = "dsh_effort"
         const val KEY_COMMIT_MESSAGE = "commit_message"
+        const val KEY_PINNED_THREADS = "pinned_threads"
     }
 }
 

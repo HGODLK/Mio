@@ -57,7 +57,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
-import com.deskone.motion.deskSpring
 import com.deskone.motion.deskTween
 import com.deskone.theme.LocalDeskPalette
 import kotlinx.coroutines.Job
@@ -145,7 +144,7 @@ fun DeskCard(
     )
 }
 
-/** 可在任意时刻被打断的临界阻尼高度折叠，位移和透明度只在 graphicsLayer 读帧。 */
+/** 可在任意时刻被打断的高度折叠，用短缓动不回弹，位移和透明度只在 graphicsLayer 读帧。 */
 @Composable
 fun SpringReveal(
     visible: Boolean,
@@ -155,11 +154,10 @@ fun SpringReveal(
 ) {
     val progress = remember { Animatable(if (visible) 1f else 0f) }
     LaunchedEffect(visible) {
-        val velocity = progress.velocity
+        // 200ms 左右的缓动，不回弹；stiffness 只为兼容旧调用保留，不再起作用。
         progress.animateTo(
             targetValue = if (visible) 1f else 0f,
-            animationSpec = deskSpring(stiffness),
-            initialVelocity = velocity,
+            animationSpec = deskTween(if (visible) 220 else 180),
         )
     }
     Layout(
@@ -168,7 +166,7 @@ fun SpringReveal(
                 modifier = Modifier.graphicsLayer {
                     val p = progress.value.coerceIn(0f, 1f)
                     alpha = p
-                    translationY = -(1f - p) * 18.dp.toPx()
+                    translationY = -(1f - p) * 6.dp.toPx()
                 },
             ) { content() }
         },

@@ -39,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -63,7 +64,6 @@ import com.deskone.theme.DeskType
 fun BrowserTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
     val palette = LocalDeskPalette.current
     val state by graph.browser.state.collectAsState()
-    val cdp by graph.browser.cdpState.collectAsState()
     val active = state.activeTab
     var address by remember(state.activeTabId) { mutableStateOf(active?.url.orEmpty()) }
     var addressFocused by remember { mutableStateOf(false) }
@@ -149,27 +149,6 @@ fun BrowserTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
                     modifier = Modifier.fillMaxWidth().onFocusChanged { addressFocused = it.isFocused },
                 )
             }
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable {
-                        graph.shell.showToast(
-                            if (cdp.running) "CDP 监听 ${cdp.address} · 已连接客户端 ${cdp.connectedClients} · ${cdp.socketName}"
-                            else "CDP 未就绪：${cdp.error ?: "正在启动"}",
-                        )
-                    }
-                    .padding(horizontal = 7.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Box(
-                    Modifier.size(7.dp).background(
-                        if (cdp.running) palette.cdp else palette.approval,
-                        CircleShape,
-                    ),
-                )
-                Text("CDP :9222", color = if (cdp.running) palette.cdp else palette.approval, fontSize = DeskType.caption, fontFamily = MonoFamily, fontWeight = FontWeight.Medium)
-            }
         }
         Box(Modifier.fillMaxWidth().height(2.dp).background(palette.low)) {
             Box(
@@ -183,7 +162,7 @@ fun BrowserTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
                     .background(if (state.loadState == BrowserLoadState.ERROR) palette.danger else palette.accent),
             )
         }
-        Box(Modifier.weight(1f).fillMaxWidth().background(Color(0xFF121314))) {
+        Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().background(palette.lowest)) {
             AndroidView(
                 factory = {
                     val view = graph.browser.requireWebView()
