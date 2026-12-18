@@ -84,6 +84,10 @@ class WorkspaceController(
         }
     }
 
+    suspend fun pathsForPicker(project: Project): List<String> = withContext(Dispatchers.IO) {
+        repository.listFiles(project).filterNot { it.isDirectory }.map { it.relativePath }
+    }
+
     fun openFile(path: String) {
         val project = currentProject ?: return
         val projectId = project.id

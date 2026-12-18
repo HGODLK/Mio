@@ -59,6 +59,10 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -497,6 +501,18 @@ private fun ThreadRow(
             .onGloballyPositioned { bounds = it.boundsInWindow() }
             .clip(RoundedCornerShape(10.dp))
             .background(if (selected) palette.high else Color.Transparent)
+            .pointerHoverIcon(PointerIcon.Hand)
+            .pointerInput(thread.id, onMenu) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
+                            event.changes.forEach { it.consume() }
+                            onMenu(bounds)
+                        }
+                    }
+                }
+            }
             .combinedClickable(onClick = onOpen, onLongClick = { onMenu(bounds) })
             .heightIn(min = 36.dp)
             .padding(horizontal = 10.dp, vertical = 6.dp),

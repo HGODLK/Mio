@@ -223,6 +223,15 @@ fun ComposerPane(
         androidx.compose.ui.text.input.TextFieldValue(draft, androidx.compose.ui.text.TextRange(draft.length))
     androidx.compose.runtime.SideEffect { if (field != displayField) field = displayField }
     val inputFocus = remember { FocusRequester() }
+    var mention by remember(thread.id) { mutableStateOf<androidx.compose.ui.text.TextRange?>(null) }
+    mention?.let { range ->
+        com.deskone.ui.FileChooser(graph, { mention = null; inputFocus.requestFocus() }) { path ->
+            val reference = if (path.any { it.isWhitespace() }) "@\"$path\" " else "@$path "
+            val updated = draft.replaceRange(range.min, range.max, reference)
+            field = androidx.compose.ui.text.input.TextFieldValue(updated, androidx.compose.ui.text.TextRange(range.min + reference.length))
+            onDraftChange(updated)
+        }
+    }
     val shell by graph.shell.state.collectAsState()
     LaunchedEffect(shell.composerFocus) {
         if (shell.composerFocus > 0) inputFocus.requestFocus()
@@ -294,7 +303,13 @@ fun ComposerPane(
                 value = displayField,
                 onValueChange = { next ->
                     field = next
-                    if (next.text != draft) onDraftChange(next.text)
+                    if (next.text != draft) {
+                        val cursor = next.selection.end
+                        if (next.composition == null && next.text.length == draft.length + 1 &&
+                            next.text.getOrNull(cursor - 1) == '@' && (cursor == 1 || next.text.getOrNull(cursor - 2)?.isWhitespace() == true)
+                        ) mention = androidx.compose.ui.text.TextRange(cursor - 1, cursor)
+                        onDraftChange(next.text)
+                    }
                 },
                 textStyle = TextStyle(color = palette.textPrimary, fontSize = DeskType.body, lineHeight = 22.sp),
                 cursorBrush = SolidColor(palette.accent),
@@ -321,7 +336,7 @@ fun ComposerPane(
                 }
                 AnchoredPopup(expanded = addExpanded, onDismiss = { addExpanded = false }, anchorBounds = plusAnchor, alignEnd = false, modifier = Modifier.width(210.dp)) {
                     PopupCard {
-                        PopupOption("引用文件", null, false) { onDraftChange((draft + "@").take(16_000)); addExpanded = false }
+                        PopupOption("引用文件", null, false) { mention = displayField.selection; addExpanded = false }
                         val imageDisabledReason = when {
                             !supportsImages -> "当前模型不支持图片"
                             imageBusy -> "正在处理上一张图片"

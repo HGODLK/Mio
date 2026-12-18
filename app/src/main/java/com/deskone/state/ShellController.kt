@@ -28,6 +28,7 @@ data class ShellUiState(
     val settingsSection: SettingsSection = SettingsSection.GENERAL,
     val splitRatio: Float = 0.44f,
     val composerFocus: Long = 0,
+    val filesOpen: Boolean = false,
     val commandsOpen: Boolean = false,
     val toast: AppToast? = null,
     /** 跨页深链：设置弹窗消费后清空，例如运行时失败横幅的“查看日志”。 */
@@ -64,6 +65,7 @@ class ShellController(
     }
 
     fun focusComposer() = _state.update { it.copy(composerFocus = it.composerFocus + 1) }
+    fun setFiles(open: Boolean) = _state.update { it.copy(filesOpen = open) }
     fun setCommands(open: Boolean) = _state.update { it.copy(commandsOpen = open) }
     fun toggleTerminalPanel() = _state.update {
         val open = !it.workbenchOpen || !it.terminalOpen

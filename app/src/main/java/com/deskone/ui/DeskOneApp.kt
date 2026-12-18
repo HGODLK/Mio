@@ -187,6 +187,7 @@ private fun DeskOneReady(graph: AppGraph, lightTheme: Boolean) {
                 }
             }
         }
+        if (shell.filesOpen) FileChooser(graph, { graph.shell.setFiles(false) })
         if (shell.commandsOpen) CommandPalette(graph)
         if (shell.settingsOpen) {
             SettingsDialog(graph = graph, onDismiss = { graph.shell.closeSettings() })

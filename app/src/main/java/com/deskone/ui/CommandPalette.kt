@@ -17,6 +17,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -28,17 +30,19 @@ import com.deskone.ui.components.DeskModalDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private data class Entry(val title: String, val hint: String, val run: () -> Unit)
+internal data class Entry(val title: String, val hint: String, val run: () -> Unit)
 
 @Composable
 internal fun CommandPalette(graph: AppGraph) {
-    val palette = LocalDeskPalette.current
+    SearchChooser("搜索命令、会话或消息正文", { graph.shell.setCommands(false) }) { query ->
+        commandEntries(graph, query)
+    }
+}
+
+@Composable
+private fun commandEntries(graph: AppGraph, query: String): List<Entry> {
     val threads by graph.threads.threads.collectAsState()
     val projects by graph.threads.projects.collectAsState()
-    var query by remember { mutableStateOf("") }
-    var selected by remember(query) { mutableIntStateOf(0) }
-    val focus = remember { FocusRequester() }
-    val list = rememberLazyListState()
     val search by produceState("" to emptyList<ThreadSearch.Hit>(), query, threads) {
         val needle = query
         val snapshot = threads
@@ -59,7 +63,7 @@ internal fun CommandPalette(graph: AppGraph) {
             graph.agent.sessionAction(current.id, fork = false, graph.shell::showToast)
         },
     )
-    val entries = DesktopCommand.entries.drop(1).filter {
+    return DesktopCommand.entries.drop(1).filter {
         it.title.contains(query.trim(), true) || it.shortcut.contains(query.trim(), true)
     }.map { Entry(it.title, it.shortcut) { it.run(graph) } } + sessionEntries.filter { it.title.contains(query.trim(), true) } + hits.map { hit ->
         Entry(hit.thread.title, hit.snippet ?: projects.find { it.id == hit.thread.projectId }?.name.orEmpty()) {
@@ -68,9 +72,23 @@ internal fun CommandPalette(graph: AppGraph) {
             graph.shell.setSidebar(false)
         }
     }
+}
+
+@Composable
+internal fun SearchChooser(
+    hint: String,
+    dismiss: () -> Unit,
+    rows: @Composable (String) -> List<Entry>,
+) {
+    val palette = LocalDeskPalette.current
+    var query by remember { mutableStateOf("") }
+    var selected by remember(query) { mutableIntStateOf(0) }
+    val focus = remember { FocusRequester() }
+    val list = rememberLazyListState()
+    val entries = rows(query)
     var action by remember { mutableStateOf<(() -> Unit)?>(null) }
     DeskModalDialog({
-        graph.shell.setCommands(false)
+        dismiss()
         action?.invoke()
     }, Modifier.widthIn(max = 560.dp).fillMaxWidth(0.94f)) { close ->
         fun choose(index: Int) {
@@ -105,7 +123,7 @@ internal fun CommandPalette(graph: AppGraph) {
             }.padding(8.dp),
             decorationBox = { inner ->
                 Box {
-                    if (query.isEmpty()) Text("搜索命令、会话或消息正文", color = palette.textMuted, fontSize = DeskType.body)
+                    if (query.isEmpty()) Text(hint, color = palette.textMuted, fontSize = DeskType.body)
                     inner()
                 }
             },
@@ -114,7 +132,7 @@ internal fun CommandPalette(graph: AppGraph) {
             if (entries.isEmpty()) item { Text("没有匹配项", color = palette.textMuted) }
             items(entries.size) { index ->
                 val entry = entries[index]
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                Row(Modifier.fillMaxWidth().pointerHoverIcon(PointerIcon.Hand).clip(RoundedCornerShape(10.dp))
                     .background(if (index == selected) palette.accentSoft else Color.Transparent)
                     .clickable { choose(index) }.padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
