@@ -9,3 +9,6 @@
 - 第一版不实现 SAF 文档提供者；`SafSharePrefs` 只保留运行时启动需要的最小状态读取，文档共享在后续需求另行评估。
 - `PhoneControl` 与 `PhoneGuest` 只保留永远关闭的空实现，不申请无障碍、Shizuku、ADB 或位置权限。
 - 未打包运行时产物时，`EngineHost` 报告“运行时未打包”，界面不崩溃；运行时安装完成后自动启动。
+
+- session/follow 的每个连接代次都要求首帧快照；`DshSessionFollower` 负责 seq 去重、`session/page` 补洞与断线后重开。mux 层沿用上游语义：断线时终止旧逻辑流，由跟随器在新代次重新打开。
+- 流式草稿按 attemptId 独立保存；持久 `assistant/message` 以相同 turn/step 替换草稿，未知事件类型保留但不崩溃。

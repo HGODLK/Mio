@@ -8,9 +8,9 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -153,6 +153,42 @@ class DshConnection(
             val token = launchToken ?: throw DshHttpException(401, "not authenticated for $path", response.body)
             login(token)
             response = postJson(path, body, timeoutMs)
+        }
+        return response
+    }
+
+    suspend fun postBytes(
+        path: String,
+        bytes: ByteArray,
+        query: Map<String, String> = emptyMap(),
+        timeoutMs: Long = 600_000L,
+    ): DshHttpResponse {
+        if (cookie == null) ensureAuthenticated()
+        fun buildRequest(): Request {
+            val url = resolve(path).newBuilder().apply {
+                query.forEach { (key, value) -> addQueryParameter(key, value) }
+            }.build()
+            return Request.Builder()
+                .url(url)
+                .header("Host", authority)
+                .apply { cookie?.let { header("Cookie", it.header) } }
+                .header("Content-Type", "application/octet-stream")
+                .header("Accept", "application/json")
+                .post(bytes.toRequestBody("application/octet-stream".toMediaType()))
+                .build()
+        }
+        suspend fun execute(): DshHttpResponse {
+            val call = client.newBuilder().callTimeout(timeoutMs, TimeUnit.MILLISECONDS).build().newCall(buildRequest())
+            val response = withContext(Dispatchers.IO) {
+                runCatching { call.execute() }.getOrElse { throw DshTransportException("HTTP upload failed: ${it.message}", it) }
+            }
+            return response.use { toResponse(it) }
+        }
+        var response = execute()
+        if (response.statusCode == 401) {
+            val token = launchToken ?: throw DshHttpException(401, "not authenticated for $path", response.body)
+            login(token)
+            response = execute()
         }
         return response
     }

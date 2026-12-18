@@ -323,3 +323,198 @@ internal fun epochMs(value: Any?): Long = when (value) {
     is String -> value.toLongOrNull() ?: runCatching { Instant.parse(value).toEpochMilli() }.getOrDefault(0L)
     else -> 0L
 }
+
+
+data class SessionCreated(val sessionId: String, val agentPreset: String?)
+data class PromptImage(val mediaType: String, val base64Data: String, val name: String? = null) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("type", "image")
+        .put("mediaType", mediaType)
+        .put("data", base64Data)
+        .apply { if (name != null) put("name", name) }
+}
+data class FileReceipt(val receiptId: String)
+data class HistoryPage(val events: List<SessionLogEvent>, val hasMore: Boolean)
+
+data class ModelSelection(val provider: String, val model: String, val reasoningEffort: String? = null) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("provider", provider)
+        .put("model", model)
+        .apply { if (reasoningEffort != null) put("reasoningEffort", reasoningEffort) }
+
+    companion object {
+        fun fromJson(value: Any?): ModelSelection? {
+            val map = value as? JSONObject ?: return null
+            val provider = map.optString("provider")
+            val model = map.optString("model")
+            if (provider.isEmpty() || model.isEmpty()) return null
+            return ModelSelection(provider, model, map.optString("reasoningEffort").takeIf { it.isNotEmpty() })
+        }
+    }
+}
+
+data class ReasoningEffort(val id: String, val name: String, val description: String?)
+data class ModelInfo(
+    val provider: String,
+    val id: String,
+    val name: String,
+    val description: String?,
+    val efforts: List<ReasoningEffort>,
+    val defaultEffort: String?,
+)
+data class ProviderGroup(val providerId: String, val name: String, val models: List<ModelInfo>)
+data class ModelCatalog(
+    val defaultSelection: ModelSelection?,
+    val routableProviders: List<String>,
+    val groups: List<ProviderGroup>,
+    val failures: List<Map<String, String>>,
+) {
+    val models: List<ModelInfo> get() = groups.flatMap { it.models }
+
+    companion object {
+        fun fromJson(value: Any?): ModelCatalog {
+            val map = value as? JSONObject ?: JSONObject()
+            val groups = map.optJSONArray("groups")?.let { array ->
+                (0 until array.length()).mapNotNull { index ->
+                    val group = array.optJSONObject(index) ?: return@mapNotNull null
+                    val providerId = group.optString("id")
+                    val models = group.optJSONArray("models")?.let { list ->
+                        (0 until list.length()).mapNotNull { modelIndex ->
+                            val model = list.optJSONObject(modelIndex) ?: return@mapNotNull null
+                            val reasoning = model.optJSONObject("reasoning")
+                            val efforts = reasoning?.optJSONArray("efforts")?.let { effortArray ->
+                                (0 until effortArray.length()).mapNotNull { effortIndex ->
+                                    val effort = effortArray.optJSONObject(effortIndex) ?: return@mapNotNull null
+                                    ReasoningEffort(
+                                        id = effort.optString("id"),
+                                        name = effort.optString("name").ifEmpty { effort.optString("id") },
+                                        description = effort.optString("description").takeIf { it.isNotEmpty() },
+                                    )
+                                }
+                            }.orEmpty()
+                            ModelInfo(
+                                provider = providerId,
+                                id = model.optString("id"),
+                                name = model.optString("name").ifEmpty { model.optString("id") },
+                                description = model.optString("description").takeIf { it.isNotEmpty() },
+                                efforts = efforts,
+                                defaultEffort = reasoning?.optString("defaultEffort")?.takeIf { it.isNotEmpty() },
+                            )
+                        }
+                    }.orEmpty()
+                    ProviderGroup(providerId, group.optString("name").ifEmpty { providerId }, models)
+                }
+            }.orEmpty()
+            val failures = map.optJSONArray("failures")?.let { array ->
+                (0 until array.length()).mapNotNull { index ->
+                    val failure = array.optJSONObject(index) ?: return@mapNotNull null
+                    mapOf(
+                        "provider" to failure.optString("id"),
+                        "name" to failure.optString("name"),
+                        "message" to failure.optString("message"),
+                    )
+                }
+            }.orEmpty()
+            return ModelCatalog(
+                defaultSelection = ModelSelection.fromJson(map.opt("default")),
+                routableProviders = map.optJSONArray("routableProviders")?.let { array ->
+                    (0 until array.length()).mapNotNull { array.optString(it).takeIf { s -> s.isNotEmpty() } }
+                }.orEmpty(),
+                groups = groups,
+                failures = failures,
+            )
+        }
+    }
+}
+
+data class CredentialStatus(val configured: Boolean, val writable: Boolean, val source: String?)
+data class Workspace(
+    val workspaceId: String,
+    val path: String,
+    val title: String,
+    val sessionIds: List<String>,
+) {
+    companion object {
+        fun fromJson(value: Any?): Workspace {
+            val map = value as? JSONObject ?: JSONObject()
+            return Workspace(
+                workspaceId = map.optString("workspaceId"),
+                path = map.optString("path"),
+                title = map.optString("title"),
+                sessionIds = map.optJSONArray("sessionIds")?.let { array ->
+                    (0 until array.length()).mapNotNull { array.optString(it).takeIf { s -> s.isNotEmpty() } }
+                }.orEmpty(),
+            )
+        }
+    }
+}
+
+sealed class WorkspaceUpdate {
+    data class Baseline(val workspaces: List<Workspace>, val archivedSessionIds: List<String>, val pinnedSessionIds: List<String>) : WorkspaceUpdate()
+    data class Upsert(val workspace: Workspace) : WorkspaceUpdate()
+    data class Removed(val workspaceId: String) : WorkspaceUpdate()
+    data class Order(val workspaceIds: List<String>) : WorkspaceUpdate()
+    data class Archived(val archivedSessionIds: List<String>) : WorkspaceUpdate()
+    data class Pinned(val pinnedSessionIds: List<String>) : WorkspaceUpdate()
+    data class Unknown(val raw: JSONObject) : WorkspaceUpdate()
+
+    companion object {
+        fun fromJson(value: Any?): WorkspaceUpdate {
+            val map = value as? JSONObject ?: JSONObject()
+            fun strings(key: String) = map.optJSONArray(key)?.let { array ->
+                (0 until array.length()).mapNotNull { array.optString(it).takeIf { s -> s.isNotEmpty() } }
+            }.orEmpty()
+            return when (map.optString("type")) {
+                "baseline" -> {
+                    val baseline = map.optJSONObject("value") ?: JSONObject()
+                    val items = baseline.optJSONArray("items")?.let { array ->
+                        (0 until array.length()).mapNotNull { array.optJSONObject(it)?.let(Workspace::fromJson) }
+                    }.orEmpty()
+                    Baseline(items, strings("archivedSessionIds"), strings("pinnedSessionIds"))
+                }
+                "upsert" -> Upsert(Workspace.fromJson(map.opt("workspace")))
+                "remove" -> Removed(map.optString("workspaceId"))
+                "order" -> Order(strings("workspaceIds"))
+                "archived" -> Archived(strings("archivedSessionIds"))
+                "pinned" -> Pinned(strings("pinnedSessionIds"))
+                else -> Unknown(map)
+            }
+        }
+    }
+}
+
+data class AssistantStreamFrame(
+    val type: String,
+    val attemptId: String,
+    val revision: Int?,
+    val turn: Int?,
+    val step: Int?,
+    val startedAfterSeq: Int?,
+    val index: Int?,
+    val chunk: JSONObject?,
+    val raw: JSONObject,
+) {
+    companion object {
+        fun fromJson(value: Any?): AssistantStreamFrame {
+            val map = value as? JSONObject ?: JSONObject()
+            return AssistantStreamFrame(
+                type = map.optString("type"),
+                attemptId = map.optString("attemptId"),
+                revision = map.optNullableInt("revision"),
+                turn = map.optNullableInt("turn"),
+                step = map.optNullableInt("step"),
+                startedAfterSeq = map.optNullableInt("startedAfterSeq"),
+                index = map.optNullableInt("index"),
+                chunk = map.optJSONObject("chunk"),
+                raw = map,
+            )
+        }
+    }
+}
+
+sealed class SessionStreamItem {
+    data class Snapshot(val snapshot: SessionSnapshot) : SessionStreamItem()
+    data class Event(val event: SessionLogEvent) : SessionStreamItem()
+    data class AssistantStream(val frame: AssistantStreamFrame) : SessionStreamItem()
+    data class Unknown(val raw: JSONObject) : SessionStreamItem()
+}
