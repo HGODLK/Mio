@@ -7,6 +7,7 @@ import com.deskone.core.storage.ConversationStore
 import com.deskone.core.storage.SecretStore
 import com.deskone.data.browser.BrowserController
 import com.deskone.data.terminal.TerminalController
+import com.deskone.data.terminal.GuestPty
 import com.deskone.data.workspace.WorkspaceRepository
 import com.deskone.engine.EngineHost
 import com.deskone.state.AgentChatController
@@ -38,6 +39,7 @@ data class AppGraph(
     val workspace: WorkspaceController,
     val office: OfficeController,
     val terminal: TerminalController,
+    val pty: GuestPty,
     val agent: AgentChatController,
     val browser: BrowserController,
     val engine: EngineHost,
@@ -88,6 +90,7 @@ class AppContainer(private val app: Application) {
                 )
                 val workspaceController = WorkspaceController(workspaceRepository, scope)
                 val officeController = OfficeController(app, workspaceRepository, scope)
+                val pty = GuestPty(app, scope)
                 val terminalController = TerminalController(workspaceRepository, scope)
                 val engineHost = EngineHost(app, scope)
                 val settingsController = SettingsController(app, preferences, engineHost, scope)
@@ -99,6 +102,7 @@ class AppContainer(private val app: Application) {
                     workspaceController.setProject(project)
                     officeController.setProject(project)
                     terminalController.setProject(project)
+                    pty.select(project)
                 }
                 agentController.onWorkspaceChanged = {
                     workspaceController.refresh()
@@ -109,6 +113,7 @@ class AppContainer(private val app: Application) {
                 workspaceController.setProject(initialProject)
                 officeController.setProject(initialProject)
                 terminalController.setProject(initialProject)
+                pty.select(initialProject)
                 settingsController.refreshMemory()
 
                 graph = AppGraph(
@@ -118,6 +123,7 @@ class AppContainer(private val app: Application) {
                     workspace = workspaceController,
                     office = officeController,
                     terminal = terminalController,
+                    pty = pty,
                     agent = agentController,
                     browser = browserController,
                     engine = engineHost,

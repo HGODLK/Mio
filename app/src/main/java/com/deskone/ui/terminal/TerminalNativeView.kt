@@ -25,6 +25,8 @@ class TerminalNativeView(context: Context) : LinearLayout(context) {
     private var history: List<String> = emptyList()
     private var cursor = 0
     private var pending = ""
+    var interactive = false
+    var sendControl: (String) -> Unit = {}
     private var busy = false
     private var lastOutput: String? = null
 
@@ -61,6 +63,16 @@ class TerminalNativeView(context: Context) : LinearLayout(context) {
         inputView.setBackgroundDrawable(rounded(Color.parseColor("#202123"), Color.parseColor("#343638"), dp(8)))
         inputView.setPadding(dp(10), 0, dp(10), 0)
         inputView.setOnKeyListener { _, key, event ->
+            if (key == KeyEvent.KEYCODE_ENTER || key == KeyEvent.KEYCODE_NUMPAD_ENTER) {
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) submit()
+                return@setOnKeyListener true
+            }
+            if (interactive && event.action == KeyEvent.ACTION_DOWN && event.isCtrlPressed && !inputView.hasSelection()) {
+                when (key) {
+                    KeyEvent.KEYCODE_C -> { inputView.text.clear(); sendControl("\u0003"); return@setOnKeyListener true }
+                    KeyEvent.KEYCODE_D -> { sendControl("\u0004"); return@setOnKeyListener true }
+                }
+            }
             if (event.action != KeyEvent.ACTION_DOWN || history.isEmpty() || !event.hasNoModifiers()) return@setOnKeyListener false
             val step = when (key) {
                 KeyEvent.KEYCODE_DPAD_UP -> -1
@@ -107,7 +119,7 @@ class TerminalNativeView(context: Context) : LinearLayout(context) {
         }
         busy = running
         runView.isEnabled = !running
-        runView.text = if (running) "…" else "运行"
+        runView.text = when { interactive && running -> "结束"; interactive -> "输入"; running -> "…"; else -> "运行" }
         runView.alpha = if (running) 0.65f else 1f
     }
 
@@ -120,8 +132,8 @@ class TerminalNativeView(context: Context) : LinearLayout(context) {
 
     private fun submit() {
         if (busy) return
-        val command = inputView.text?.toString()?.trim().orEmpty()
-        if (command.isEmpty()) return
+        val command = inputView.text.toString()
+        if (!interactive && command.isBlank()) return
         cursor = history.size
         pending = ""
         inputView.text.clear()

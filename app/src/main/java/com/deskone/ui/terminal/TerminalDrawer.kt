@@ -30,6 +30,7 @@ fun TerminalDrawer(graph: AppGraph, persistent: Boolean) {
     val palette = LocalDeskPalette.current
     val shell by graph.shell.state.collectAsState()
     val terminal by graph.terminal.state.collectAsState()
+    val pty by graph.pty.state.collectAsState()
     val open = shell.terminalOpen
 
     Box(Modifier.fillMaxWidth().background(androidx.compose.ui.graphics.Color(0xFF0D0E0F))) {
@@ -47,23 +48,33 @@ fun TerminalDrawer(graph: AppGraph, persistent: Boolean) {
                 Text(">_", color = palette.cdp, fontFamily = MonoFamily, fontSize = DeskType.caption, fontWeight = FontWeight.Bold)
                 androidx.compose.foundation.layout.Spacer(Modifier.padding(horizontal = 4.dp))
                 Text(
-                    "TERMINAL · ${terminal.displayCwd}",
+                    if (pty == null) "快速命令 · ${terminal.displayCwd}" else "Bash · PTY",
                     color = palette.textSecondary,
                     fontFamily = MonoFamily,
                     fontSize = DeskType.caption,
                     maxLines = 1,
                     modifier = Modifier.weight(1f),
                 )
+                fun send(text: String) {
+                    if (!graph.pty.send(terminal.projectId, text)) graph.shell.showToast("终端未连接或输入队列已满")
+                }
+                if (pty?.alive == true) {
+                    TerminalAction("中断") { send("\u0003") }
+                    TerminalAction("EOF") { send("\u0004") }
+                } else {
+                    TerminalAction(if (pty == null) "启动 Bash" else "重启") { graph.pty.start() }
+                }
+                if (pty != null) TerminalAction("结束") { graph.pty.close() }
                 Text(
                     if (open) "▾ 收起" else "▸ 展开",
                     color = palette.textMuted,
                     fontSize = DeskType.caption,
                 )
             }
-            androidx.compose.runtime.key(terminal.projectId) {
+            androidx.compose.runtime.key(terminal.projectId, pty != null) {
                 TerminalAndroidHost(
                     graph = graph,
-                    modifier = Modifier.fillMaxWidth().height(if (persistent) 150.dp else 176.dp),
+                    modifier = Modifier.fillMaxWidth().height(if (pty != null) 256.dp else if (persistent) 150.dp else 176.dp),
                 )
             }
         }
@@ -73,16 +84,28 @@ fun TerminalDrawer(graph: AppGraph, persistent: Boolean) {
 @Composable
 private fun TerminalAndroidHost(graph: AppGraph, modifier: Modifier = Modifier) {
     val state by graph.terminal.state.collectAsState()
+    val pty by graph.pty.state.collectAsState()
     AndroidView(
         modifier = modifier,
         factory = { context -> TerminalNativeView(context) },
         update = { view ->
+            val session = pty
+            view.interactive = session != null
+            view.sendControl = { graph.pty.send(state.projectId, it) }
             view.render(
-                output = state.output,
-                history = state.history,
-                running = state.running,
-                onCommand = graph.terminal::run,
+                output = session?.output ?: state.output,
+                history = if (session == null) state.history else emptyList(),
+                running = if (session == null) state.running else !session.alive,
+                onCommand = { line ->
+                    if (session == null) graph.terminal.run(line)
+                    else if (!graph.pty.send(state.projectId, line + "\n")) graph.shell.showToast("终端未连接或输入队列已满")
+                },
             )
         },
     )
+}
+@Composable
+private fun TerminalAction(label: String, action: () -> Unit) {
+    Text(label, Modifier.clickable(onClick = action).padding(horizontal = 8.dp, vertical = 6.dp),
+        color = LocalDeskPalette.current.textPrimary, fontSize = DeskType.caption)
 }
