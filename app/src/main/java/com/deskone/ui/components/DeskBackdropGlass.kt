@@ -50,6 +50,7 @@ fun DeskBackdropGlass(
     border: BorderStroke? = null,
     shadowElevation: Dp = 0.dp,
     priority: Int = 2,
+    screenCoordinates: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val blurredLayer = rememberGraphicsLayer()
@@ -61,7 +62,7 @@ fun DeskBackdropGlass(
     val resolvedTint = if (hasBackdrop) containerColor else fallbackColor
 
     Box(
-        modifier = modifier.onGloballyPositioned { surfaceBounds = it.boundsInRoot() },
+        modifier = modifier.onGloballyPositioned { surfaceBounds = if (screenCoordinates) it.screenRect() else it.boundsInRoot() },
         propagateMinConstraints = true,
     ) {
         Surface(

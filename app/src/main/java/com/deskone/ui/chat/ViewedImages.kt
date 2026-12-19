@@ -44,16 +44,27 @@ internal fun ViewedImages(graph: AppGraph, threadId: String, tools: List<ToolCal
             else tool.imageIds.map { ViewedImage(it, path.takeIf { tool.imageIds.size == 1 }) }
         }
     }
-    var open by remember { mutableStateOf(true) }
+    Gallery(graph, threadId, images, true)
+}
+
+@Composable
+internal fun SentGallery(graph: AppGraph, threadId: String, ids: List<String>, viewed: Boolean) {
+    if (ids.isNotEmpty()) Gallery(graph, threadId, ids.map { ViewedImage(it,null) }, viewed)
+}
+
+@Composable
+private fun Gallery(graph: AppGraph, threadId: String, images: List<ViewedImage>, viewed: Boolean) {
+    val palette = LocalDeskPalette.current
+    var open by remember { mutableStateOf(!viewed || images.any { it.path != null || it.id?.startsWith("local-") != true }) }
     var selected by remember { mutableStateOf<ViewedImage?>(null) }
-    Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable { open = !open }.padding(vertical = 6.dp),
+    if (viewed) Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable { open = !open }.padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
         Icon(Icons.Rounded.PhotoLibrary, null, Modifier.size(16.dp), tint = palette.textMuted)
-        Text("已查看 " + images.size + " 张图像", color = palette.textSecondary, fontSize = DeskType.detail)
+        Text("已查看 " + images.size + " 张图片", color = palette.textSecondary, fontSize = DeskType.detail)
         Text(if (open) "⌃" else "⌄", color = palette.textMuted, fontSize = DeskType.detail)
     }
     ProcessReveal(open) {
-        LazyRow(Modifier.padding(start = 22.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyRow(Modifier.widthIn(max = (images.size * 152 + 22).dp).padding(start = if (viewed) 22.dp else 0.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(images.size) { index ->
                 val image = images[index]
                 Preview(graph, threadId, image, false, Modifier.size(144.dp, 92.dp).clip(RoundedCornerShape(12.dp))

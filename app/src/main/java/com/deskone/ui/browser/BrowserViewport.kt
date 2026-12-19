@@ -6,47 +6,40 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.IntSize
-import androidx.core.content.edit
 import androidx.compose.ui.unit.dp
 import com.deskone.theme.*
 
-@Composable
-internal fun rememberViewport(): MutableState<IntSize> {
-    val prefs = LocalContext.current.getSharedPreferences("browser_view", 0)
-    val size = remember { mutableStateOf(IntSize(prefs.getInt("width", 0), prefs.getInt("height", 0))) }
-    LaunchedEffect(size.value) {
-        prefs.edit { putInt("width", size.value.width).putInt("height", size.value.height) }
-    }
-    return size
-}
+import com.deskone.data.browser.DesktopViewport
 
 @Composable
-internal fun ViewportButton(size: MutableState<IntSize>) {
+internal fun ViewportButton(current: DesktopViewport, apply: (DesktopViewport) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    val current = size.value
-    Text(if (current == IntSize.Zero) "自适应" else current.width.toString() + "×" + current.height,
-        Modifier.clickable { open = true }.padding(6.dp), color = LocalDeskPalette.current.textSecondary, fontSize = DeskType.caption)
+    Text(current.width.toString() + "×" + current.height + " · " + current.zoom + "%",
+        Modifier.clickable { open = true }.padding(5.dp), color = LocalDeskPalette.current.textSecondary, fontSize = DeskType.caption, maxLines = 1)
     if (!open) return
-    var w by remember { mutableStateOf(current.width.takeIf { it > 0 }?.toString() ?: "1280") }
-    var h by remember { mutableStateOf(current.height.takeIf { it > 0 }?.toString() ?: "800") }
-    AlertDialog(onDismissRequest = { open = false }, title = { Text("浏览器分辨率") }, text = {
+    var w by remember { mutableStateOf(current.width.toString()) }
+    var h by remember { mutableStateOf(current.height.toString()) }
+    var zoom by remember { mutableFloatStateOf(current.zoom.toFloat()) }
+    val next = runCatching { DesktopViewport(w.toInt(),h.toInt(),zoom.toInt()) }.getOrNull()
+    com.deskone.ui.components.GlassPrompt(onDismissRequest = { open = false }, title = { Text("桌面浏览器") }, text = {
         Column {
-            Text("截图像素，宽高各 320 至 2560，等比缩放到面板")
-            OutlinedTextField(w, { w = it.filter(Char::isDigit).take(4) }, label = { Text("宽度") }, singleLine = true)
-            OutlinedTextField(h, { h = it.filter(Char::isDigit).take(4) }, label = { Text("高度") }, singleLine = true)
+            Text("网页按比例适应窗口，截图保留设定分辨率")
+            Row {
+                OutlinedTextField(w, { w = it.filter(Char::isDigit).take(4) }, Modifier.weight(1f), label = { Text("宽度") }, singleLine = true)
+                Spacer(Modifier.width(8.dp))
+                OutlinedTextField(h, { h = it.filter(Char::isDigit).take(4) }, Modifier.weight(1f), label = { Text("高度") }, singleLine = true)
+            }
+            if (next == null) Text("最小 320×320，最大 3840×2160 或等量像素")
+            Text("页面缩放 " + zoom.toInt() + "%", Modifier.padding(top = 12.dp))
+            Slider(zoom, { zoom = it }, valueRange = 50f..200f, steps = 29)
         }
-    }, confirmButton = {
-        TextButton(enabled = w.toIntOrNull() in 320..2560 && h.toIntOrNull() in 320..2560,
-            onClick = { size.value = IntSize(w.toInt(), h.toInt()); open = false }) { Text("应用") }
-    }, dismissButton = { TextButton(onClick = { size.value = IntSize.Zero; open = false }) { Text("恢复自适应") } })
+    }, confirmButton = { TextButton(enabled = next != null, onClick = { next?.let(apply); open = false }) { Text("应用") } },
+    dismissButton = { TextButton(onClick = { apply(DesktopViewport()); open = false }) { Text("恢复默认") } })
 }
 
 @Composable
-internal fun Modifier.viewport(size: IntSize, constraints: androidx.compose.ui.unit.Constraints): Modifier {
-    if (size == IntSize.Zero) return fillMaxSize()
+internal fun Modifier.viewport(size: DesktopViewport, constraints: androidx.compose.ui.unit.Constraints): Modifier {
     val scale = minOf(constraints.maxWidth.toFloat() / size.width, constraints.maxHeight.toFloat() / size.height)
     return with(LocalDensity.current) {
         this@viewport.requiredSize(size.width.toDp(), size.height.toDp()).graphicsLayer(scaleX = scale, scaleY = scale)

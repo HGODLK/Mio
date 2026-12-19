@@ -39,7 +39,7 @@ class BrowserRequests {
         val active = graph.agent.runningThreads.value
         if (blocked !in active) blocked = null
         val current = state.value ?: return
-        if (!ui.workbenchOpen || ui.activeTab != WorkbenchTab.BROWSER ||
+        if (!ui.workbenchOpen || WorkbenchTab.BROWSER !in ui.panes ||
             current.tab != graph.browser.state.value.activeTabId || current.thread !in active ||
             current.thread != graph.threads.selectedThreadId.value) stop()
     }

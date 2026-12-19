@@ -84,6 +84,7 @@ internal object ConversationCodec {
         .put("blocks", JSONArray().apply { message.blocks.forEach { block -> blockToJson(block)?.let { put(it) } } })
         .put("safetyGate", message.safetyGate?.let(::gateToJson) ?: JSONObject.NULL)
         .put("questionGate", message.questionGate?.let(::questionGateToJson) ?: JSONObject.NULL)
+        .put("imageIds", JSONArray(message.imageIds))
         .put("clientMessageId", message.clientMessageId ?: JSONObject.NULL)
         .put("sendState", message.sendState.name)
         .put("inputTokens", message.inputTokens ?: JSONObject.NULL)
@@ -123,6 +124,7 @@ internal object ConversationCodec {
             modelId = json.optString("modelId"),
             createdAt = json.optLong("createdAt"),
             durationMs = json.optLong("durationMs"),
+            imageIds = json.optJSONArray("imageIds")?.let { ids -> List(ids.length()) { ids.optString(it) }.filter { it.isNotBlank() } }.orEmpty(),
             clientMessageId = json.optNullableString("clientMessageId"),
             sendState = sendState,
             inputTokens = if (json.has("inputTokens") && !json.isNull("inputTokens")) json.optLong("inputTokens") else null,

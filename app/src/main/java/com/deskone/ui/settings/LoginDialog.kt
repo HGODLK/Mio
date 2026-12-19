@@ -3,7 +3,6 @@ package com.deskone.ui.settings
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,12 +13,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
-import androidx.compose.material3.Surface
 import androidx.compose.animation.core.Animatable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -99,11 +96,9 @@ internal fun LoginDialog(graph: AppGraph) {
     }
 
     Dialog(onDismissRequest = requestClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.38f)).clickable(interactionSource = null, indication = null, onClick = requestClose), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.14f)).clickable(interactionSource = null, indication = null, onClick = requestClose), contentAlignment = Alignment.Center) {
         val p = progress.value.coerceIn(0f, 1f)
-        Surface(
-            shape = RoundedCornerShape(18.dp), color = palette.container,
-            border = BorderStroke(1.dp, palette.strong.copy(alpha = 0.55f)), shadowElevation = 18.dp,
+        com.deskone.ui.components.WindowGlass(
             modifier = Modifier.widthIn(max = 480.dp).padding(20.dp).graphicsLayer { alpha = p; scaleX = 0.97f + 0.03f * p; scaleY = scaleX }.clickable { },
         ) {
             Column(Modifier.fillMaxWidth().padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

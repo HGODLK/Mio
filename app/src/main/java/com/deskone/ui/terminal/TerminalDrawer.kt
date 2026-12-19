@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -74,7 +75,7 @@ fun TerminalDrawer(graph: AppGraph, persistent: Boolean) {
             androidx.compose.runtime.key(terminal.projectId, pty != null) {
                 TerminalAndroidHost(
                     graph = graph,
-                    modifier = Modifier.fillMaxWidth().height(if (pty != null) 256.dp else if (persistent) 150.dp else 176.dp),
+                    modifier = Modifier.fillMaxWidth().then(if (persistent) Modifier.fillMaxHeight() else Modifier.height(if (pty != null) 256.dp else 176.dp)),
                 )
             }
         }

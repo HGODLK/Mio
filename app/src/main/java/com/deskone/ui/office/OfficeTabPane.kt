@@ -226,7 +226,7 @@ private fun DocxDocumentPreview(blocks: List<DocxBlock>, modifier: Modifier) {
     val ink = Color(0xFF232323)
     val border = Color(0xFFD6D2C7)
     Box(modifier.fillMaxSize().background(palette.lowest).verticalScroll(rememberScrollState()).padding(18.dp), contentAlignment = Alignment.TopCenter) {
-        Surface(modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth(), color = paper, shape = RoundedCornerShape(8.dp), shadowElevation = 12.dp) {
+        Surface(modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth(), color = paper, shape = RoundedCornerShape(8.dp), shadowElevation = 0.dp) {
             Column(Modifier.padding(horizontal = 38.dp, vertical = 32.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
                 if (blocks.isEmpty()) Text("文档正文为空", color = ink.copy(alpha = 0.6f), fontSize = DeskType.detail)
                 blocks.forEach { block ->

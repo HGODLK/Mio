@@ -1,7 +1,6 @@
 package com.deskone.ui.components
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -10,8 +9,6 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -56,12 +53,10 @@ fun DeskModalDialog(
         }
     }
     Dialog(onDismissRequest = requestClose, properties = properties) {
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.40f)).clickable(interactionSource = null, indication = null, onClick = requestClose), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.14f)).clickable(interactionSource = null, indication = null, onClick = requestClose), contentAlignment = Alignment.Center) {
             val p = progress.value.coerceIn(0f, 1f)
-            Surface(
+            com.deskone.ui.components.WindowGlass(
                 modifier = modifier.graphicsLayer { alpha = p; scaleX = 0.97f + 0.03f * p; scaleY = scaleX }.clickable { },
-                shape = RoundedCornerShape(18.dp), color = palette.container,
-                border = BorderStroke(1.dp, palette.strong.copy(alpha = 0.55f)), shadowElevation = 16.dp,
             ) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = { content(requestClose) })
             }

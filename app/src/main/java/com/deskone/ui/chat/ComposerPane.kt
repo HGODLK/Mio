@@ -2,7 +2,6 @@ package com.deskone.ui.chat
 
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.Context
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -52,7 +51,6 @@ import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -93,7 +91,6 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -101,14 +98,10 @@ import androidx.compose.ui.unit.sp
 import com.deskone.AppGraph
 import com.deskone.core.model.AgentBackend
 import com.deskone.core.model.ChatThread
-import com.deskone.core.model.ModelLabels
-import com.deskone.core.model.NativeModelRouting
-import com.deskone.core.model.effortTitle
 import com.deskone.data.image.CompressedImage
 import com.deskone.data.image.ImageCompressor
 import com.deskone.dsh.AgentInputImage
 import com.deskone.dsh.AgentSessionCapabilities
-import com.deskone.state.ProviderRecord
 import com.deskone.state.SettingsSection
 import com.deskone.state.platformModes
 import com.deskone.state.VisualPolicy
@@ -153,7 +146,8 @@ fun ComposerPane(
     val info = snapshot.backends.firstOrNull { it.id == thread.backend.wire }
     val activeRecord = providers.firstOrNull { thread.backend.wire in it.bindings && it.available && !it.pending }
     val engine by graph.engine.status.collectAsState()
-    LaunchedEffect(engine.ready, thread.id, thread.backend, info?.installed, info?.stale, info?.auth, activeRecord?.id) {
+    LaunchedEffect(engine.ready, thread.id, thread.backend, info?.installed, info?.stale, info?.auth, activeRecord, thread.isDraft) {
+        if (thread.isDraft) graph.agent.prepareDraft(thread,activeRecord)
         if (!engine.ready || thread.backend == AgentBackend.NONE) return@LaunchedEffect
         if (info?.stale == true) {
             graph.agent.refreshBackends(refresh = true)
@@ -291,7 +285,7 @@ fun ComposerPane(
         containerColor = if (lightSurface) Color.White.copy(alpha = 0.42f) else palette.container.copy(alpha = DeskGlassDefaults.DarkContainerAlpha),
         fallbackColor = if (lightSurface) Color(0xFFF6F7F8) else palette.container,
         border = BorderStroke(1.dp, if (lightSurface) Color(0xFFE0E2E6) else Color.White.copy(alpha = 0.14f)),
-        shadowElevation = if (lightSurface) 6.dp else 8.dp,
+        shadowElevation = 0.dp,
         priority = 5,
     ) {
         Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 10.dp, top = 12.dp, bottom = 8.dp)) {
@@ -382,7 +376,6 @@ fun ComposerPane(
                         graph.shell.openSettings(SettingsSection.MODELS)
                     }.padding(7.dp), color = palette.accent, fontSize = DeskType.detail, maxLines = 1)
                 }
-                EffortPicker(graph, thread, caps)
                 Box(Modifier.weight(0.58f), contentAlignment = Alignment.CenterEnd) {
                     AgentModelPicker(graph, thread, caps, activeRecord, setupHint)
                 }
@@ -484,40 +477,12 @@ private fun PermissionModeChip(graph: AppGraph, thread: ChatThread, caps: AgentS
 }
 
 @Composable
-private fun EffortPicker(graph: AppGraph, thread: ChatThread, caps: AgentSessionCapabilities?) {
-    val levels = caps?.efforts.orEmpty().map { it.id }.filter { it.isNotBlank() }.distinct()
-    if (thread.backend == AgentBackend.NONE || levels.isEmpty()) return
-    val palette = LocalDeskPalette.current
-    var expanded by remember(thread.id) { mutableStateOf(false) }
-    var anchor by remember { mutableStateOf(Rect.Zero) }
-    Box(Modifier.onGloballyPositioned { anchor = it.boundsInWindow() }) {
-        Text(caps?.effort?.takeIf { it.isNotBlank() }?.let(::effortTitle) ?: "思考强度",
-            Modifier.clip(RoundedCornerShape(10.dp)).clickable { expanded = true }.padding(7.dp),
-            color = palette.textSecondary, fontSize = DeskType.detail, maxLines = 1)
-    }
-    AnchoredPopup(expanded = expanded, onDismiss = { expanded = false }, anchorBounds = anchor, modifier = Modifier.width(200.dp)) {
-        PopupCard {
-            PopupHeading("思考强度")
-            levels.forEach { level ->
-                PopupOption(effortTitle(level), null, caps?.effort == level) {
-                    graph.agent.setEffort(thread.id, level, graph.shell::showToast)
-                    expanded = false
-                }
-            }
-        }
-    }
-}
-
-@Composable
 internal fun PopupCard(content: @Composable () -> Unit) {
     val palette = LocalDeskPalette.current
     val maxPopupHeight = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.72f).coerceIn(220f, 560f).dp
-    Surface(
+    com.deskone.ui.components.WindowGlass(
         modifier = Modifier.fillMaxWidth().padding(2.dp),
         shape = RoundedCornerShape(18.dp),
-        color = palette.container,
-        border = BorderStroke(1.dp, palette.strong.copy(alpha = 0.55f)),
-        shadowElevation = 12.dp,
     ) {
         Column(Modifier.fillMaxWidth().heightIn(max = maxPopupHeight).verticalScroll(rememberScrollState()).padding(6.dp)) { content() }
     }

@@ -47,6 +47,7 @@ class AgentChatController internal constructor(
     private val threads: ThreadRepository,
     private val engineHost: EngineHost,
     private val choices: SessionChoices,
+    private val sentImages: SentImages,
 ) {
     private class Runtime(val key: String, val backendId: String) {
         var capabilities = AgentSessionCapabilities()
@@ -289,7 +290,20 @@ class AgentChatController internal constructor(
         )
     }
 
+    private fun providerOf(thread: ChatThread) = modelProfiles().firstOrNull {
+        it.available && thread.backend.wire in it.bindings && !it.pending
+    }
+
+    internal fun prepareDraft(thread: ChatThread, provider: ProviderRecord?) {
+        if (!thread.isDraft || threads.thread(thread.id)?.isDraft != true) return
+        val preview = choices.drafts.preview(thread, provider, choices)
+        _threadCapabilities.update { current ->
+            current.filterKeys { !it.startsWith("draft-") || threads.thread(it) != null } + (thread.id to preview)
+        }
+    }
+
     private fun publishCapabilities(threadId: String, capabilities: AgentSessionCapabilities) {
+        threads.thread(threadId)?.let { choices.drafts.store(it, providerOf(it), capabilities) }
         _threadCapabilities.update { it + (threadId to capabilities) }
     }
 
@@ -306,7 +320,7 @@ class AgentChatController internal constructor(
             return false
         }
         val capabilities = _threadCapabilities.value[threadId]
-        if (images.isNotEmpty() && capabilities != null && capabilities.images == null) {
+        if (!thread.isDraft && images.isNotEmpty() && capabilities != null && capabilities.images == null) {
             _notice.value = "当前会话未开放图片输入，请确认模型支持图片后新建对话"
             return false
         }
@@ -322,12 +336,16 @@ class AgentChatController internal constructor(
             content = text,
             createdAt = System.currentTimeMillis(),
             clientMessageId = clientMessageId,
+            imageIds = sentImages.stage(images),
             sendState = SendState.SENDING,
         )
         if (images.isNotEmpty()) retryImages = optimistic.id to images
         _activeThreadId.value = threadId
         setThreadRunning(threadId, true)
         threads.appendMessage(threadId, optimistic)
+        if (images.isNotEmpty()) scope.launch {
+            runCatching { sentImages.persist(optimistic.imageIds) }.onFailure { _notice.value = "图片未能保存到本地历史" }
+        }
         scope.launch {
             val opened = ensureChannel()
             if (opened == null) {
@@ -369,6 +387,18 @@ class AgentChatController internal constructor(
         val message = threads.thread(threadId)?.messages?.firstOrNull { it.id == messageId && it.role == MessageRole.USER } ?: return false
         if (message.sendState == SendState.SENT || message.sendState == SendState.SENDING || message.sendState == SendState.ACCEPTED) return false
         val attachments = images.ifEmpty { retryImages?.takeIf { it.first == messageId }?.second.orEmpty() }
+        if (attachments.isEmpty() && message.imageIds.isNotEmpty()) {
+            scope.launch {
+                val restored = message.imageIds.mapNotNull { id ->
+                    val bytes = sentImages.read(id) ?: return@mapNotNull null
+                    AgentInputImage("image/jpeg", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP))
+                }
+                if (restored.size != message.imageIds.size) _notice.value = "附件已不可用，请重新选择图片"
+                else if (threads.thread(threadId)?.messages?.any { it.id == messageId } == true)
+                    send(threadId, message.content, restored, replaceMessageId = messageId)
+            }
+            return true
+        }
         return send(threadId, message.content, attachments, replaceMessageId = messageId)
     }
 
@@ -594,6 +624,12 @@ class AgentChatController internal constructor(
     }
 
     fun setMode(threadId: String, mode: String) {
+        val draft = threads.thread(threadId)
+        if (draft?.isDraft == true) {
+            choices.saveDefault(draft,"mode",mode)
+            prepareDraft(draft, providerOf(draft))
+            return
+        }
         val runtime = runtimes[threadId] ?: return
         scope.launch {
             val opened = ensureChannel() ?: return@launch
@@ -611,6 +647,12 @@ class AgentChatController internal constructor(
 
     fun setEffort(threadId: String, effort: String, report: (String) -> Unit) {
         val thread = threads.thread(threadId) ?: return
+        if (thread.isDraft) {
+            val preview = _threadCapabilities.value[threadId] ?: return
+            choices.remember(thread, preview.copy(effort = effort))
+            prepareDraft(thread,providerOf(thread))
+            return
+        }
         scope.launch {
             val opened = ensureChannel() ?: return@launch report(unavailableMessage())
             val runtime = runtimes[threadId] ?: openOrAttach(opened, thread) ?: return@launch report("无法打开 Agent 会话")
@@ -630,12 +672,17 @@ class AgentChatController internal constructor(
     }
 
     suspend fun viewedImage(threadId: String, id: String): ByteArray? {
+        if (id.startsWith("local-")) return sentImages.read(id)
         val key = threads.thread(threadId)?.remoteSessionId ?: return null
         return runCatching { channel?.viewedImage(key, id) }.getOrNull()
     }
 
     fun loadModels(threadId: String, report: (String) -> Unit) {
         val thread = threads.thread(threadId) ?: return
+        if (thread.isDraft) {
+            prepareDraft(thread, providerOf(thread))
+            return report("发送首条消息后获取平台会话选项")
+        }
         scope.launch {
             val opened = ensureChannel() ?: return@launch report(unavailableMessage())
             val runtime = openOrAttach(opened, thread, preparing = true) ?: return@launch report("无法加载可用模型")
@@ -664,6 +711,10 @@ class AgentChatController internal constructor(
                     threads.updateThread(thread.id) { it.copy(remoteSessionId = null) }
                     threads.thread(thread.id) ?: return@launch
                 } else threads.newInProject(thread.projectId, thread.backend).also { onDraft(it.id) }
+                if (target.isDraft) {
+                    prepareDraft(target, modelProfiles().firstOrNull { it.id == provider })
+                    return@launch
+                }
                 val runtime = openOrAttach(opened, target) ?: return@launch
                 if (runtime.capabilities.model != model) setModel(target.id, model, report)
             }.onFailure { report("切换服务商失败：" + it.message) }
@@ -672,6 +723,11 @@ class AgentChatController internal constructor(
 
     fun setModel(threadId: String, model: String, report: (String) -> Unit) {
         val thread = threads.thread(threadId) ?: return
+        if (thread.isDraft) {
+            choices.saveDefault(thread, "model", model)
+            prepareDraft(thread, providerOf(thread))
+            return
+        }
         scope.launch {
             val opened = ensureChannel() ?: return@launch report(unavailableMessage())
             val runtime = runtimes[threadId] ?: openOrAttach(opened, thread) ?: return@launch report("无法打开 Agent 会话")

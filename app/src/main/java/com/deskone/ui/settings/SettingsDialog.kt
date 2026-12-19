@@ -1,7 +1,6 @@
 package com.deskone.ui.settings
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -31,7 +30,6 @@ import androidx.compose.material.icons.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.animation.core.Animatable
 import androidx.compose.runtime.Composable
@@ -56,7 +54,6 @@ import androidx.compose.ui.window.DialogProperties
 import com.deskone.AppGraph
 import com.deskone.BuildConfig
 import com.deskone.core.model.AgentBackend
-import com.deskone.engine.runtime.ResetKeep
 import com.deskone.state.SettingsSection
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
@@ -103,14 +100,12 @@ fun SettingsDialog(graph: AppGraph, onDismiss: () -> Unit) {
             val cardWidth = if (wide) minOf(960.dp, maxWidth * 0.86f) else maxWidth * 0.94f
             val cardHeight = if (maxHeight < 600.dp) maxHeight * 0.94f else maxHeight * 0.88f
             Box(Modifier.fillMaxSize()) {
-                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.42f)).clickable(interactionSource = null, indication = null, onClick = { requestClose() }))
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.14f)).clickable(interactionSource = null, indication = null, onClick = { requestClose() }))
                 val p = progress.value.coerceIn(0f, 1f)
-                Surface(
+                com.deskone.ui.components.WindowGlass(
                     modifier = Modifier.align(Alignment.Center).width(cardWidth).height(cardHeight).graphicsLayer {
                         alpha = p; scaleX = 0.975f + 0.025f * p; scaleY = scaleX
                     }.clickable { },
-                    shape = RoundedCornerShape(20.dp), color = palette.container,
-                    border = BorderStroke(1.dp, palette.strong.copy(alpha = 0.55f)), shadowElevation = 18.dp,
                 ) {
                     if (wide) {
                         Row(Modifier.fillMaxSize()) {

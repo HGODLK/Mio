@@ -18,10 +18,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -30,7 +28,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -52,9 +49,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,7 +69,6 @@ import com.deskone.core.model.SendState
 import com.deskone.core.model.TextBlock
 import com.deskone.core.model.ToolCallBlock
 import com.deskone.core.model.ToolCallStatus
-import com.deskone.core.model.TurnStatsCalculator
 import com.deskone.core.model.legacyMessageBlocks
 import com.deskone.motion.deskTween
 import com.deskone.theme.DeskType
@@ -83,7 +76,6 @@ import com.deskone.theme.LocalDeskPalette
 import com.deskone.theme.MonoFamily
 import com.deskone.ui.components.MarkdownText
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private const val BOTTOM_SCROLL_OFFSET = 100_000
@@ -101,10 +93,6 @@ fun ChatMessageList(
 ) {
     val palette = LocalDeskPalette.current
     val messages = thread.messages
-    val providers by graph.providers.providers.collectAsState()
-    val modelNames = remember(providers) {
-        providers.flatMap { it.models }.associate { it.id.trim() to it.displayName.ifBlank { ModelLabels.pretty(it.id) } }
-    }
     val animationMemoryReady = remember(thread.id) { ChatAnimationMemory.prime(thread.id, messages.map { it.id }) }
     if (!animationMemoryReady) return
     val shell by graph.shell.state.collectAsState()
@@ -206,7 +194,7 @@ fun ChatMessageList(
     val totalItems = messages.size + if (waiting) 1 else 0
     val jumpDescription = if (totalItems == 0) "" else "回到底部"
 
-    Box(Modifier.fillMaxSize()) {
+    com.deskone.ui.components.WindowScene(Modifier.fillMaxSize(), body = {
         LazyColumn(
             state = listState,
             modifier = Modifier.align(Alignment.Center).widthIn(max = 960.dp).fillMaxSize(),
@@ -233,7 +221,6 @@ fun ChatMessageList(
                         thread = thread,
                         message = message,
                         projectName = projectName,
-                        modelNames = modelNames,
                         isNew = isNew,
                         onOpenFile = onOpenFile,
                         onRevealFile = onRevealFile,
@@ -246,15 +233,15 @@ fun ChatMessageList(
                 }
             }
         }
+    }) {
         AnimatedVisibility(
             visible = showJumpButton,
             enter = fadeIn(deskTween(180)) + slideInVertically(deskTween(180)) { it / 3 },
             exit = fadeOut(deskTween(140)) + slideOutVertically(deskTween(140)) { it / 3 },
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = (bottomPadding - 6.dp).coerceAtLeast(12.dp)),
         ) {
-            Surface(
-                shape = RoundedCornerShape(99.dp), color = palette.high,
-                border = BorderStroke(1.dp, palette.subtle), shadowElevation = 4.dp,
+            com.deskone.ui.components.WindowGlass(
+                shape = RoundedCornerShape(99.dp),
                 modifier = Modifier.clip(RoundedCornerShape(99.dp)).clickable {
                     follow = true
                     scrollToBottom(animated = true)
@@ -306,6 +293,7 @@ private fun UserMessageRow(
         horizontalAlignment = Alignment.End,
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        SentGallery(graph,thread.id,message.imageIds,false)
         Surface(color = palette.high, shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, palette.subtle)) {
             SelectionContainer {
                 Text(
@@ -349,7 +337,6 @@ private fun AssistantMessageRow(
     thread: ChatThread,
     message: ChatMessage,
     projectName: String,
-    modelNames: Map<String, String>,
     isNew: Boolean,
     onOpenFile: (String) -> Unit,
     onRevealFile: (String) -> Unit,
@@ -369,7 +356,7 @@ private fun AssistantMessageRow(
         }
     }
     val inlineGate = if (baseBlocks.none { it is ApprovalBlock }) message.safetyGate else null
-    val modelLabel = remember(message.modelId, modelNames) { ModelLabels.display(message.modelId, modelNames) }
+    val modelLabel = remember(message.modelId) { ModelLabels.extractModelId(message.modelId) }
     val hasReasoningRunning = baseBlocks.any { it is ReasoningBlock && it.running }
     val hasToolRunning = baseBlocks.any { it is ToolCallBlock && it.tool.status == ToolCallStatus.RUNNING }
     val hasToolAttention = baseBlocks.any {
@@ -397,7 +384,12 @@ private fun AssistantMessageRow(
             translationY = (1f - p) * 6.dp.toPx()
         },
     ) {
-        if (hasProcess) {
+        val previous = thread.messages.getOrNull(thread.messages.indexOfFirst { it.id == message.id } - 1)
+        if (previous?.role == MessageRole.USER && previous.imageIds.isNotEmpty() &&
+            (message.content.isNotEmpty() || message.thinking.isNotEmpty() || message.toolCalls.isNotEmpty())) {
+            SentGallery(graph, thread.id, previous.imageIds, true)
+        }
+        ProcessReveal(hasProcess, isNew) {
             TurnProcessToggleRow(
                 reasoningCount = reasoningCount,
                 toolCount = toolCount,
@@ -419,14 +411,17 @@ private fun AssistantMessageRow(
                 }
                 is TextBlock -> key(block.id) {
                     if (block.text.isNotBlank()) {
-                        SelectionContainer {
-                            MarkdownText(
-                                source = block.text,
-                                modifier = Modifier.fillMaxWidth(),
-                                streaming = message.streaming && index == baseBlocks.lastIndex,
-                                onOpenLink = onOpenFile,
-                                imageLoader = { path -> graph.workspace.readBytes(path) },
-                            )
+                        val streaming = message.streaming && index == baseBlocks.lastIndex
+                        ProcessReveal(true, isNew) {
+                            SelectionContainer {
+                                MarkdownText(
+                                    source = block.text,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    streaming = streaming,
+                                    onOpenLink = onOpenFile,
+                                    imageLoader = { path -> graph.workspace.readBytes(path) },
+                                )
+                            }
                         }
                     }
                 }

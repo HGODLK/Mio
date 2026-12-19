@@ -95,7 +95,7 @@ class AppContainer(private val app: Application) {
                 val terminalController = TerminalController(workspaceRepository, scope)
                 val engineHost = EngineHost(app, scope)
                 val settingsController = SettingsController(app, preferences, engineHost, scope)
-                val agentController = AgentChatController(scope, threadRepository, engineHost, com.deskone.state.SessionChoices(app))
+                val agentController = AgentChatController(scope, threadRepository, engineHost, com.deskone.state.SessionChoices(app), com.deskone.state.SentImages(app))
                 val toolchainController = ToolchainController(app, engineHost, scope)
                 val providerController = ProviderController(app, scope, agentController, engineHost, secrets)
                 val workspaceManager = WorkspaceManagerController(app, workspaceRepository, threadRepository, scope)

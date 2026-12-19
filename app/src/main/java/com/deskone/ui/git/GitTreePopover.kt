@@ -57,7 +57,6 @@ fun GitTreePopover(graph: AppGraph, onDismiss: () -> Unit) {
             .width(340.dp)
             .heightIn(max = 460.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(palette.container)
             .border(1.dp, palette.strong, RoundedCornerShape(16.dp))
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(9.dp),

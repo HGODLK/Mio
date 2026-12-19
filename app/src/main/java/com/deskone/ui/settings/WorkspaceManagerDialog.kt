@@ -84,7 +84,7 @@ fun WorkspaceManagerDialog(graph: AppGraph, onDismiss: () -> Unit) {
                     Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         projects.forEach { project ->
                             val selected = project.id == selectedId
-                            val count = threads.count { it.projectId == project.id && !it.archived }
+                            val count = threads.count { it.projectId == project.id && !it.archived && !it.isDraft }
                             val sync = syncStates[project.id]
                             Column(
                                 Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (selected) palette.high else palette.low)

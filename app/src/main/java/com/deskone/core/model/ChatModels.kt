@@ -87,6 +87,7 @@ data class ChatMessage(
     val durationMs: Long = 0L,
     /** 仅用户消息：本地提交与主机回传的合并标识。 */
     val clientMessageId: String? = null,
+    val imageIds: List<String> = emptyList(),
     val sendState: SendState = SendState.SENT,
     /** 只有主机明确上报 Token 时才记录，否则保持 null。 */
     val inputTokens: Long? = null,
@@ -106,7 +107,9 @@ data class ChatThread(
     val remoteSessionId: String? = null,
     val editContext: String? = null,
     val archived: Boolean = false,
-)
+) {
+    val isDraft: Boolean get() = remoteSessionId.isNullOrBlank() && messages.isEmpty() && !archived
+}
 
 data class Project(
     val id: String,

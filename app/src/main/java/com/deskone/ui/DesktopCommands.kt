@@ -47,7 +47,7 @@ internal enum class DesktopCommand(val title: String, val key: Int, val shortcut
 internal fun AppGraph.handleShortcut(event: KeyEvent): Boolean {
     if (!event.hasModifiers(KeyEvent.META_CTRL_ON) || shell.state.value.settingsOpen || shell.state.value.commandsOpen || shell.state.value.filesOpen || shell.state.value.tasksOpen || shell.state.value.reviewOpen) return false
     val shellState = shell.state.value
-    if (shellState.workbenchOpen && shellState.activeTab == WorkbenchTab.CODE &&
+    if (WorkbenchTab.CODE in shellState.panes &&
         event.keyCode in listOf(KeyEvent.KEYCODE_S, KeyEvent.KEYCODE_W, KeyEvent.KEYCODE_TAB)
     ) {
         val editor = workspace.state.value

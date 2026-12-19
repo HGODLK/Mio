@@ -35,6 +35,19 @@ class BrowserController(private val cdpProxy: CdpLoopbackProxy) {
     val state: StateFlow<BrowserUiState> = _state.asStateFlow()
     val cdpState: StateFlow<CdpProxyState> = cdpProxy.state
 
+    private val _viewport = MutableStateFlow(DesktopViewport())
+    val viewport = _viewport.asStateFlow()
+
+    fun setViewport(next: DesktopViewport) {
+        val previous = _viewport.value
+        _viewport.value = next
+        val view = webView ?: return
+        view.context.getSharedPreferences("browser_view", 0).edit()
+            .putInt("desktopWidth", next.width).putInt("desktopHeight", next.height).putInt("zoom", next.zoom).apply()
+        view.setInitialScale(next.zoom)
+        if (previous.zoom != next.zoom) view.zoomBy(next.zoom.toFloat() / previous.zoom)
+    }
+
     private var webView: WebView? = null
     private var clearHistoryOnFinish = false
 
@@ -137,7 +150,10 @@ class BrowserController(private val cdpProxy: CdpLoopbackProxy) {
 
     private fun createWebView(activity: Activity) {
         WebView.setWebContentsDebuggingEnabled(true)
+        val prefs = activity.getSharedPreferences("browser_view", 0)
+        _viewport.value = DesktopViewport(prefs.getInt("desktopWidth", 1920), prefs.getInt("desktopHeight", 1080), prefs.getInt("zoom", 100))
         val view = WebView(activity)
+        view.setInitialScale(_viewport.value.zoom)
         view.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         view.setBackgroundColor(Color.parseColor("#121314"))
         view.settings.apply {
@@ -150,7 +166,11 @@ class BrowserController(private val cdpProxy: CdpLoopbackProxy) {
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             builtInZoomControls = false
             displayZoomControls = false
-            userAgentString = "$userAgentString DeskOne/0.0.1"
+            setSupportZoom(true)
+            useWideViewPort = true
+            loadWithOverviewMode = false
+            val chrome = Regex("Chrome/[0-9.]+").find(userAgentString)?.value ?: "Chrome/130.0.0.0"
+            userAgentString = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) $chrome Safari/537.36"
         }
         view.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {

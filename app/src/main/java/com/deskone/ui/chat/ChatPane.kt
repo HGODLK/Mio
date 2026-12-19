@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -71,6 +72,7 @@ fun ChatPane(
     graph: AppGraph,
     mode: DeskLayoutMode,
     modifier: Modifier = Modifier,
+    dragHandle: Modifier = Modifier,
 ) {
     val palette = LocalDeskPalette.current
     val shellState by graph.shell.state.collectAsState()
@@ -157,15 +159,13 @@ fun ChatPane(
                         modifier = Modifier.fillMaxWidth().height(mode.topBarHeight).padding(horizontal = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (mode.sidebarOverlay) {
-                            DeskIconButton(
-                                icon = Icons.Rounded.Menu,
-                                contentDescription = "打开侧栏",
-                                onClick = { graph.shell.toggleSidebar() },
-                            )
-                            Spacer(Modifier.size(4.dp))
-                        }
-                        Column(Modifier.weight(1f)) {
+                        DeskIconButton(
+                            icon = Icons.Rounded.Menu,
+                            contentDescription = "打开侧栏",
+                            onClick = { graph.shell.toggleSidebar() },
+                        )
+                        Spacer(Modifier.size(4.dp))
+                        Column(Modifier.weight(1f).then(dragHandle)) {
                             Text(
                                 text = thread?.title ?: "新对话",
                                 color = palette.textPrimary,
@@ -205,18 +205,19 @@ fun ChatPane(
                                 )
                             }
                         }
-                        if (!shellState.workbenchOpen) {
-                            PanelButton(Icons.Rounded.FolderOpen, "文件", WorkbenchTab.CODE, shellState.workbenchOpen, shellState.activeTab) { graph.shell.togglePanel(it) }
-                            PanelButton(Icons.Rounded.Language, "浏览器", WorkbenchTab.BROWSER, shellState.workbenchOpen, shellState.activeTab) { graph.shell.togglePanel(it) }
-                            PanelButton(Icons.Rounded.Description, "文档", WorkbenchTab.OFFICE, shellState.workbenchOpen, shellState.activeTab) { graph.shell.togglePanel(it) }
-                        }
+                        PanelButton(Icons.Rounded.FolderOpen, "文件", WorkbenchTab.CODE, WorkbenchTab.CODE in shellState.panes, WorkbenchTab.CODE) { graph.shell.togglePanel(it) }
+                        PanelButton(Icons.Rounded.Language, "浏览器", WorkbenchTab.BROWSER, WorkbenchTab.BROWSER in shellState.panes, WorkbenchTab.BROWSER) { graph.shell.togglePanel(it) }
+                        PanelButton(Icons.Rounded.Description, "文档", WorkbenchTab.OFFICE, WorkbenchTab.OFFICE in shellState.panes, WorkbenchTab.OFFICE) { graph.shell.togglePanel(it) }
+                        DeskIconButton(Icons.Rounded.Terminal, "终端", { graph.shell.toggleTerminalPanel() }, selected = shellState.terminalOpen)
                         AnchoredPopup(
                             expanded = gitExpanded,
                             onDismiss = { gitExpanded = false },
                             anchorBounds = gitAnchor,
                             modifier = Modifier,
                         ) {
-                            GitTreePopover(graph) { gitExpanded = false }
+                            com.deskone.ui.components.WindowGlass(shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp)) {
+                                GitTreePopover(graph) { gitExpanded = false }
+                            }
                         }
                     }
                     DeskDivider(color = palette.subtle.copy(alpha = 0.6f))
@@ -237,7 +238,7 @@ fun ChatPane(
 
         // 悬浮毛玻璃输入框：真正浮在消息列表上方，滚动经过的文字在底部实时模糊透出。
         if (thread != null) {
-            Box(
+            Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .widthIn(max = 960.dp)
@@ -245,6 +246,7 @@ fun ChatPane(
                     .onSizeChanged { composerHeightPx = it.height }
                     .padding(bottom = 12.dp),
             ) {
+                if (thread.isDraft) DraftWorkspace(graph, thread, project.name)
                 ComposerPane(
                     graph = graph,
                     thread = thread,

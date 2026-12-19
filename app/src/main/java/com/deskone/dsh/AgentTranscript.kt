@@ -254,7 +254,7 @@ private class AssistantSegment(
 private sealed class AgentRow {
     abstract var seq: Int
 
-    class User(override var seq: Int, val id: String, val time: Long, val text: String) : AgentRow()
+    class User(override var seq: Int, val id: String, val time: Long, val text: String, val images: List<String>) : AgentRow()
     class Assistant(override var seq: Int, val attemptId: String, var time: Long) : AgentRow() {
         val segments = ArrayList<AssistantSegment>()
         var segmentCount = 0
@@ -552,7 +552,7 @@ class AgentTranscript {
         val open = openTurn?.let { turns[it] }
         if (open != null && !open.hasContent) open.startSeq = seq + 1
         val key = if (id.isNotEmpty()) "u:$id" else "u:#$seq"
-        put(key, AgentRow.User(seq, id, timeOf(event), text))
+        put(key, AgentRow.User(seq, id, timeOf(event), text, event.optJSONArray("images")?.objects()?.mapNotNull { it.str("id") }.orEmpty()))
     }
 
     private fun draft(attempt: String): String {
@@ -884,6 +884,8 @@ class AgentTranscript {
                     id = if (row.id.isNotEmpty()) "u:${row.id}" else "u${row.seq}",
                     role = MessageRole.USER,
                     content = row.text,
+                    imageIds = row.images,
+                    clientMessageId = row.id,
                     createdAt = row.time,
                 )
                 continue

@@ -78,7 +78,8 @@ internal fun HoverHint(source: MutableInteractionSource, label: String) {
     }
     if (shown) Popup(popupPositionProvider = HintPosition) {
         val palette = LocalDeskPalette.current
-        Text(label, Modifier.background(palette.textPrimary, RoundedCornerShape(8.dp))
-            .padding(horizontal = 10.dp, vertical = 6.dp), color = palette.base, fontSize = DeskType.caption)
+        WindowGlass(shape = RoundedCornerShape(10.dp)) {
+            Text(label, Modifier.padding(horizontal = 10.dp, vertical = 6.dp), color = palette.textPrimary, fontSize = DeskType.caption)
+        }
     }
 }

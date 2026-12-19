@@ -198,6 +198,10 @@ class ThreadRepository(
     }
 
     fun appendMessage(threadId: String, message: ChatMessage, persistNow: Boolean = false) {
+        thread(threadId)?.takeIf { it.isDraft && it.id == _selectedThreadId.value }?.let {
+            prefs.rememberThread(it.projectId, threadId)
+            prefs.selectedThreadId = threadId
+        }
         updateThread(threadId, persistNow) { thread ->
             thread.copy(messages = thread.messages + message, updatedAt = System.currentTimeMillis())
         }
@@ -225,18 +229,18 @@ class ThreadRepository(
 
     private fun selectThreadInternal(threadId: String) {
         val target = thread(threadId) ?: return
-        prefs.rememberThread(target.projectId, threadId)
+        if (!target.isDraft) prefs.rememberThread(target.projectId, threadId)
         if (target.backend == AgentBackend.NONE && target.canRebind() && prefs.agentBackend != AgentBackend.NONE) {
             updateThread(threadId) { it.copy(backend = prefs.agentBackend) }
         }
         _selectedThreadId.value = threadId
-        prefs.selectedThreadId = threadId
+        if (!target.isDraft) prefs.selectedThreadId = threadId
     }
 
     private fun createThread(projectId: String, backend: AgentBackend = prefs.agentBackend): ChatThread {
         val now = System.currentTimeMillis()
         val created = ChatThread(
-            id = UUID.randomUUID().toString(),
+            id = "draft-" + UUID.randomUUID().toString(),
             projectId = projectId,
             title = "新对话",
             contextTrayVisible = true,
@@ -244,8 +248,7 @@ class ThreadRepository(
             updatedAt = now,
             backend = backend,
         )
-        _threads.update { listOf(created) + it }
-        schedulePersist()
+        _threads.update { list -> listOf(created) + list.filterNot { it.id.startsWith("draft-") && it.isDraft && it.projectId == projectId } }
         return created
     }
 
@@ -258,7 +261,7 @@ class ThreadRepository(
     }
 
     // 多个工作区并行更新时串行写同一个临时文件，并在获得锁后读取最新快照。
-    private suspend fun saveLatest() = writeLock.withLock { store.save(_threads.value) }
+    private suspend fun saveLatest() = writeLock.withLock { store.save(_threads.value.filterNot { it.isDraft && it.id.startsWith("draft-") }) }
 
     private companion object {
         fun defaultProject() = Project("root-workspace", "工作区", "/root/workspace", guestPath = "/root/workspace")

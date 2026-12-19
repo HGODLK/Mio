@@ -4,7 +4,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 enum class DeskRatio(val label: String) {
-    WIDE_16_10("16:10 · 三栏共存"),
+    WIDE_16_10("16:10 · 多窗口"),
     COMPACT_16_9("16:9 · 宽扁屏"),
     SQUARE_4_3("4:3 · 方屏办公"),
     PHONE("窄屏 · 抽屉"),
@@ -23,10 +23,10 @@ data class DeskLayoutMode(
             val h = height.value.coerceAtLeast(1f)
             val aspect = w / h
             return when {
-                w < 760f || aspect > 2.05f -> DeskLayoutMode(DeskRatio.PHONE, true, false, false, 48.dp)
+                w < 760f -> DeskLayoutMode(DeskRatio.PHONE, true, false, false, 48.dp)
                 aspect <= 1.37f -> DeskLayoutMode(DeskRatio.SQUARE_4_3, true, true, true, 48.dp)
                 aspect >= 1.69f -> DeskLayoutMode(DeskRatio.COMPACT_16_9, true, true, false, 44.dp)
-                else -> DeskLayoutMode(DeskRatio.WIDE_16_10, false, true, false, 52.dp)
+                else -> DeskLayoutMode(DeskRatio.WIDE_16_10, true, true, false, 52.dp)
             }
         }
     }

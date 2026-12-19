@@ -23,6 +23,15 @@ internal class BrowserPilot(private val browser: BrowserController) {
     suspend fun execute(args: JSONObject): String {
         checkVisible()
         val action = args.getString("action")
+        if (action == "viewport") {
+            val old = browser.viewport.value
+            val next = DesktopViewport(args.optInt("width",old.width), args.optInt("height",old.height), args.optInt("zoom",old.zoom))
+            browser.setViewport(next)
+            withTimeout(3000) { while (view.width != next.width || view.height != next.height) delay(32) }
+            delay(120)
+            checkVisible()
+            return "桌面视口 " + next.width + "×" + next.height + " · " + next.zoom + "%"
+        }
         if (action == "open") {
             val url = args.getString("url")
             require(isWebUrl(url)) { "仅可打开 HTTP 或 HTTPS 网页" }
@@ -87,7 +96,7 @@ internal class BrowserPilot(private val browser: BrowserController) {
         } finally { bitmap.recycle() }
     }
     companion object {
-        val labels = mapOf("open" to "打开页面", "read" to "读取页面", "click" to "点击控件",
+        val labels = mapOf("viewport" to "调整分辨率与缩放", "open" to "打开页面", "read" to "读取页面", "click" to "点击控件",
             "fill" to "填写内容", "scroll" to "滚动页面", "screenshot" to "截取当前视图")
         fun isWebUrl(raw: String) = runCatching {
             val uri = URI(raw)

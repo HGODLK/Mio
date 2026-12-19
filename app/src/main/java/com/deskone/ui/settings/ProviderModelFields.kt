@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -82,8 +81,8 @@ internal fun ModelSelectionDialog(ids: List<String>, current: List<ModelConfig>,
     var query by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf(ProviderValidator.modelIds(current).toSet()) }
     val choices = remember { (ProviderValidator.modelIds(current) + ids).distinct() }
-    AlertDialog(
-        onDismissRequest = dismiss, containerColor = palette.low,
+    com.deskone.ui.components.GlassPrompt(
+        onDismissRequest = dismiss,
         title = { Text("选择模型 · 已选 ${selected.size}", color = palette.textPrimary) },
         text = {
             Column {

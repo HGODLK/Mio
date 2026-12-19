@@ -26,8 +26,6 @@ import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Slideshow
 import androidx.compose.material.icons.rounded.TableChart
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -130,6 +128,7 @@ private fun DeliveryFileCard(
     val palette = LocalDeskPalette.current
     val ext = path.substringAfterLast('.', "").lowercase()
     val name = path.substringAfterLast('/')
+    var anchor by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
     var menuOpen by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier
@@ -161,16 +160,19 @@ private fun DeliveryFileCard(
                 modifier = Modifier
                     .size(30.dp)
                     .clip(RoundedCornerShape(8.dp))
+                    .then(com.deskone.ui.components.BoundsReporter { anchor = it })
                     .clickable { menuOpen = true },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(Icons.Rounded.MoreHoriz, contentDescription = "更多操作", tint = palette.textMuted, modifier = Modifier.size(18.dp))
             }
-            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                DropdownMenuItem(text = { Text("打开预览", fontSize = DeskType.body) }, onClick = { menuOpen = false; onOpen() })
-                DropdownMenuItem(text = { Text("在文件中定位", fontSize = DeskType.body) }, onClick = { menuOpen = false; onReveal() })
-                DropdownMenuItem(text = { Text("分享", fontSize = DeskType.body) }, onClick = { menuOpen = false; onShare() })
-                DropdownMenuItem(text = { Text("另存为", fontSize = DeskType.body) }, onClick = { menuOpen = false; onExport() })
+            com.deskone.ui.components.AnchoredPopup(menuOpen, { menuOpen = false }, anchor, Modifier.width(190.dp)) {
+                PopupCard {
+                    PopupOption("打开预览", null, false) { menuOpen = false; onOpen() }
+                    PopupOption("在文件中定位", null, false) { menuOpen = false; onReveal() }
+                    PopupOption("分享", null, false) { menuOpen = false; onShare() }
+                    PopupOption("另存为", null, false) { menuOpen = false; onExport() }
+                }
             }
         }
     }

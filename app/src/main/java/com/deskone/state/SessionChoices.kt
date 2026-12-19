@@ -17,6 +17,7 @@ internal fun AgentSessionCapabilities.validEffort(value: String?): String? =
     value?.takeIf { id -> id.isNotBlank() && efforts.any { it.id == id } }
 
 internal class SessionChoices(context: Context) {
+    val drafts = DraftOptions(context)
     private val catalog = java.io.File(context.filesDir, "runtime/rootfs/root/.deskone/agent-host/deskone-models.json")
 
     suspend fun exportProfiles(providers: List<ProviderRecord>) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -44,7 +45,10 @@ internal class SessionChoices(context: Context) {
     fun remember(thread: ChatThread, caps: AgentSessionCapabilities) {
         val level = caps.validEffort(caps.effort) ?: return
         val key = model(thread, caps)
-        prefs.edit { putString("default/$key", level).putString("${thread.id}/$key", level) }
+        prefs.edit {
+            putString("default/$key", level)
+            if (!thread.isDraft) putString("${thread.id}/$key", level)
+        }
     }
 
     fun preferred(thread: ChatThread, caps: AgentSessionCapabilities): String? {

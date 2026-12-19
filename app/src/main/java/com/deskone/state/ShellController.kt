@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-enum class WorkbenchTab(val label: String) { CODE("文件"), BROWSER("浏览器"), OFFICE("文档") }
+enum class WorkbenchTab(val label: String) { CODE("文件"), BROWSER("浏览器"), OFFICE("文档"), TERMINAL("终端"), CHAT("会话") }
 enum class SettingsSection(val label: String) { GENERAL("通用"), MODELS("模型与 Agent"), ABOUT("关于") }
 
 data class MessageTarget(val threadId: String, val messageId: String)
@@ -20,7 +20,10 @@ data class MessageTarget(val threadId: String, val messageId: String)
 data class ShellUiState(
     val messageTarget: MessageTarget? = null,
     val layoutRatio: DeskRatio? = null,
-    val sidebarOpen: Boolean = true,
+    val sidebarOpen: Boolean = false,
+    val stacked: Boolean = false,
+    val splitLeft: Boolean = false,
+    val panes: List<WorkbenchTab> = listOf(WorkbenchTab.CHAT),
     val workbenchOpen: Boolean = false,
     val activeTab: WorkbenchTab = WorkbenchTab.CODE,
     val terminalOpen: Boolean = false,
@@ -49,12 +52,10 @@ class ShellController(
     fun onLayoutMode(mode: DeskLayoutMode) {
         if (_state.value.layoutRatio == mode.ratio) return
         _state.update {
-            it.copy(
-                layoutRatio = mode.ratio,
-                sidebarOpen = !mode.sidebarOverlay,
-                workbenchOpen = false,
-                terminalOpen = false,
-            )
+            val updated = it.copy(layoutRatio = mode.ratio, sidebarOpen = false)
+            if (mode.ratio == DeskRatio.PHONE && it.workbenchOpen)
+                updated.withPanes(listOf(WorkbenchTab.CHAT,it.activeTab))
+            else updated
         }
     }
 
@@ -71,38 +72,36 @@ class ShellController(
     fun setTasks(open: Boolean) = _state.update { it.copy(tasksOpen = open) }
     fun setFiles(open: Boolean) = _state.update { it.copy(filesOpen = open) }
     fun setCommands(open: Boolean) = _state.update { it.copy(commandsOpen = open) }
-    fun toggleTerminalPanel() = _state.update {
-        val open = !it.workbenchOpen || !it.terminalOpen
-        it.copy(workbenchOpen = true, terminalOpen = open, sidebarOpen = false)
-    }
+    fun toggleTerminalPanel() = togglePanel(WorkbenchTab.TERMINAL)
 
     fun revealChat() = _state.update {
-        it.copy(
-            sidebarOpen = it.sidebarOpen && it.layoutRatio == DeskRatio.WIDE_16_10,
-            workbenchOpen = it.workbenchOpen && it.layoutRatio != DeskRatio.PHONE,
-        )
+        if (it.layoutRatio == DeskRatio.PHONE) it.withPanes(listOf(WorkbenchTab.CHAT))
+        else it.copy(sidebarOpen = false)
     }
 
     fun setSidebar(open: Boolean) = _state.update { it.copy(sidebarOpen = open) }
     fun toggleSidebar() = _state.update { it.copy(sidebarOpen = !it.sidebarOpen) }
-    fun setWorkbench(open: Boolean) = _state.update {
-        it.copy(workbenchOpen = open, sidebarOpen = if (open) false else it.sidebarOpen)
+    fun setWorkbench(open: Boolean) {
+        if (open) selectTab(state.value.activeTab)
+        else _state.update { it.withPanes(listOf(WorkbenchTab.CHAT)) }
     }
-    fun toggleWorkbench() = _state.update {
-        val next = !it.workbenchOpen
-        it.copy(workbenchOpen = next, sidebarOpen = if (next) false else it.sidebarOpen)
+    fun toggleWorkbench() = setWorkbench(!state.value.workbenchOpen)
+    fun selectTab(tab: WorkbenchTab) {
+        val current = state.value
+        if (tab !in current.panes && current.panes.size == 4) showToast("最多四个窗口，已替换最近打开的工具窗口")
+        _state.update { it.openPane(tab) }
     }
-    fun selectTab(tab: WorkbenchTab) = _state.update {
-        it.copy(activeTab = tab, workbenchOpen = true, sidebarOpen = false)
+    fun closePane(tab: WorkbenchTab) = _state.update { it.withPanes(it.panes - tab) }
+    fun togglePanel(tab: WorkbenchTab) {
+        if (tab in state.value.panes) closePane(tab) else selectTab(tab)
     }
-
-    /** 顶栏按钮：面板已经开着同一页就收起，否则打开到这一页并自动收起侧栏避免三栏挤压。 */
-    fun togglePanel(tab: WorkbenchTab) = _state.update {
-        if (it.workbenchOpen && it.activeTab == tab) it.copy(workbenchOpen = false)
-        else it.copy(activeTab = tab, workbenchOpen = true, sidebarOpen = false)
+    internal fun movePane(tab: WorkbenchTab, drop: PaneDrop) = _state.update {
+        it.moveTo(tab, drop.index).copy(stacked = drop.stacked, splitLeft = drop.splitLeft)
     }
-    fun setTerminal(open: Boolean) = _state.update { it.copy(terminalOpen = open) }
-    fun toggleTerminal() = _state.update { it.copy(terminalOpen = !it.terminalOpen) }
+    fun setTerminal(open: Boolean) {
+        if (open) selectTab(WorkbenchTab.TERMINAL) else closePane(WorkbenchTab.TERMINAL)
+    }
+    fun toggleTerminal() = toggleTerminalPanel()
     fun setSplitRatio(ratio: Float) {
         val clamped = ratio.coerceIn(0.32f, 0.62f)
         prefs.splitRatio = clamped

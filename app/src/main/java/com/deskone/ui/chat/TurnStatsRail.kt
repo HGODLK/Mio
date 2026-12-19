@@ -178,7 +178,7 @@ private fun TurnPeekPopup(anchor: Rect, content: @Composable () -> Unit) {
         popupPositionProvider = remember(anchor, gapPx) { TurnTipPositionProvider(anchor, gapPx) },
         properties = PopupProperties(focusable = false, dismissOnBackPress = false, dismissOnClickOutside = false),
     ) {
-        content()
+        com.deskone.ui.components.WindowGlass(shape = RoundedCornerShape(14.dp)) { content() }
     }
 }
 
@@ -190,7 +190,6 @@ private fun TurnPeek(turn: ChatTurn) {
         modifier = Modifier
             .width(320.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(palette.composer.copy(alpha = 0.92f))
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {

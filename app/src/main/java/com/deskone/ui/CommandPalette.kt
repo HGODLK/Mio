@@ -47,7 +47,7 @@ private fun commandEntries(graph: AppGraph, query: String): List<Entry> {
         val needle = query
         val snapshot = threads
         value = needle to withContext(Dispatchers.Default) {
-            val live = snapshot.filterNot { it.archived }
+            val live = snapshot.filterNot { it.archived || it.isDraft }
             if (needle.isBlank()) live.sortedByDescending { it.updatedAt }.take(12).map { ThreadSearch.Hit(it, null, null) }
             else ThreadSearch.search(live, needle)
         }

@@ -38,7 +38,6 @@ import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -73,7 +72,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import com.deskone.AppGraph
 import com.deskone.core.model.AgentBackend
 import com.deskone.core.model.ChatThread
@@ -83,8 +81,6 @@ import com.deskone.state.SettingsSection
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.ui.chat.PopupCard
-import com.deskone.ui.components.DeskGlass
-import com.deskone.ui.components.DialogBackdropBlur
 import com.deskone.ui.chat.PopupOption
 import com.deskone.ui.components.AnchoredPopup
 import com.deskone.ui.components.DeskIconButton
@@ -162,7 +158,7 @@ fun SidebarOverlay(graph: AppGraph, onDismiss: () -> Unit) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) * 0.32f }
+                .graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) * 0.09f }
                 .background(Color.Black)
                 .pointerInput(open) {
                     if (open) detectTapGestures { onDismiss() }
@@ -171,6 +167,7 @@ fun SidebarOverlay(graph: AppGraph, onDismiss: () -> Unit) {
         SidebarContent(
             graph = graph,
             modifier = Modifier
+                .padding(8.dp)
                 .width(drawerWidth)
                 .fillMaxHeight()
                 .graphicsLayer { translationX = -(1f - progress.value.coerceIn(0f, 1f)) * drawerPx },
@@ -206,7 +203,7 @@ private fun SidebarContent(
     var bindingId by remember { mutableStateOf<String?>(null) }
     var managerOpen by remember { mutableStateOf(false) }
 
-    val live = threads.filter { !it.archived }
+    val live = threads.filter { !it.archived && (it.messages.isNotEmpty() || it.title != "新对话" && !it.isDraft) }
     val openThread: (ChatThread) -> Unit = {
         graph.threads.selectThread(it.id)
         onNavigate()
@@ -216,9 +213,9 @@ private fun SidebarContent(
         menuAnchor = bounds
     }
 
-    DeskGlass(
+    com.deskone.ui.components.WindowGlass(
         modifier = modifier.fillMaxHeight(),
-        shape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp),
+        shape = RoundedCornerShape(26.dp),
         priority = glassPriority,
     ) {
         Column(Modifier.fillMaxSize()) {
