@@ -1,5 +1,22 @@
 package com.deskone.ui.chat
 
+import androidx.compose.animation.*
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import com.deskone.motion.DeskEase
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import com.deskone.motion.deskTween
+import com.deskone.state.formatSubagentTokens
+import com.deskone.state.formatSubagentDuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,7 +36,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -44,7 +60,6 @@ import com.deskone.state.subagentStatusLabel
 import com.deskone.state.subagentTone
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
-import com.deskone.theme.MonoFamily
 import com.deskone.ui.components.AnchoredPopup
 import com.deskone.ui.components.WindowGlass
 
@@ -52,7 +67,7 @@ import com.deskone.ui.components.WindowGlass
  * 聊天顶栏的子代理导航：
  * - 主代理名弱化显示，查看子代理时可点击返回主对话；
  * - 有子代理时右侧显示“当前子代理名”下拉触发器（未选中时显示子代理数量），
- *   浮层里每行有状态点、任务名、标识、Token、时间，点击即切换；没有子代理时只显示主代理名。
+ *   浮层里每行有状态点、任务名、类型、Token、时间，点击即切换；没有子代理时只显示主代理名。
  */
 @Composable
 internal fun SubagentTopBar(
@@ -71,7 +86,9 @@ internal fun SubagentTopBar(
     var anchor by remember { mutableStateOf(Rect.Zero) }
     val mainName = thread.title.ifBlank { thread.backend.takeIf { it != AgentBackend.NONE }?.label ?: "主代理" }
     val viewingSubagent = selected != null
-    val tree = remember(items) { orderSubagentsAsTree(items) }
+    val rotation = animateFloatAsState(if (expanded) 180f else 0f, deskTween(260), label = "展开子代理")
+    val pending = state?.pendingAuthorizationCount ?: 0
+    val running = state?.runningCount ?: 0
     val stopSupported = capsByThread[thread.id]?.subagents == true
 
     LaunchedEffect(items.isEmpty()) {
@@ -104,36 +121,44 @@ internal fun SubagentTopBar(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     val triggerTone = when {
+                        pending > 0 -> SubagentTone.APPROVAL
                         selected != null -> subagentTone(selected)
-                        items.any { it.hasPendingAuthorization } -> SubagentTone.APPROVAL
                         items.any { it.running } -> SubagentTone.BUSY
                         else -> SubagentTone.MUTED
                     }
                     SubagentStatusDot(triggerTone, size = 7.dp)
-                    Text(
-                        text = selected?.displayName ?: "子代理 ${items.size}",
-                        color = palette.textSecondary,
-                        fontSize = DeskType.caption,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    AnimatedContent(
+                        targetState = selected?.displayName ?: when {
+                            pending > 0 -> "待处理 $pending"
+                            running > 0 -> "运行中 $running"
+                            else -> "子代理 ${items.size}"
+                        },
+                        transitionSpec = {
+                            (fadeIn(deskTween(220)) + slideInVertically(deskTween(260)) { it / 2 })
+                                .togetherWith(fadeOut(deskTween(140)) + slideOutVertically(deskTween(180)) { -it / 2 })
+                                .using(SizeTransform { _, _ -> deskTween(260) })
+                        },
                         modifier = Modifier.weight(1f, fill = false),
-                    )
+                        label = "子代理标题",
+                    ) { name ->
+                        Text(name, color = palette.textPrimary, fontSize = DeskType.body,
+                            fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                     Icon(
                         Icons.Rounded.ArrowDropDown,
                         contentDescription = "切换子代理",
                         tint = palette.textMuted,
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier.size(16.dp).graphicsLayer { rotationZ = rotation.value },
                     )
                 }
             }
-            AnchoredPopup(expanded = expanded, onDismiss = { expanded = false }, anchorBounds = anchor) {
+            AnchoredPopup(expanded = expanded, onDismiss = { expanded = false }, anchorBounds = anchor, alignEnd = false) {
                 WindowGlass(shape = RoundedCornerShape(18.dp)) {
                     SubagentDropdown(
                         graph = graph,
                         threadId = thread.id,
                         state = state,
-                        tree = tree,
+                        tree = remember(items) { orderSubagentsAsTree(items) },
                         stopSupported = stopSupported,
                         compact = compact,
                         onDismiss = { expanded = false },
@@ -155,47 +180,47 @@ private fun SubagentDropdown(
     onDismiss: () -> Unit,
 ) {
     val palette = LocalDeskPalette.current
-    val running = state?.items.orEmpty().count { it.running }
-    Column(
-        modifier = Modifier.widthIn(min = 264.dp, max = if (compact) 320.dp else 384.dp).padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = "子代理",
-                color = palette.textPrimary,
-                fontSize = DeskType.detail,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f),
+    val running = state?.runningCount ?: 0
+    val window = LocalWindowInfo.current.containerSize
+    val maxHeight = with(LocalDensity.current) { window.height.toDp() * 0.72f }
+    val width = with(LocalDensity.current) { (window.width.toDp() - 24.dp).coerceIn(0.dp, if (compact) 320.dp else 360.dp) }
+    val entrance = remember { Animatable(0f) }
+    LaunchedEffect(entrance) { entrance.animateTo(1f, tween(420, easing = LinearEasing)) }
+    LazyColumn(Modifier.width(width).heightIn(max = maxHeight).padding(6.dp)) {
+        if (running > 1 && stopSupported) {
+            item {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("$running 个运行中", color = palette.textMuted, fontSize = DeskType.caption, modifier = Modifier.weight(1f))
+                    Text("全部停止", color = palette.danger, fontSize = DeskType.detail,
+                        modifier = Modifier.clickable { graph.agent.stopAllSubagents(threadId) }.padding(8.dp))
+                }
+            }
+        }
+        state?.notice?.let { notice ->
+            item { Text(notice, color = palette.danger, fontSize = DeskType.caption, modifier = Modifier.padding(8.dp)) }
+        }
+        itemsIndexed(tree, key = { _, row -> row.item.agentId }) { index, row ->
+            val item = row.item
+            val stopping = item.agentId in state?.stopping.orEmpty()
+            SubagentDropdownRow(
+                item = item,
+                indent = row.indent,
+                selected = state?.selectedAgentId == item.agentId,
+                stopping = stopping,
+                onStop = if (item.running && stopSupported) {
+                    { graph.agent.stopSubagent(threadId, item.agentId) }
+                } else null,
+                onClick = {
+                    graph.agent.selectSubagent(threadId, item.agentId)
+                    onDismiss()
+                },
+                modifier = Modifier.animateItem(fadeInSpec = null, placementSpec = deskTween(280)).graphicsLayer {
+                    val delay = index.coerceAtMost(7) * 0.055f
+                    val p = DeskEase.transform(((entrance.value - delay) / 0.615f).coerceIn(0f, 1f))
+                    alpha = p
+                    translationY = -14.dp.toPx() * (1f - p)
+                },
             )
-            if (running > 0 && stopSupported) {
-                Text(
-                    text = "停止全部",
-                    color = palette.danger,
-                    fontSize = DeskType.caption,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { graph.agent.stopAllSubagents(threadId) }
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                )
-            }
-        }
-        if (tree.isEmpty()) {
-            Text("暂无子代理", color = palette.textMuted, fontSize = DeskType.caption, modifier = Modifier.padding(8.dp))
-        }
-        tree.forEach { row ->
-            key(row.item.agentId) {
-                SubagentDropdownRow(
-                    item = row.item,
-                    indent = row.indent,
-                    selected = state?.selectedAgentId == row.item.agentId,
-                    onClick = {
-                        graph.agent.selectSubagent(threadId, row.item.agentId)
-                        onDismiss()
-                    },
-                )
-            }
         }
     }
 }
@@ -205,47 +230,43 @@ private fun SubagentDropdownRow(
     item: SubagentItem,
     indent: Int,
     selected: Boolean,
+    stopping: Boolean,
+    onStop: (() -> Unit)?,
     onClick: () -> Unit,
+    modifier: Modifier,
 ) {
     val palette = LocalDeskPalette.current
     val tone = subagentTone(item)
     val duration = rememberSubagentDuration(item)
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+    val tokens = formatSubagentTokens(item.tokens)
+    val status = subagentStatusLabel(item)
+    val subtitle = item.kind?.trim()?.takeIf { it.isNotEmpty() && it != item.displayName && it != item.agentId }
+    Row(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
             .background(if (selected) palette.selected else androidx.compose.ui.graphics.Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(start = 8.dp + (indent * 14).dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+            .padding(start = 10.dp + (indent.coerceAtMost(3) * 10).dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            SubagentStatusDot(tone, size = 7.dp)
-            Text(
-                text = item.displayName,
-                color = palette.textPrimary,
-                fontSize = DeskType.detail,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Text(subagentStatusLabel(item), color = subagentToneColor(tone, palette), fontSize = DeskType.caption, maxLines = 1)
-            if (selected) {
-                Text("当前", color = palette.accent, fontSize = DeskType.caption, fontWeight = FontWeight.SemiBold, maxLines = 1)
-            }
+        SubagentStatusDot(tone, size = 6.dp)
+        Column(Modifier.weight(1f)) {
+            Text(item.displayName, color = palette.textPrimary, fontSize = DeskType.body,
+                fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val showStatus = item.hasPendingAuthorization || tone == SubagentTone.DANGER || subtitle == null
+            Text(if (showStatus) status else subtitle.orEmpty(),
+                color = if (item.hasPendingAuthorization || tone == SubagentTone.DANGER) subagentToneColor(tone, palette) else palette.textMuted,
+                fontSize = DeskType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                text = "标识 ${item.agentId}",
-                color = palette.textMuted,
-                fontSize = DeskType.caption,
-                fontFamily = MonoFamily,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Text(subagentFactsText(item, duration), color = palette.textMuted, fontSize = DeskType.caption, maxLines = 1)
+        Column(horizontalAlignment = Alignment.End) {
+            if (tokens != null) Text("$tokens tok", color = palette.textMuted, fontSize = DeskType.caption)
+            if (duration > 0L) Text(formatSubagentDuration(duration), color = palette.textMuted, fontSize = DeskType.caption)
+        }
+        if (onStop != null) {
+            Text(if (stopping) "停止中" else "停止", color = palette.danger, fontSize = DeskType.caption,
+                modifier = Modifier.clickable(enabled = !stopping, onClick = onStop).padding(6.dp))
+        } else {
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = status, tint = palette.textMuted, modifier = Modifier.size(16.dp))
         }
     }
 }

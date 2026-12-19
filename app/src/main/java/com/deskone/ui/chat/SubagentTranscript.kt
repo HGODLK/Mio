@@ -46,19 +46,15 @@ import com.deskone.core.model.MessageContentBlock
 import com.deskone.core.model.MessageRole
 import com.deskone.core.model.QuestionBlock
 import com.deskone.state.SubagentDetail
-import com.deskone.state.SubagentItem
 import com.deskone.state.ThreadSubagentState
-import com.deskone.state.subagentStatusLabel
-import com.deskone.state.subagentTone
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
-import com.deskone.theme.MonoFamily
 import com.deskone.ui.components.MarkdownText
 import com.deskone.ui.components.WindowGlass
 
 /*
  * 子代理对话视图：只展示当前选中子代理自己的事件折叠结果（实时 lane 事件 + subagent-history 历史页），
- * 与主对话完全分开；支持授权优先卡片、停止、返回主对话与历史向前翻页。
+ * 与主对话完全分开；待授权内容优先显示，停止操作由标题栏下拉菜单提供。
  */
 
 private sealed interface SubagentHistoryUi {
@@ -91,7 +87,6 @@ internal fun SubagentConversation(
     val detail = state.detail
     val capsByThread by graph.agent.threadCapabilities.collectAsState()
     val caps = capsByThread[thread.id]
-    val stopSupported = caps?.subagents == true
     val historySupported = caps?.subagentHistory == true
     val foldKey = "${thread.id}#subagent:${item.agentId}"
 
@@ -138,9 +133,13 @@ internal fun SubagentConversation(
     val listState = androidx.compose.runtime.key(foldKey) { rememberLazyListState() }
     val saved = remember(foldKey) { ChatScrollMemory.get(foldKey) }
     val ready = listItems.isNotEmpty()
-    LaunchedEffect(foldKey, ready) {
+    LaunchedEffect(foldKey, ready, hasPending) {
+        if (hasPending) {
+            listState.scrollToItem(0)
+            return@LaunchedEffect
+        }
         if (!ready) return@LaunchedEffect
-        val prefix = 1 + (if (historyRow == null) 0 else 1) + (if (hasPending) 1 else 0)
+        val prefix = if (historyRow == null) 0 else 1
         val index = listItems.indexOfFirst { it.key == saved?.key }
         when {
             saved == null || saved.follow -> listState.scrollToItem(prefix + listItems.size)
@@ -171,15 +170,6 @@ internal fun SubagentConversation(
             modifier = Modifier.align(Alignment.TopCenter).widthIn(max = 960.dp).fillMaxSize(),
             contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topPadding, bottom = bottomPadding),
         ) {
-            item(key = "sub-header:${thread.id}:${item.agentId}") {
-                SubagentDetailHeader(
-                    graph = graph,
-                    threadId = thread.id,
-                    item = item,
-                    stopSupported = stopSupported,
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
-                )
-            }
             if (hasPending) {
                 item(key = "sub-pending:${thread.id}:${item.agentId}") {
                     SubagentPendingAuthorizationCards(
@@ -219,109 +209,6 @@ internal fun SubagentConversation(
                     modifier = Modifier.fillMaxWidth().padding(top = chatItem.topGap),
                 )
             }
-        }
-    }
-}
-
-@Composable
-internal fun SubagentDetailHeader(
-    graph: AppGraph,
-    threadId: String,
-    item: SubagentItem,
-    stopSupported: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val palette = LocalDeskPalette.current
-    val tone = subagentTone(item)
-    val duration = rememberSubagentDuration(item)
-    Column(
-        modifier = modifier.clip(RoundedCornerShape(14.dp)).background(palette.low).padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SubagentStatusDot(tone, size = 8.dp)
-            Text(
-                text = item.displayName,
-                color = palette.textPrimary,
-                fontSize = DeskType.body,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (item.running && stopSupported) {
-                Text(
-                    text = "停止",
-                    color = palette.danger,
-                    fontSize = DeskType.detail,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { graph.agent.stopSubagent(threadId, item.agentId) }
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                )
-            }
-            Text(
-                text = "返回主对话",
-                color = palette.accent,
-                fontSize = DeskType.detail,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable { graph.agent.selectSubagent(threadId, null) }
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-            )
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                text = subagentStatusLabel(item),
-                color = subagentToneColor(tone, palette),
-                fontSize = DeskType.caption,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-            )
-            Text(
-                text = subagentFactsText(item, duration),
-                color = palette.textMuted,
-                fontSize = DeskType.caption,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-        }
-        Text(
-            text = "标识 ${item.agentId}",
-            color = palette.textMuted,
-            fontSize = DeskType.caption,
-            fontFamily = MonoFamily,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        val meta = listOfNotNull(
-            item.kind?.takeIf { it.isNotBlank() }?.let { "类型 $it" },
-            item.model?.takeIf { it.isNotBlank() }?.let { "模型 $it" },
-            if (item.background) "后台运行" else null,
-            "层级 ${item.depth}",
-        )
-        Text(
-            text = meta.joinToString(" · "),
-            color = palette.textMuted,
-            fontSize = DeskType.caption,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        item.summary?.takeIf { it.isNotBlank() }?.let { summary ->
-            Text(
-                text = summary,
-                color = palette.textSecondary,
-                fontSize = DeskType.detail,
-                lineHeight = 20.sp,
-                maxLines = 4,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        item.lastTool?.takeIf { it.isNotBlank() }?.let { tool ->
-            Text("最近调用 · $tool", color = palette.textMuted, fontSize = DeskType.caption)
         }
     }
 }

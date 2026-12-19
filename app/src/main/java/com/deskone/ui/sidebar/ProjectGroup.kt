@@ -1,7 +1,8 @@
 package com.deskone.ui.sidebar
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.*
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -18,12 +19,10 @@ import com.deskone.ui.components.DeskGlassDefaults
 /**
  * 侧栏工作区卡片：圆角 16dp，底色用半透明主题色而不是不透明卡片，保证外层玻璃能透出真实背景。
  * 未选中：文字主色 3%；选中：强调色 7%；描边：文字主色 8%；会话拖拽悬停到工作区时强调描边。
- * 展开动画 220ms、收起动画 180ms。
  */
 @Composable
 internal fun ProjectGroup(
     selected: Boolean,
-    expanded: Boolean = true,
     dropTarget: Boolean = false,
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
@@ -46,8 +45,24 @@ internal fun ProjectGroup(
         modifier.fillMaxWidth().padding(vertical = 4.dp).clip(shape)
             .background(fill)
             .border(if (dropTarget) 1.5.dp else 1.dp, edge, shape)
-            .animateContentSize(deskTween(if (expanded) 220 else 180))
             .padding(5.dp),
         content = content,
     )
+}
+
+@Composable
+internal fun Modifier.projectChevron(collapsed: Boolean): Modifier {
+    val angle = animateFloatAsState(if (collapsed) 0f else 90f, deskTween(280), label = "分组箭头")
+    return graphicsLayer { rotationZ = angle.value }
+}
+
+@Composable
+internal fun ProjectThreads(expanded: Boolean, content: @Composable ColumnScope.() -> Unit) {
+    AnimatedVisibility(
+        visible = expanded,
+        enter = expandVertically(deskTween(320)) + fadeIn(deskTween(240, 40)) + slideInVertically(deskTween(320)) { -it / 12 },
+        exit = shrinkVertically(deskTween(240)) + fadeOut(deskTween(160)) + slideOutVertically(deskTween(240)) { -it / 12 },
+    ) {
+        Column(Modifier.fillMaxWidth().animateContentSize(deskTween(300)), content = content)
+    }
 }

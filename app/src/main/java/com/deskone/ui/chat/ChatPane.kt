@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -98,15 +99,13 @@ fun ChatPane(
     val density = LocalDensity.current
     val light = palette.base.luminance() > 0.5f
     val topOverlayPadding = with(density) { headerHeightPx.toDp() }.coerceAtLeast(mode.topBarHeight) + 12.dp
-    // 子代理视图：顶部显示子代理详情与只读提示，不渲染输入框，因此底部只留提示条高度。
+    // 子代理视图：不渲染输入框，因此底部只留提示条高度。
     val subagentStates by graph.agent.subagents.states.collectAsState()
-    val threadCapsByThread by graph.agent.threadCapabilities.collectAsState()
-    val subagentState = selectedThreadId?.let { subagentStates[it] }
+    val subagentState = subagentStates[selectedThreadId]
     val selectedSubagent = subagentState?.selectedItem
     androidx.activity.compose.BackHandler(enabled = selectedSubagent != null && !shellState.sidebarOpen && !shellState.settingsOpen) {
-        selectedThreadId?.let { graph.agent.selectSubagent(it, null) }
+        graph.agent.selectSubagent(selectedThreadId, null)
     }
-    val subagentStopSupported = selectedThreadId?.let { threadCapsByThread[it]?.subagents == true } == true
     val bottomOverlayPadding = if (selectedSubagent != null) 92.dp else with(density) { composerHeightPx.toDp() }.coerceAtLeast(if (thread != null) 104.dp else 24.dp) + 16.dp
 
     LaunchedEffect(selectedThreadId) {
@@ -134,11 +133,11 @@ fun ChatPane(
                     backdrop.record { this@drawWithContent.drawContent() }
                     drawLayer(backdrop)
                 }
-                .conversationMotion(projectId, selectedThreadId),
+                .conversationMotion(projectId, selectedThreadId, selectedSubagent?.agentId),
         ) {
             if (thread == null) {
                 Text("正在准备对话线程…", color = palette.textMuted, fontSize = DeskType.detail, modifier = Modifier.align(Alignment.Center))
-            } else if (selectedSubagent != null && subagentState != null) {
+            } else if (selectedSubagent != null) {
                 SubagentConversation(
                     graph = graph,
                     thread = thread,
@@ -191,78 +190,73 @@ fun ChatPane(
                 priority = 4,
             ) {
                 Column(Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().height(mode.topBarHeight).padding(horizontal = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        DeskIconButton(
-                            icon = Icons.Rounded.Menu,
-                            contentDescription = "打开侧栏",
-                            onClick = { graph.shell.toggleSidebar() },
-                        )
-                        Spacer(Modifier.size(4.dp))
-                        Column(Modifier.weight(1f).then(dragHandle)) {
-                            if (thread != null) {
-                                SubagentTopBar(graph, thread, mode.ratio == DeskRatio.PHONE, Modifier.fillMaxWidth())
-                            } else {
-                                Text("新对话", color = palette.textPrimary, fontSize = DeskType.body)
-                            }
-                            Text(
-                                text = project.name,
-                                color = palette.textMuted,
-                                fontSize = DeskType.caption,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        DeskIconButton(Icons.Rounded.Search, "命令与会话 · Ctrl K", { graph.shell.setCommands(true) })
-                        Box(
-                            modifier = Modifier.onGloballyPositioned { gitAnchor = it.boundsInWindow() },
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        val compactTools = maxWidth < 520.dp && subagentState?.hasSubagents == true
+                        Row(
+                            modifier = Modifier.fillMaxWidth().height(mode.topBarHeight).padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
                             DeskIconButton(
-                                icon = Icons.Rounded.AccountTree,
-                                contentDescription = "Git 变更树",
-                                onClick = {
-                                    gitExpanded = !gitExpanded
-                                    if (gitExpanded) graph.workspace.refresh()
-                                },
-                                selected = gitExpanded,
+                                icon = Icons.Rounded.Menu,
+                                contentDescription = "打开侧栏",
+                                onClick = { graph.shell.toggleSidebar() },
                             )
-                            if (!workspace.git.isClean && !gitExpanded) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(top = 4.dp, end = 4.dp)
-                                        .size(6.dp)
-                                        .background(palette.claudeAccent, CircleShape),
+                            Spacer(Modifier.size(4.dp))
+                            Column(Modifier.weight(1f).then(dragHandle)) {
+                                if (thread != null) {
+                                    SubagentTopBar(graph, thread, mode.ratio == DeskRatio.PHONE, Modifier.fillMaxWidth())
+                                } else {
+                                    Text("新对话", color = palette.textPrimary, fontSize = DeskType.body)
+                                }
+                                Text(
+                                    text = project.name,
+                                    color = palette.textMuted,
+                                    fontSize = DeskType.caption,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                        }
-                        PanelButton(Icons.Rounded.FolderOpen, "文件", WorkbenchTab.CODE, WorkbenchTab.CODE in shellState.panes, WorkbenchTab.CODE) { graph.shell.togglePanel(it) }
-                        PanelButton(Icons.Rounded.Language, "浏览器", WorkbenchTab.BROWSER, WorkbenchTab.BROWSER in shellState.panes, WorkbenchTab.BROWSER) { graph.shell.togglePanel(it) }
-                        PanelButton(Icons.Rounded.Description, "文档", WorkbenchTab.OFFICE, WorkbenchTab.OFFICE in shellState.panes, WorkbenchTab.OFFICE) { graph.shell.togglePanel(it) }
-                        DeskIconButton(Icons.Rounded.Terminal, "终端", { graph.shell.toggleTerminalPanel() }, selected = shellState.terminalOpen)
-                        AnchoredPopup(
-                            expanded = gitExpanded,
-                            onDismiss = { gitExpanded = false },
-                            anchorBounds = gitAnchor,
-                            modifier = Modifier,
-                        ) {
-                            com.deskone.ui.components.WindowGlass(shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp)) {
-                                GitTreePopover(graph) { gitExpanded = false }
+                            DeskIconButton(Icons.Rounded.Search, "命令与会话 · Ctrl K", { graph.shell.setCommands(true) })
+                            Box(
+                                modifier = Modifier.onGloballyPositioned { gitAnchor = it.boundsInWindow() },
+                            ) {
+                                DeskIconButton(
+                                    icon = Icons.Rounded.AccountTree,
+                                    contentDescription = "Git 变更树",
+                                    onClick = {
+                                        gitExpanded = !gitExpanded
+                                        if (gitExpanded) graph.workspace.refresh()
+                                    },
+                                    selected = gitExpanded,
+                                )
+                                if (!workspace.git.isClean && !gitExpanded) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(top = 4.dp, end = 4.dp)
+                                            .size(6.dp)
+                                            .background(palette.claudeAccent, CircleShape),
+                                    )
+                                }
                             }
-                        }
-                    }
-                    if (thread != null && selectedSubagent == null) {
-                        val state = subagentState
-                        if (state != null && state.items.isNotEmpty()) {
-                            SubagentTaskSection(
-                                graph = graph,
-                                threadId = thread.id,
-                                state = state,
-                                stopSupported = subagentStopSupported,
-                                modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = 6.dp),
-                            )
+                            if (compactTools) {
+                                CompactWorkbenchMenu(graph, shellState.panes, shellState.terminalOpen)
+                            } else {
+                                PanelButton(Icons.Rounded.FolderOpen, "文件", WorkbenchTab.CODE, WorkbenchTab.CODE in shellState.panes, WorkbenchTab.CODE) { graph.shell.togglePanel(it) }
+                                PanelButton(Icons.Rounded.Language, "浏览器", WorkbenchTab.BROWSER, WorkbenchTab.BROWSER in shellState.panes, WorkbenchTab.BROWSER) { graph.shell.togglePanel(it) }
+                                PanelButton(Icons.Rounded.Description, "文档", WorkbenchTab.OFFICE, WorkbenchTab.OFFICE in shellState.panes, WorkbenchTab.OFFICE) { graph.shell.togglePanel(it) }
+                                DeskIconButton(Icons.Rounded.Terminal, "终端", { graph.shell.toggleTerminalPanel() }, selected = shellState.terminalOpen)
+                            }
+                            AnchoredPopup(
+                                expanded = gitExpanded,
+                                onDismiss = { gitExpanded = false },
+                                anchorBounds = gitAnchor,
+                                modifier = Modifier,
+                            ) {
+                                com.deskone.ui.components.WindowGlass(shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp)) {
+                                    GitTreePopover(graph) { gitExpanded = false }
+                                }
+                            }
                         }
                     }
                     DeskDivider(color = palette.subtle.copy(alpha = 0.6f))

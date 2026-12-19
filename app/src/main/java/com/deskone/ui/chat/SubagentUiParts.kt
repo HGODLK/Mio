@@ -1,5 +1,7 @@
 package com.deskone.ui.chat
 
+import androidx.compose.animation.core.*
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,7 +14,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -22,8 +23,6 @@ import androidx.compose.ui.unit.dp
 import com.deskone.AppGraph
 import com.deskone.state.SubagentItem
 import com.deskone.state.SubagentTone
-import com.deskone.state.formatSubagentDuration
-import com.deskone.state.formatSubagentTokens
 import com.deskone.state.subagentDurationMs
 import com.deskone.state.subagentStatusLabel
 import com.deskone.state.subagentTone
@@ -45,7 +44,15 @@ internal fun subagentToneColor(tone: SubagentTone, palette: DeskPalette): Color 
 @Composable
 internal fun SubagentStatusDot(tone: SubagentTone, size: Dp = 8.dp, modifier: Modifier = Modifier) {
     val palette = LocalDeskPalette.current
-    Box(modifier.size(size).background(subagentToneColor(tone, palette), CircleShape))
+    val pulse = if (tone == SubagentTone.BUSY || tone == SubagentTone.APPROVAL) {
+        rememberInfiniteTransition(label = "任务状态").animateFloat(
+            initialValue = 1f, targetValue = 0.5f,
+            animationSpec = infiniteRepeatable(tween(880, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "状态点呼吸",
+        )
+    } else null
+    Box(modifier.size(size).graphicsLayer { alpha = pulse?.value ?: 1f }
+        .background(subagentToneColor(tone, palette), CircleShape))
 }
 
 /** 运行中按真实开始时间实时计时；已结束用上报耗时或起止差，和工具行计时同一口径。 */
@@ -66,14 +73,6 @@ internal fun rememberSubagentDuration(item: SubagentItem): Long {
         }
     }
     return live
-}
-
-/** “Token 1.2k · 用时 12 秒”一类的紧凑事实行文本；未上报 Token 时显示“—”，不补零估算。 */
-internal fun subagentFactsText(item: SubagentItem, durationMs: Long): String {
-    val tokens = formatSubagentTokens(item.tokens) ?: "—"
-    val timeLabel = (if (item.running) "用时 " else "耗时 ") + formatSubagentDuration(durationMs)
-    val tools = item.toolUses?.takeIf { it > 0 }?.let { "工具 $it 次" }
-    return listOfNotNull("Token $tokens", timeLabel, tools).joinToString(" · ")
 }
 
 /** 子代理待审批 / 待提问卡片：按传入顺序（授权优先）展示，直接复用主对话的审批与提问卡。 */

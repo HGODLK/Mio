@@ -1,10 +1,8 @@
 package com.deskone.ui.sidebar
 
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,7 +21,6 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.MoreHoriz
@@ -67,7 +64,6 @@ import com.deskone.state.visibleThreadCount
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.ui.chat.PopupOption
-import com.deskone.ui.components.DeskGlassDefaults
 import com.deskone.ui.components.DeskIconButton
 import com.deskone.ui.settings.bindThreadToWorkspace
 import com.deskone.ui.settings.canRemoveWorkspace
@@ -330,7 +326,6 @@ internal fun SidebarHomePage(
                     val isPinnedWorkspace = project.id in pinnedWorkspaces
                     ProjectGroup(
                         selected = isCurrent,
-                        expanded = !isCollapsed,
                         dropTarget = dragThreadId != null && dropTargetId == project.id,
                         modifier = Modifier.onGloballyPositioned { workspaceBounds[project.id] = it.boundsInWindow() },
                     ) {
@@ -394,13 +389,14 @@ internal fun SidebarHomePage(
                                 iconSize = 16.dp,
                             )
                             Icon(
-                                imageVector = if (isCollapsed) Icons.Rounded.KeyboardArrowRight else Icons.Rounded.KeyboardArrowDown,
+                                imageVector = Icons.Rounded.KeyboardArrowRight,
                                 contentDescription = if (isCollapsed) "展开项目" else "收起项目",
                                 tint = palette.textMuted,
                                 modifier = Modifier
                                     .size(28.dp)
                                     .clip(RoundedCornerShape(8.dp))
                                     .clickable { presentation.toggleCollapsed(project.id) }
+                                    .projectChevron(isCollapsed)
                                     .padding(6.dp),
                             )
                         }
@@ -418,7 +414,7 @@ internal fun SidebarHomePage(
                                 label = "工作区名称",
                             )
                         }
-                        if (!isCollapsed) {
+                        ProjectThreads(expanded = !isCollapsed) {
                             val projectThreads = live.filter { it.projectId == project.id && it.id !in pinnedIds }
                                 .sortedByDescending { it.updatedAt }
                             if (projectThreads.isEmpty()) {

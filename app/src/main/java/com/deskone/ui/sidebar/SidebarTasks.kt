@@ -266,7 +266,6 @@ internal fun SidebarTasksPage(
                                 graph.agent.selectSubagent(task.thread.id, null)
                                 onJump(task.thread)
                             })
-                            ChildTasks(graph, task.thread, uiState.tasksOnlyRunning) { onJump(task.thread) }
                         }
                     }
                     Spacer(Modifier.height(6.dp))
