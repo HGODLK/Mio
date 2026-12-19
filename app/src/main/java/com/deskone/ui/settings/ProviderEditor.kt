@@ -37,7 +37,11 @@ import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.theme.MonoFamily
 
-/** 服务商编辑页：字段齐全，模板可改；密钥掩码显示，不回填真实值。 */
+/**
+ * 服务商编辑页（列表点“编辑/添加”后的二级页）。
+ * 字段顺序：名称 → 绑定到哪些 Agent → 协议 → Base URL → API 密钥 → 模型 → 测试连接 → 保存/取消。
+ * 已删除“预置模板”；密钥掩码显示，不回填真实值。
+ */
 @Composable
 internal fun ProviderEditor(graph: AppGraph, initial: ProviderDraft, onBack: () -> Unit) {
     val palette = LocalDeskPalette.current
@@ -79,29 +83,46 @@ internal fun ProviderEditor(graph: AppGraph, initial: ProviderDraft, onBack: () 
     }
 
     Column(Modifier.fillMaxSize()) {
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(if (initial.id == null) "添加服务商" else "编辑服务商", color = palette.textPrimary, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold)
-                    Text("选择模板会替换地址、协议和模型列表。", color = palette.textMuted, fontSize = DeskType.caption)
-                }
+        // 二级页内的显式返回固定在上方（不随表单滚动消失）：只退回“全部服务商”列表，不改变设置顶栏返回模型总览的既有行为。
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, top = 4.dp, end = 24.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClick = onBack)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("‹ 返回服务商列表", color = palette.accent, fontSize = DeskType.detail, fontWeight = FontWeight.Medium)
             }
-            SettingsGroupTitle("预置模板", Modifier.padding(start = 0.dp))
-            ProviderCatalog.templates.keys.chunked(2).forEach { pair ->
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    pair.forEach { key ->
-                        SettingsChoice(key, name.trim() == key, {
-                            ProviderCatalog.template(key)?.let { template ->
-                                name = template.name; protocol = template.protocol; baseUrl = template.baseUrl
-                                models = template.models; expanded = null; formError = null; discoveryStatus = null
-                            }
-                        }, Modifier.weight(1f))
-                    }
-                }
+        }
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(if (initial.id == null) "添加服务商" else "编辑服务商", color = palette.textPrimary, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold)
+                Text("填写接入信息，并绑定要使用它的 Agent。", color = palette.textMuted, fontSize = DeskType.caption)
             }
 
-            SettingsGroupTitle("基础信息", Modifier.padding(start = 0.dp, top = 4.dp))
+            // 名称与绑定紧扣在最上面：先确定身份与使用方，再填接入参数。
             SettingsField("名称", name, { name = it; formError = null }, Modifier.fillMaxWidth())
+
+            SettingsGroupTitle("绑定到哪些 Agent", Modifier.padding(start = 0.dp, top = 4.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                ProviderCatalog.bindableTargets.forEach { (wire, label) ->
+                    SettingsChoice(if (wire in bindings) "✓ $label" else label, wire in bindings, {
+                        bindings = if (wire in bindings) bindings - wire else bindings + wire
+                    }, Modifier.fillMaxWidth())
+                }
+            }
+            Text(
+                if (bindings.isEmpty()) "尚未绑定，请选择要使用这些模型的 Agent。" else "保存后对新会话生效，已有会话可能仍使用原服务商。",
+                color = palette.textMuted, fontSize = DeskType.caption,
+            )
+
+            SettingsGroupTitle("协议与地址", Modifier.padding(start = 0.dp, top = 4.dp))
             Text("协议", color = palette.textMuted, fontSize = DeskType.caption, modifier = Modifier.padding(start = 4.dp, top = 2.dp))
             ProviderProtocol.entries.chunked(2).forEach { pair ->
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
@@ -201,15 +222,6 @@ internal fun ProviderEditor(graph: AppGraph, initial: ProviderDraft, onBack: () 
                     }
                 }
             }
-            SettingsGroupTitle("绑定到哪些 Agent", Modifier.padding(start = 0.dp, top = 4.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
-                ProviderCatalog.bindableTargets.forEach { (wire, label) ->
-                    SettingsChoice(if (wire in bindings) "✓ $label" else label, wire in bindings, {
-                        bindings = if (wire in bindings) bindings - wire else bindings + wire
-                    }, Modifier.fillMaxWidth())
-                }
-            }
-            Text(if (bindings.isEmpty()) "尚未绑定，请选择要使用这些模型的 Agent。" else "保存后对新会话生效，已有会话可能仍使用原服务商。", color = palette.textMuted, fontSize = DeskType.caption)
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 SettingsChoice(if (testing) "正在测试…" else "测试连接", false, {

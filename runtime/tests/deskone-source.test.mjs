@@ -28,7 +28,8 @@ function fakeBackend(id, capture) {
     id,
     descriptor: { label: id },
     async open(target, host) {
-      capture.push({ host, target });
+      const state = { model: 'm', setCalls: [] };
+      capture.push({ host, target, state });
       return {
         ref: { sessionId: 's-' + capture.length },
         cwd: target.cwd ?? host.cwd,
@@ -38,7 +39,15 @@ function fakeBackend(id, capture) {
         dispose: async () => { capture[capture.length - 1].disposed = true; },
         submit: async () => ({ accepted: true }),
         capabilities: {
-          models: { current: () => ({ model: 'm' }), list: async () => [] },
+          models: {
+            current: () => ({ model: state.model }),
+            list: async () => [],
+            set: async ({ model }) => {
+              state.setCalls.push(model);
+              state.model = model;
+              return { kind: 'switched' };
+            },
+          },
         },
       };
     },

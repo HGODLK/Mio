@@ -1,6 +1,8 @@
 // Modified for DeskOne: 从 ModelSettingsSection 拆出的通用表单控件，供设置、服务商和登录弹窗复用。
 package com.deskone.ui.settings
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -11,6 +13,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,6 +64,14 @@ internal fun SettingsField(
     )
 }
 
+/**
+ * 设置页通用选项/按钮。
+ *
+ * 选中态使用高对比实底：accent 背景 + onAccent 文字 + SemiBold，未选中为 high 灰底 + textSecondary；
+ * 这样协议选择、绑定 Agent、来源分段等所有调用点的选中项都能一眼分辨。
+ * 部分调用点把 selected=true 当作主按钮样式（如“保存”“登录”），实底 accent 同样合适。
+ * 禁用且选中（如“已选”）保留强调色但降低不透明度，既看得出已选又不会像可点击。
+ */
 @Composable
 internal fun SettingsChoice(
     label: String,
@@ -70,26 +81,36 @@ internal fun SettingsChoice(
     enabled: Boolean = true,
 ) {
     val palette = LocalDeskPalette.current
-    val background = androidx.compose.animation.animateColorAsState(
-        if (selected) palette.accentSoft else palette.high,
-        animationSpec = androidx.compose.animation.core.tween(150),
+    val background by animateColorAsState(
+        targetValue = when {
+            selected && enabled -> palette.accent
+            selected -> palette.accent.copy(alpha = 0.78f)
+            else -> palette.high
+        },
+        animationSpec = tween(150),
         label = "设置选项背景",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = when {
+            !enabled && selected -> palette.onAccent.copy(alpha = 0.95f)
+            !enabled -> palette.textMuted.copy(alpha = 0.55f)
+            selected -> palette.onAccent
+            else -> palette.textSecondary
+        },
+        animationSpec = tween(150),
+        label = "设置选项文字",
     )
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(background.value)
+            .background(background)
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
-            color = when {
-                !enabled -> palette.textMuted.copy(alpha = 0.55f)
-                selected -> palette.accent
-                else -> palette.textSecondary
-            },
+            color = contentColor,
             fontSize = DeskType.body,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,

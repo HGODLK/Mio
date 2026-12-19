@@ -51,7 +51,7 @@ import { PeerServer } from './peer-server.js';
 import { PeerDefaults } from './peer-defaults.js';
 import { Peers } from './peers.js';
 import { Rooms } from './rooms.js';
-import { activeChannelSummary, listChannelModels, ModelChannels, targetIdsOf } from './channels.js';
+import { activeChannelSummary, listChannelModels, ModelChannels, resolveProviderActual, sourceModelPlan, targetIdsOf } from './channels.js';
 import { SessionCost } from './session-cost.js';
 import { DEFAULT_MODE_OPTION, isAutoApprovablePermission, isBypassMode, SessionModes } from './session-modes.js';
 import { SessionSettings } from './session-settings.js';
@@ -950,6 +950,9 @@ export class AgentHub {
       const channels = this.#getChannels(module);
       const entry = channels.resolveSource(channelId);
       if (!entry) throw new AgentError('unknown-channel', 'no such channel on this host or it has no key');
+      // DeskOne：没有可用模型的渠道不能成为来源会话，先于网关路由失败。
+      const plan = sourceModelPlan(backendId, entry.channel);
+      if (plan.allowed.length === 0) throw new AgentError('source-has-no-models', '所选渠道没有可用于该会话的模型，请先为渠道添加模型');
       let gatewayEndpoint;
       if ((entry.channel.transport ?? 'direct') === 'gateway') {
         const gwModule = await this.#loadGatewayModule();
@@ -963,7 +966,7 @@ export class AgentHub {
       const home = homeOf(`provider-${channelId.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 64)}-${createHash('sha256').update(channelId).digest('hex').slice(0, 6)}`);
       await mkdir(home, { recursive: true });
       writeJson(join(home, 'channels.json'), { channels: [profile.row], active: profile.row.id });
-      return { source: profile.source, home, gateway: profile.gateway };
+      return { source: profile.source, home, gateway: profile.gateway, plan };
     }
     throw new AgentError('bad-request', 'source.kind must be official or provider');
   }
@@ -978,7 +981,8 @@ export class AgentHub {
         backendId: source.backendId,
         channel: resolved.channel,
         token: resolved.token,
-        fallbacks: resolved.fallbacks,
+        // DeskOne：来源会话的路由必须固定在该渠道；上游失败时不改道到其它 fallback 渠道，避免跨来源串流。
+        fallbacks: [],
         nativeProtocol: nativeProtocolOf(source.backendId),
       } : null;
     }
@@ -1405,9 +1409,22 @@ export class AgentHub {
         throw new AgentError('unsupported', error.message);
       }
     }
+    // DeskOne：服务商来源会话在进入 live 前强制绑定到该渠道允许的模型。
+    let sourcePlan;
+    if (sourceInfo.source?.kind === 'provider' && sourceInfo.plan) {
+      sourcePlan = sourceInfo.plan;
+      try {
+        await this.#enforceSourceModel(session, backendId, sourcePlan);
+      } catch (error) {
+        lent?.end();
+        await this.#disposeSession(key, session);
+        throw error;
+      }
+    }
     const startedAt = Date.now();
     const live = {
       dshChannel,
+      sourcePlan,
       key, backendId, label: backend.descriptor?.label ?? backendId, session, viaGateway, source: sourceInfo.source, prepared: prepared === true, feed: this.node.feed(`s/${key}`, { maxEntries: MAX_LOG }), awaited: 0, claiming: Boolean(waitForSlot), settled: new Map(), lent, images: new Map(), submissions: new Map(), clients: new Set(), lastActive: startedAt, startedAt,
       staged: new StagedImages(), inputImages: new Map(), cost: new SessionCost(), asks: new Asks(() => this.#peers?.asking()),
       instructionFiles: new Map(),
@@ -1464,6 +1481,42 @@ export class AgentHub {
     }
   }
 
+  /**
+   * DeskOne：服务商来源会话必须落在该渠道允许的模型上，否则不进入 Ready。
+   * 只用于 provider source；官方登录与旧来源不走这里。
+   */
+  async #enforceSourceModel(session, backendId, plan) {
+    const models = session.capabilities?.models;
+    const readRaw = () => {
+      try { return models?.current?.()?.model; } catch { return undefined; }
+    };
+    const actualOf = raw => resolveProviderActual(backendId, plan, raw);
+    const inSource = actual => plan.allowed.some(option => option.actual === actual);
+    const raw = readRaw();
+    const actual = actualOf(raw);
+    if (inSource(actual)) return { raw, actual };
+    const candidates = [];
+    for (const candidate of [plan.defaultRequest, plan.defaultActual]) {
+      const value = typeof candidate === 'string' ? candidate.trim() : '';
+      if (value && !candidates.includes(value)) candidates.push(value);
+    }
+    const unconfirmed = () => new AgentError('source-model-unconfirmed', '当前会话的模型无法确认属于所选渠道，请检查渠道模型配置后重试');
+    if (typeof models?.set !== 'function') throw unconfirmed();
+    for (const candidate of candidates) {
+      let result;
+      try { result = await models.set({ model: candidate }); }
+      catch { continue; }
+      if (result?.kind === 'refused') continue;
+      const nextRaw = readRaw();
+      // 后端回报成功但 current 没有变化时，同样尝试下一个候选。
+      if (nextRaw === raw) continue;
+      const nextActual = actualOf(nextRaw);
+      if (!inSource(nextActual)) continue;
+      return { raw: nextRaw, actual: nextActual };
+    }
+    throw unconfirmed();
+  }
+
   /** Attach to a live session: its log so far, then every later batch. */
   attach(key, listener) {
     const live = this.#require(key);
@@ -1510,6 +1563,15 @@ export class AgentHub {
       // 旧会话仍可退出主机代确认。
       modes = { current: live.desiredMode, options: [DEFAULT_MODE_OPTION] };
     }
+    let models;
+    if (live.source?.kind === 'provider') {
+      models = this.#sourceModels(live, capabilities);
+    } else {
+      models = capabilities.models === undefined ? null : {
+        current: live.dshChannel ? dshModelId(capabilities.models.current().model) : capabilities.models.current().model,
+        options: live.dshChannel ? live.dshChannel.models.map(id => ({ id, label: id })) : await capabilities.models.list().catch(() => []),
+      };
+    }
     return {
       ...(live.source === undefined ? {} : { source: live.source }),
       ...(process.env.DESKONE_BROWSER === '1' ? { browserKey: this.#mcpKeys.get(key) } : {}),
@@ -1518,10 +1580,7 @@ export class AgentHub {
       // Input sent while a turn runs waits for it: Claude and Codex queue it themselves, ACP in this hub.
       queues: true,
       images: imageLimits(capabilities.images?.limits),
-      models: capabilities.models === undefined ? null : {
-        current: live.dshChannel ? dshModelId(capabilities.models.current().model) : capabilities.models.current().model,
-        options: live.dshChannel ? live.dshChannel.models.map(id => ({ id, label: id })) : await capabilities.models.list().catch(() => []),
-      },
+      models,
       modes,
       ...(live.syntheticBypass ? { syntheticBypass: true } : {}),
       effort: capabilities.effort === undefined ? null : { current: capabilities.effort.current() ?? null, levels: capabilities.effort.levels().map(levelOf) },
@@ -1773,10 +1832,33 @@ export class AgentHub {
   }
 
   async setModel(key, model) {
-    const channel = this.#require(key).dshChannel;
+    const live = this.#require(key), channel = live.dshChannel;
     if (channel) {
       if (!channel.models.includes(model)) return { kind: 'refused', reason: '当前会话没有该模型，请新建会话' };
       model = dshModelKey(model);
+    }
+    if (live.source?.kind === 'provider') {
+      const plan = live.sourcePlan;
+      const allowedIds = plan?.allowed.map(option => option.id) ?? [];
+      if (!allowedIds.includes(model)) throw new AgentError('model-not-in-source', '该模型不属于当前会话的模型来源');
+      const models = this.#capability(key, 'models', 'cannot switch models');
+      const target = plan.allowed.find(option => option.id === model);
+      const readRaw = () => {
+        try { return models.current?.()?.model; } catch { return undefined; }
+      };
+      const previousActual = resolveProviderActual(live.backendId, plan, readRaw());
+      const rollback = plan.allowed.find(option => option.actual === previousActual)?.id ?? plan.defaultRequest;
+      const result = await models.set({ model });
+      if (result?.kind === 'refused') return result;
+      const actual = resolveProviderActual(live.backendId, plan, readRaw());
+      // DeskOne：回报成功但实际生效的不是所选模型（或不在来源内）时不返回成功，尽量切回之前的模型。
+      if (!target || actual !== target.actual) {
+        if (typeof rollback === 'string' && rollback && rollback !== model) {
+          try { await models.set({ model: rollback }); } catch { /* 已保证下方报错 */ }
+        }
+        throw new AgentError('model-source-mismatch', '模型切换后实际生效的模型不属于当前会话的模型来源');
+      }
+      return result;
     }
     return this.#capability(key, 'models', 'cannot switch models').set({ model });
   }
@@ -2039,6 +2121,10 @@ export class AgentHub {
   }
 
   #describe(live) {
+    // DeskOne：服务商来源的模型如实归一到实际模型，和 capabilities 保持一致。
+    const model = live.source?.kind === 'provider' && live.sourcePlan
+      ? resolveProviderActual(live.backendId, live.sourcePlan, live.model)
+      : live.model;
     return {
       backendId: live.backendId,
       sessionId: live.session.ref.sessionId,
@@ -2047,7 +2133,7 @@ export class AgentHub {
       cost: live.cost.snapshot(),
       cwd: live.session.cwd,
       status: live.session.status,
-      model: live.model,
+      model,
       title: live.title,
       ...(live.prepared === true ? { prepared: true } : {}),
       ...(live.source === undefined ? {} : { source: live.source }),
@@ -2532,6 +2618,22 @@ export class AgentHub {
     const live = this.#live.get(key);
     if (live === undefined) throw new AgentError('not-live', 'this session is no longer running on the host');
     return live;
+  }
+
+  /** DeskOne：服务商来源只暴露该渠道允许的模型；当前模型如实映射，不伪装成功。 */
+  #sourceModels(live, capabilities) {
+    const plan = live.sourcePlan;
+    if (!plan || plan.allowed.length === 0) return null;
+    let current;
+    try { current = resolveProviderActual(live.backendId, plan, capabilities.models?.current?.()?.model); }
+    catch { current = undefined; }
+    return {
+      current,
+      options: plan.allowed.map(option => ({
+        id: option.id, label: option.label,
+        ...(option.actual !== option.label ? { description: option.actual } : {}),
+      })),
+    };
   }
 
   #capability(key, name, lacks) {

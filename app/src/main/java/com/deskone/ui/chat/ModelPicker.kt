@@ -28,19 +28,19 @@ import com.deskone.core.model.ModelSource
 import com.deskone.core.model.ModelSourceRef
 import com.deskone.core.model.NativeModelRouting
 import com.deskone.core.model.effortTitle
+import com.deskone.dsh.AgentOption
 import com.deskone.dsh.AgentSessionCapabilities
 import com.deskone.state.ModelSourceCatalog
 import com.deskone.state.ProviderChoice
 import com.deskone.state.ProviderModelChoice
-import com.deskone.state.ProviderRecord
 import com.deskone.theme.*
 import com.deskone.ui.components.AnchoredPopup
 
 /**
  * 输入框右侧的模型与推理等级入口。
- * 列表只来自当前会话的真实能力或当前来源下可路由的服务商：
- * 官方登录不混入第三方模型；服务商模式按服务商分组并支持按服务商名/模型 ID/显示名搜索。
- * 模型名称始终使用真实 ID，不美化大小写、不删除日期版本后缀。
+ * 官方登录只列出官方能力模型；服务商只列出当前渠道由主机裁剪确认的模型，换服务商时原子切换来源。
+ * 旧会话（来源隔离之前创建，主机没有来源记录）只读提示新建对话，不再展示混合模型列表。
+ * 模型名称始终使用真实 ID，不美化大小写、不删除版本后缀。
  */
 @Composable
 internal fun AgentModelPicker(
@@ -60,24 +60,54 @@ internal fun AgentModelPicker(
     var page by remember(expanded) { mutableIntStateOf(0) }
 
     val source = thread.modelSource ?: ModelSourceRef.fromThread(thread)?.source
-    val providerMode = thread.backend != AgentBackend.NONE && ModelSourceCatalog.supportsSource(thread.backend) &&
-        (source == ModelSource.PROVIDER || (source == null && !thread.isDraft && thread.modelChannelId != null))
-    val providerChoices = remember(thread.backend, channels, providers, thread.id) {
+    val sourceAware = thread.backend != AgentBackend.NONE && ModelSourceCatalog.supportsSource(thread.backend)
+    val providerMode = sourceAware && source == ModelSource.PROVIDER
+    val legacy = sourceAware && !thread.isDraft && source == null
+    val channelModels = remember(thread.id, thread.modelChannelId, channels, providers) {
+        graph.agent.channelModelsFor(thread)
+    }
+    val displayModel = ModelSourceCatalog.displayModelId(
+        backend = thread.backend,
+        capsModel = caps?.model,
+        options = caps?.models.orEmpty(),
+        providerSource = providerMode,
+        channelModels = channelModels,
+    )
+    val currentRequest = remember(caps?.model, caps?.models, displayModel, providerMode) {
+        val model = caps?.model.orEmpty()
+        caps?.models?.firstOrNull { option ->
+            option.id == model || option.label == model || ModelLabels.extractModelId(option.label) == displayModel
+        }?.id ?: model
+    }
+
+    // 当前服务商的模型以主机按来源裁剪后的能力为准；其他服务商用于原子切换，槽位映射与主机一致。
+    val baseChoices = remember(thread.backend, channels.channels, providers, providerMode, thread.id, thread.modelChannelId) {
         if (providerMode) ModelSourceCatalog.candidatesFor(thread.backend, channels.channels, providers) else emptyList()
     }
-    val channelModels = remember(thread.id, thread.modelChannelId, caps?.model, channels, providers) {
-        graph.agent.channelModelsFor(thread).ifEmpty {
-            // 旧会话没有来源记录时，退回当前全局绑定服务商的模型顺序做 Claude 槽位展示映射。
-            providers.firstOrNull { thread.backend.wire in it.bindings && it.available && !it.pending && it.models.isNotEmpty() }
-                ?.models?.map { it.id.trim() }.orEmpty()
+    val scopedCurrent = remember(caps?.models, caps?.model, providerMode) {
+        val options = caps?.models.orEmpty()
+        if (!providerMode) emptyList() else options.mapNotNull { option ->
+            val actual = ModelSourceCatalog.actualModelOf(options, option.id) ?: return@mapNotNull null
+            ProviderModelChoice(modelId = actual, requestModelId = option.id, displayName = actual)
         }
     }
-    val displayModel = displayModelId(thread.backend, caps?.model.orEmpty(), channelModels)
     val currentProviderId = thread.modelChannelId
-        ?: providerChoices.firstOrNull { it.models.any { model -> model.displayName == displayModel } }?.id
-        ?: providerChoices.firstOrNull()?.id
+        ?: baseChoices.firstOrNull { it.models.any { model -> model.requestModelId == currentRequest || model.displayName == displayModel } }?.id
+        ?: baseChoices.firstOrNull()?.id
+    val providerChoices = if (!providerMode) emptyList() else buildList {
+        baseChoices.forEach { choice ->
+            add(if (choice.id == currentProviderId && scopedCurrent.isNotEmpty()) choice.copy(models = scopedCurrent) else choice)
+        }
+        if (!currentProviderId.isNullOrBlank() && none { it.id == currentProviderId } && scopedCurrent.isNotEmpty()) {
+            add(ProviderChoice(currentProviderId, thread.modelChannelName?.takeIf { it.isNotBlank() } ?: currentProviderId, scopedCurrent))
+        }
+    }
+
     val effort = caps?.effort?.let(::effortTitle)
-    val summary = listOfNotNull(displayModel.takeIf { it.isNotBlank() }, effort?.takeIf { displayModel.isNotBlank() }).joinToString("  ")
+    val summary = listOfNotNull(
+        displayModel.takeIf { it.isNotBlank() },
+        effort?.takeIf { displayModel.isNotBlank() && !legacy },
+    ).joinToString("  ")
     val modelLoading = busy || (caps == null && setupHint == null)
 
     Box(Modifier.onGloballyPositioned { anchor = it.boundsInWindow() }) {
@@ -91,7 +121,7 @@ internal fun AgentModelPicker(
             } else {
                 Text(
                     summary,
-                    color = if (setupHint != null) palette.textMuted else palette.textSecondary,
+                    color = if (setupHint != null || legacy) palette.textMuted else palette.textSecondary,
                     fontSize = DeskType.detail,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -106,8 +136,22 @@ internal fun AgentModelPicker(
         PopupCard {
             when (page) {
                 0 -> {
-                    ChoiceRow("模型", displayModel.ifBlank { "—" }) { page = 1 }
-                    if (!caps?.efforts.isNullOrEmpty()) ChoiceRow("推理等级", effort ?: caps?.effort.orEmpty()) { page = 2 }
+                    if (legacy) {
+                        PopupHeading("旧会话 · 来源未记录")
+                        Text(
+                            "此对话创建于模型来源隔离之前，不能在这里切换模型。请新建对话，按当前官方登录或服务商来源选择模型。",
+                            color = palette.textSecondary,
+                            fontSize = DeskType.detail,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                        PopupOption("新建对话", null, false) {
+                            expanded = false
+                            graph.threads.newThread(thread.backend)
+                        }
+                    } else {
+                        ChoiceRow("模型", displayModel.ifBlank { "—" }) { page = 1 }
+                        if (!caps?.efforts.isNullOrEmpty()) ChoiceRow("推理等级", effort ?: caps?.effort.orEmpty()) { page = 2 }
+                    }
                 }
                 2 -> {
                     ChoiceRow("‹  推理等级", "") { page = 0 }
@@ -140,10 +184,10 @@ internal fun AgentModelPicker(
                             val items = provider.models.filter { model ->
                                 query.isEmpty() || listOf(provider.name, model.modelId, model.displayName).any { it.contains(query, ignoreCase = true) }
                             }
-                            if (items.isNotEmpty()) PopupHeading(provider.name)
+                            if (items.isNotEmpty()) PopupHeading(if (provider.id == currentProviderId) "${provider.name} · 当前" else provider.name)
                             items.forEach { model ->
                                 count++
-                                val selected = provider.id == currentProviderId && model.displayName == displayModel.takeIf { it.isNotBlank() }
+                                val selected = provider.id == currentProviderId && (model.requestModelId == currentRequest || model.displayName == displayModel)
                                 PopupOption(model.displayName, null, selected) {
                                     expanded = false
                                     if (provider.id != currentProviderId) {
@@ -167,14 +211,14 @@ internal fun AgentModelPicker(
                     } else {
                         val options = caps?.models.orEmpty().distinctBy { it.id }.filter { option ->
                             query.isEmpty() || ModelLabels.extractModelId(option.id).contains(query, ignoreCase = true) ||
-                                (option.label ?: "").contains(query, ignoreCase = true)
+                                option.label.contains(query, ignoreCase = true) || officialOptionDisplay(option).contains(query, ignoreCase = true)
                         }
                         if (options.isNotEmpty()) PopupHeading(if (source == ModelSource.OFFICIAL_LOGIN) "${thread.backend.label} · 官方登录" else thread.backend.label)
                         options.forEach { option ->
                             count++
-                            val optionId = ModelLabels.extractModelId(option.id)
-                            val selected = optionId == displayModel || option.id == caps?.model
-                            PopupOption(optionId, null, selected) {
+                            val shown = officialOptionDisplay(option)
+                            val selected = option.id == currentRequest || option.id == caps?.model || shown == displayModel
+                            PopupOption(shown, null, selected) {
                                 expanded = false
                                 graph.agent.setModel(thread.id, option.id, graph.shell::showToast)
                             }
@@ -195,7 +239,7 @@ internal fun AgentModelPicker(
         com.deskone.ui.components.GlassPrompt(
             onDismissRequest = { confirm = null },
             title = { Text("切换到 ${provider.name}？") },
-            text = { Text("将把 ${thread.backend.label} 的模型来源切换为该服务商。已有消息的对话会保留原来源和记录，并新建一个预备对话继续输入。") },
+            text = { Text("将把 ${thread.backend.label} 的模型来源切换为该服务商，并使用 ${model.displayName}。已有消息的对话会保留原来源和记录，并新建一个预备对话继续输入。") },
             confirmButton = {
                 TextButton(onClick = {
                     confirm = null
@@ -208,14 +252,14 @@ internal fun AgentModelPicker(
     }
 }
 
-/** 显示真实模型 ID；Claude 服务商槽位映射回渠道里的真实模型，其余原样保留。 */
-internal fun displayModelId(backend: AgentBackend, rawModel: String, channelModels: List<String>): String {
-    val raw = ModelLabels.extractModelId(rawModel)
-    if (raw.isBlank()) return ""
-    if (backend == AgentBackend.CLAUDE_CODE && channelModels.isNotEmpty()) {
-        NativeModelRouting.claudeSlotMap(channelModels)[raw]?.let { return it }
+/** 官方能力选项显示真实模型 ID；Claude 槽位若带真实模型 label，优先显示 label。 */
+private fun officialOptionDisplay(option: AgentOption): String {
+    val id = ModelLabels.extractModelId(option.id)
+    if (id in NativeModelRouting.claudeSlots) {
+        val label = ModelLabels.extractModelId(option.label)
+        if (label.isNotBlank()) return label
     }
-    return raw
+    return id
 }
 
 @Composable

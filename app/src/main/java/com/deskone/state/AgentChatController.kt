@@ -539,24 +539,28 @@ class AgentChatController internal constructor(
     /** 草稿来源切换：保存选择后释放旧预备会话并按新来源重新初始化，不改动登录凭据或服务商记录。 */
     fun setModelSource(backend: AgentBackend, source: ModelSource, channelId: String? = null, report: (String) -> Unit = {}) {
         if (!ModelSourceCatalog.supportsSource(backend)) return
-        val previousStored = modelSources.storedSource(backend)
-        val previousChannel = modelSources.selectedChannel(backend)
-        modelSources.setSource(backend, source)
-        if (source == ModelSource.PROVIDER && !channelId.isNullOrBlank()) modelSources.selectChannel(backend, channelId)
-        val id = threads.selectedThreadId.value
-        val thread = threads.thread(id)
-        if (thread == null || !thread.isDraft || thread.backend != backend) {
-            // 其它尚未发送的同后端草稿不应继续沿用旧的显式来源，下一次选中时按新设置重新解析。
-            threads.threads.value.filter { it.isDraft && it.backend == backend && it.id != id }.forEach { stale ->
-                threads.updateThread(stale.id) { it.copy(prepared = false, remoteSessionId = null, modelSource = null, modelChannelId = null, modelChannelName = null) }
-            }
+        val requestedChannel = channelId ?: modelSources.selectedChannel(backend)
+        val ref = ModelSourceCatalog.effectiveRef(backend, source, requestedChannel, _channels.value.channels, modelProfiles())
+        if (source == ModelSource.PROVIDER && ref == null) {
+            _notice.value = "当前没有可用的服务商，请先在设置中配置"
             return
         }
+        val id = threads.selectedThreadId.value
+        val thread = threads.thread(id)
         scope.launch {
-            val candidates = ModelSourceCatalog.candidatesFor(backend, _channels.value.channels, modelProfiles())
-            val ref = ModelSourceCatalog.effectiveRef(backend, source, channelId ?: modelSources.selectedChannel(backend), _channels.value.channels, modelProfiles())
-            if (source == ModelSource.PROVIDER && ref == null) {
-                _notice.value = "当前没有可用的服务商，请先在设置中配置"
+            val previousStored = modelSources.storedSource(backend)
+            val previousChannel = modelSources.selectedChannel(backend)
+            modelSources.setSource(backend, source)
+            if (source == ModelSource.PROVIDER && ref?.channelId != null) modelSources.selectChannel(backend, ref.channelId)
+            if (thread == null || !thread.isDraft || thread.backend != backend) {
+                if (thread != null && thread.backend == backend && !thread.isDraft) {
+                    _notice.value = "已切换新对话的模型来源；当前已有对话仍保持原来源"
+                }
+                // 其它尚未发送的同后端草稿不应继续沿用旧的显式来源，下一次选中时按新设置重新解析。
+                threads.threads.value.filter { it.isDraft && it.backend == backend && it.id != id }.forEach { stale ->
+                    releasePreparedFor(stale.id)
+                    threads.updateThread(stale.id) { it.copy(prepared = false, remoteSessionId = null, modelSource = null, modelChannelId = null, modelChannelName = null) }
+                }
                 return@launch
             }
             val previous = preparedManager.currentFor(id)
@@ -572,8 +576,7 @@ class AgentChatController internal constructor(
             result.onFailure { error ->
                 _notice.value = "切换模型来源失败：${error.message ?: "无法准备会话"}"
                 // 回滚保存的选择，避免界面来源与实际不一致。
-                previousStored?.let { modelSources.setSource(backend, it) }
-                previousChannel?.let { modelSources.selectChannel(backend, it) }
+                modelSources.restore(backend, previousStored, previousChannel)
                 previous?.let { old ->
                     threads.updateThread(id) {
                         it.copy(modelSource = old.source?.source, modelChannelId = old.source?.channelId, modelChannelName = old.source?.channelName)
@@ -594,30 +597,65 @@ class AgentChatController internal constructor(
             if (!ModelSourceCatalog.supportsSource(backend)) { report("当前后端不支持切换来源"); return@launch }
             val choice = ModelSourceCatalog.candidatesFor(backend, _channels.value.channels, modelProfiles()).firstOrNull { it.id == providerId }
                 ?: run { report("该服务商与当前后端不兼容或没有可用密钥"); return@launch }
+            if (!thread.isDraft && _runningThreads.value.isNotEmpty()) { report("请等待运行中的任务结束后再切换服务商"); return@launch }
+            val previousStored = modelSources.storedSource(backend)
+            val previousChannel = modelSources.selectedChannel(backend)
+            val previousPrepared = if (thread.isDraft) preparedManager.currentFor(thread.id) else null
+            var targetId = thread.id
+            suspend fun rollbackFailedSwitch() {
+                releasePreparedFor(targetId)
+                if (!thread.isDraft) {
+                    threads.archiveThread(targetId)
+                    threads.selectThread(thread.id)
+                }
+                modelSources.restore(backend, previousStored, previousChannel)
+                if (thread.isDraft) {
+                    val oldRef = previousPrepared?.source ?: ModelSourceRef.fromThread(thread)
+                        ?: ModelSourceCatalog.effectiveRef(backend, previousStored, previousChannel, _channels.value.channels, modelProfiles())
+                    threads.updateThread(targetId) {
+                        it.copy(prepared = false, remoteSessionId = null, modelSource = oldRef?.source, modelChannelId = oldRef?.channelId, modelChannelName = oldRef?.channelName)
+                    }
+                    if (oldRef != null) runCatching { prepareDraftSession(targetId, oldRef) }
+                }
+            }
             modelSources.setSource(backend, ModelSource.PROVIDER)
             modelSources.selectChannel(backend, choice.id)
             val ref = ModelSourceRef(ModelSource.PROVIDER, choice.id, choice.name)
-            val target: ChatThread
             if (thread.isDraft) {
                 releasePreparedFor(thread.id)
                 threads.updateThread(thread.id) {
                     it.copy(prepared = false, remoteSessionId = null, modelSource = ref.source, modelChannelId = ref.channelId, modelChannelName = ref.channelName)
                 }
-                target = threads.thread(thread.id) ?: return@launch
             } else {
-                if (_runningThreads.value.isNotEmpty()) { report("请等待运行中的任务结束后再切换服务商"); return@launch }
                 // 新草稿会顶掉同项目旧的未使用草稿，先释放其预备会话。
                 threads.threads.value.filter { it.projectId == thread.projectId && it.isDraft }.forEach { releasePreparedFor(it.id) }
                 val created = threads.newInProject(thread.projectId, backend)
+                targetId = created.id
                 threads.updateThread(created.id) {
                     it.copy(prepared = false, remoteSessionId = null, modelSource = ref.source, modelChannelId = ref.channelId, modelChannelName = ref.channelName)
                 }
                 onDraft(created.id)
-                target = threads.thread(created.id) ?: return@launch
             }
-            val prepared = prepareDraftSession(target.id, ref)
-            prepared.onFailure { report("切换服务商失败：${it.message ?: "无法准备会话"}"); return@launch }
-            if (!modelId.isNullOrBlank() && prepared.getOrNull()?.model != modelId) setModel(target.id, modelId, report)
+            val target = threads.thread(targetId) ?: run {
+                modelSources.restore(backend, previousStored, previousChannel)
+                report("切换服务商失败：对话不存在")
+                return@launch
+            }
+            val prepared = prepareDraftSession(targetId, ref)
+            prepared.onFailure {
+                report("切换服务商失败：${it.message ?: "无法准备会话"}，已恢复原来源")
+                rollbackFailedSwitch()
+                return@launch
+            }
+            val preparedCaps = prepared.getOrNull()
+            if (!modelId.isNullOrBlank() && preparedCaps != null && !equivalentModel(target, preparedCaps, modelId)) {
+                val switched = modelSwitch.switchModel(targetId, modelId) { performModelSwitch(targetId, modelId) }
+                if (switched?.isFailure == true) {
+                    val reason = switched.exceptionOrNull()?.message ?: "目标模型未确认"
+                    report("切换服务商失败：$reason，已恢复原来源")
+                    rollbackFailedSwitch()
+                }
+            }
         }
     }
 
@@ -645,7 +683,7 @@ class AgentChatController internal constructor(
                 val registered = preparedManager.currentFor(threadId)
                 if (runtimeNow != null && runtimeNow.prepared && registered?.remoteKey == runtimeNow.key && registered.source == source && registered.backend == thread.backend) {
                     val caps = withTimeoutOrNull(InitializationTimeouts.CAPABILITIES_MS) { runCatching { opened.capabilities(runtimeNow.key) }.getOrNull() }
-                    if (caps != null) {
+                    if (caps != null && sourceMatches(source, caps) && sourceModelConfirmed(thread, caps)) {
                         runtimeNow.capabilities = caps
                         runtimeNow.confirmedRequestModel = requestModelFor(thread, caps)
                         publishCapabilities(threadId, caps)
@@ -685,6 +723,14 @@ class AgentChatController internal constructor(
                 }
                 val key = attachment.session.key
                 if (key.isBlank()) return@withLock Result.failure(IllegalStateException("主机没有返回会话标识"))
+                if (!sourceMatches(source, attachment.capabilities)) {
+                    withTimeoutOrNull(5_000L) { runCatching { opened.discardPrepared(key) } }
+                    return@withLock Result.failure(IllegalStateException("后端未确认会话的模型来源，预备会话已释放"))
+                }
+                if (source?.source == ModelSource.PROVIDER && !sourceModelConfirmed(threads.thread(threadId) ?: thread, attachment.capabilities)) {
+                    withTimeoutOrNull(5_000L) { runCatching { opened.discardPrepared(key) } }
+                    return@withLock Result.failure(IllegalStateException("后端当前模型不属于所选服务商渠道，预备会话已释放"))
+                }
                 val latest = threads.thread(threadId)
                 if (latest == null || !latest.isDraft || latest.projectId != current.projectId || latest.backend != current.backend) {
                     withTimeoutOrNull(5_000L) { runCatching { opened.discardPrepared(key) } }
@@ -710,6 +756,11 @@ class AgentChatController internal constructor(
             val opened = ensureChannel() ?: error(unavailableMessage())
             val runtime = withTimeout(timeoutMs) { openOrAttach(opened, thread, preparing = true) } ?: error("无法打开 Agent 会话")
             val caps = withTimeout(InitializationTimeouts.CAPABILITIES_MS) { opened.capabilities(runtime.key) }
+            val expected = sourceForOpen(thread)
+            if (!sourceMatches(expected, caps)) error("后端未确认该会话的模型来源")
+            if (expected?.source == ModelSource.PROVIDER && !sourceModelConfirmed(thread, caps)) {
+                error("后端当前模型不属于所选服务商渠道")
+            }
             runtime.capabilities = caps
             runtime.confirmedRequestModel = requestModelFor(thread, caps)
             publishCapabilities(threadId, caps)
@@ -862,6 +913,18 @@ class AgentChatController internal constructor(
                 return@withLock null
             }
             val runtime = register(current, attachment, prepared = attachment.session.prepared)
+            if (!sourceMatches(source, attachment.capabilities)) {
+                if (attachment.session.prepared) opened.discardPrepared(attachment.session.key) else opened.detach(attachment.session.key)
+                runtimes.remove(thread.id)
+                keyToThread.remove(runtime.key)
+                error("后端未确认会话的模型来源")
+            }
+            if (source?.source == ModelSource.PROVIDER && !sourceModelConfirmed(current, attachment.capabilities)) {
+                if (attachment.session.prepared) opened.discardPrepared(attachment.session.key) else opened.detach(attachment.session.key)
+                runtimes.remove(thread.id)
+                keyToThread.remove(runtime.key)
+                error("后端当前模型不属于所选服务商渠道")
+            }
             if (runtime.turn == null) {
                 if (thread.isDraft && !runtime.prepared) {
                     // 兜底：未预初始化就发送时也按该来源的默认值先对齐再提交。
@@ -1058,43 +1121,79 @@ class AgentChatController internal constructor(
         suspend fun refresh(): AgentSessionCapabilities =
             withTimeout(InitializationTimeouts.CAPABILITIES_MS) { opened.capabilities(runtime.key) }
 
+        val expected = sourceForOpen(thread)
+        fun verified(candidate: AgentSessionCapabilities): AgentSessionCapabilities {
+            check(sourceMatches(expected, candidate)) { "后端未确认所选模型来源，已停止初始化" }
+            if (expected?.source == ModelSource.PROVIDER) {
+                check(sourceModelConfirmed(thread, candidate)) { "后端当前模型不属于所选服务商渠道，已停止初始化" }
+            }
+            return candidate
+        }
+
         var caps = runtime.capabilities
-        val savedModel = choices.default(thread, "model")
-        if (!savedModel.isNullOrBlank() && savedModel != caps.model && caps.models.any { it.id == savedModel }) {
+        runCatching { refresh() }.getOrNull()?.let { fresh ->
+            caps = verified(fresh)
+            runtime.capabilities = caps
+        }
+        val savedModel = choices.default(thread, "model")?.takeIf { saved -> caps.models.any { it.id == saved } }
+        if (!savedModel.isNullOrBlank() && !equivalentModel(thread, caps, savedModel)) {
             runCatching {
                 withTimeout(InitializationTimeouts.MODEL_SWITCH_MS) { opened.setModel(runtime.key, savedModel) }
-                caps = refresh()
-            }.onSuccess { runtime.capabilities = caps; runtime.confirmedRequestModel = savedModel }
-                .onFailure { _notice.value = "未能恢复上次模型，沿用平台当前设置" }
+                val fresh = verified(refresh())
+                check(equivalentModel(thread, fresh, savedModel)) { "后端未确认切换到 $savedModel" }
+                fresh
+            }.onSuccess { fresh ->
+                caps = fresh
+                runtime.capabilities = fresh
+                runtime.confirmedRequestModel = savedModel
+            }.onFailure {
+                // 恢复保存的模型失败时只接受来源内当前有效的能力；服务商来源下若仍不是渠道模型，verified 会终止初始化。
+                _notice.value = "未能恢复上次模型，按该来源当前确认的模型初始化"
+                val fresh = runCatching { verified(refresh()) }.getOrNull()
+                if (fresh != null) {
+                    caps = fresh
+                    runtime.capabilities = fresh
+                } else throw it
+            }
         } else {
-            caps = runCatching { refresh() }.getOrDefault(caps)
-            runtime.capabilities = caps
+            runCatching { verified(refresh()) }.getOrNull()?.let { fresh ->
+                caps = fresh
+                runtime.capabilities = fresh
+            }
         }
         val savedMode = choices.default(thread, "mode")
         val modes = caps.platformModes()
         if (!savedMode.isNullOrBlank() && savedMode != caps.mode && modes.any { it.id == savedMode }) {
             runCatching {
                 withTimeout(InitializationTimeouts.CAPABILITIES_MS) { opened.setMode(runtime.key, savedMode) }
-                caps = refresh()
-            }.onSuccess { runtime.capabilities = caps }
+                verified(refresh())
+            }.onSuccess { fresh ->
+                caps = fresh
+                runtime.capabilities = fresh
+            }
                 .onFailure { _notice.value = "未能恢复权限模式，沿用平台当前设置" }
         }
         val preferred = choices.preferred(thread, caps)
         if (preferred != null && preferred != caps.effort) {
             runCatching {
                 withTimeout(InitializationTimeouts.CAPABILITIES_MS) { opened.setEffort(runtime.key, preferred) }
-                caps = refresh()
-            }.onSuccess { runtime.capabilities = caps }
+                verified(refresh())
+            }.onSuccess { fresh ->
+                caps = fresh
+                runtime.capabilities = fresh
+            }
                 .onFailure { _notice.value = "未能恢复思考等级，沿用平台当前设置" }
         }
         // 最终以模型确定后的真实能力为准再核对一次。
         withTimeoutOrNull(InitializationTimeouts.CAPABILITIES_MS) { runCatching { opened.capabilities(runtime.key) }.getOrNull() }?.let { fresh ->
-            caps = fresh
-            runtime.capabilities = fresh
+            val checked = verified(fresh)
+            caps = checked
+            runtime.capabilities = checked
         }
+        verified(caps)
         runtime.confirmedRequestModel = requestModelFor(thread, caps, savedModel)
         publishCapabilities(thread.id, caps)
-        caps.model?.takeIf { it.isNotBlank() }?.let { choices.saveDefault(thread, "model", runtime.confirmedRequestModel ?: it) }
+        (runtime.confirmedRequestModel ?: caps.model)?.takeIf { it.isNotBlank() }?.let { choices.saveDefault(thread, "model", runtime.confirmedRequestModel ?: it) }
         caps.mode?.takeIf { it.isNotBlank() && caps.platformModes().any { mode -> mode.id == it } }?.let { choices.saveDefault(thread, "mode", it) }
         if (caps.validEffort(caps.effort) != null) choices.remember(thread, caps)
         return caps
@@ -1103,32 +1202,61 @@ class AgentChatController internal constructor(
     private fun requestModelFor(thread: ChatThread, caps: AgentSessionCapabilities, preferredRequest: String? = null): String? {
         val models = caps.models
         val actual = caps.model ?: return preferredRequest
+        val actualId = ModelLabels.extractModelId(actual)
         if (preferredRequest != null && models.any { it.id == preferredRequest } && equivalentModel(thread, caps, preferredRequest)) return preferredRequest
-        if (models.any { it.id == actual }) {
-            // Claude 渠道可能把槽位解析成真实模型 ID：若只有一个槽位对应该真实 ID，用它做请求值。
-            if (thread.backend == AgentBackend.CLAUDE_CODE) {
-                val channelModels = channelModelsFor(thread)
-                val slotMap = NativeModelRouting.claudeSlotMap(channelModels)
-                val slot = slotMap.entries.firstOrNull { it.value == actual }?.key
-                if (slot != null && models.any { it.id == slot }) return slot
-            }
-            return actual
-        }
-        return if (thread.backend == AgentBackend.CLAUDE_CODE) {
+        if (models.any { it.id == actual }) return actual
+        // 主机按来源裁剪后，选项 id 是请求值（Claude 为槽位），label 是真实模型 ID。
+        models.firstOrNull { it.label == actual || ModelLabels.extractModelId(it.label) == actualId }?.let { return it.id }
+        if (thread.backend == AgentBackend.CLAUDE_CODE) {
             val channelModels = channelModelsFor(thread)
-            NativeModelRouting.claudeSlotMap(channelModels).entries.firstOrNull { it.value == ModelLabels.extractModelId(actual) }?.key ?: actual
-        } else actual
+            if (channelModels.isNotEmpty()) {
+                NativeModelRouting.claudeSlotMap(channelModels).entries
+                    .firstOrNull { it.value == actualId || it.value == actual }?.key
+                    ?.takeIf { slot -> models.any { it.id == slot } }?.let { return it }
+            }
+        }
+        return actual
     }
 
-    /** Claude 渠道：请求的槽位在能力里可能回报真实模型 ID；两者都算切换成功。 */
+    /** 目标请求值必须在当前来源能力选项内，且后端回报的生效模型与该选项的真实模型一致。 */
     private fun equivalentModel(thread: ChatThread, caps: AgentSessionCapabilities, request: String): Boolean {
         val actual = caps.model ?: return false
         if (actual == request) return true
+        val option = caps.models.firstOrNull { it.id == request }
+        if (option != null) {
+            val label = option.label
+            if (label == actual || ModelLabels.extractModelId(label) == ModelLabels.extractModelId(actual)) return true
+        }
         if (thread.backend != AgentBackend.CLAUDE_CODE) return false
+        // 官方登录下 Claude SDK 会把别名槽位解析为规范模型 ID；此时只信任官方能力选项仍存在。
+        if (ModelSourceRef.fromThread(thread)?.source != ModelSource.PROVIDER && caps.models.any { it.id == request }) return true
         val channelModels = channelModelsFor(thread)
+        if (channelModels.isEmpty()) return false
         val slotMap = NativeModelRouting.claudeSlotMap(channelModels)
         val mapped = slotMap[request] ?: return false
         return mapped == ModelLabels.extractModelId(actual) || mapped == actual
+    }
+
+    private fun sourceMatches(expected: ModelSourceRef?, caps: AgentSessionCapabilities): Boolean {
+        if (expected == null) return true
+        val got = caps.source ?: return false
+        if (got.source != expected.source) return false
+        if (expected.source == ModelSource.OFFICIAL_LOGIN) return true
+        return got.channelId != null && got.channelId == expected.channelId
+    }
+
+    /** 服务商来源下，后端当前生效模型必须真实属于所选渠道的允许列表。 */
+    private fun sourceModelConfirmed(thread: ChatThread, caps: AgentSessionCapabilities): Boolean {
+        if (caps.models.isEmpty()) return false
+        val actual = ModelLabels.extractModelId(caps.model.orEmpty())
+        if (actual.isBlank()) return false
+        val fromOption = caps.models.any { option ->
+            val label = ModelLabels.extractModelId(option.label)
+            label == actual || (option.id == actual && option.label.isBlank())
+        }
+        if (fromOption) return true
+        // 主机异常或旧主机未裁剪时，用当前渠道模型列表再核一层：内置模型 ID 不得被当作渠道模型。
+        return channelModelsFor(thread).any { ModelLabels.extractModelId(it) == actual }
     }
 
     private suspend fun restoreEffort(opened: AgentChannel, thread: ChatThread, runtime: Runtime) {
@@ -1223,19 +1351,28 @@ class AgentChatController internal constructor(
         val opened = ensureChannel() ?: return Result.failure(IllegalStateException(unavailableMessage()))
         val thread = threads.thread(threadId) ?: return Result.failure(IllegalStateException("对话不存在"))
         val runtime = runtimes[threadId] ?: run { reportAction("会话尚未就绪，请稍候"); return Result.failure(IllegalStateException("会话尚未就绪")) }
+        val expected = sourceForOpen(thread)
         val previousRequest = runtime.confirmedRequestModel ?: requestModelFor(thread, runtime.capabilities)
         suspend fun refresh(): AgentSessionCapabilities =
             withTimeout(InitializationTimeouts.CAPABILITIES_MS) { opened.capabilities(runtime.key) }
+        fun verifySource(candidate: AgentSessionCapabilities): AgentSessionCapabilities {
+            if (!sourceMatches(expected, candidate)) error("后端未确认当前会话的模型来源，已取消切换")
+            if (expected?.source == ModelSource.PROVIDER && !sourceModelConfirmed(thread, candidate)) {
+                error("后端当前生效模型不属于所选服务商渠道")
+            }
+            return candidate
+        }
         var caps = runtime.capabilities
         try {
+            caps = verifySource(refresh())
+            if (expected != null && caps.models.none { it.id == target }) {
+                error("该模型不属于当前会话的模型来源")
+            }
             if (!equivalentModel(thread, caps, target)) {
                 val switched = withTimeout(InitializationTimeouts.MODEL_SWITCH_MS) { opened.setModel(runtime.key, target) }
                 if (!switched) error("后端拒绝了模型切换")
-                caps = refresh()
-                // Claude 官方登录会把别名槽位解析成规范模型 ID；后端已确认 switched 且选项仍存在即视为生效。
-                val claudeAccepted = thread.backend == AgentBackend.CLAUDE_CODE && !caps.model.isNullOrBlank() &&
-                    caps.models.any { it.id == target }
-                if (!equivalentModel(thread, caps, target) && !claudeAccepted) error("后端未确认切换到 $target")
+                caps = verifySource(refresh())
+                if (!equivalentModel(thread, caps, target)) error("后端未确认切换到 $target")
             }
             runtime.capabilities = caps
             runtime.confirmedRequestModel = target
@@ -1244,11 +1381,13 @@ class AgentChatController internal constructor(
             if (preferred != null && preferred != caps.effort && caps.validEffort(preferred) != null) {
                 runCatching {
                     withTimeout(InitializationTimeouts.CAPABILITIES_MS) { opened.setEffort(runtime.key, preferred) }
-                    caps = refresh()
+                    caps = verifySource(refresh())
                     runtime.capabilities = caps
                 }.onFailure { _notice.value = "未能恢复该模型的推理等级，已显示平台当前档位" }
             }
             // 权限模式与图片能力以最终能力为准；若后端因模型变化调整了模式，不虚构仍生效。
+            caps = verifySource(caps)
+            if (!equivalentModel(thread, caps, target)) error("后端未确认 $target 仍在当前来源生效")
             publishCapabilities(threadId, caps)
             choices.saveDefault(thread, "model", target)
             if (caps.validEffort(caps.effort) != null) choices.remember(thread, caps)

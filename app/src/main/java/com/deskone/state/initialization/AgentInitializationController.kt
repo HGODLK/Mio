@@ -5,7 +5,6 @@ import com.deskone.core.model.ChatThread
 import com.deskone.core.model.ModelLabels
 import com.deskone.core.model.ModelSource
 import com.deskone.core.model.ModelSourceRef
-import com.deskone.core.model.NativeModelRouting
 import com.deskone.core.storage.AppPreferences
 import com.deskone.dsh.AgentSessionCapabilities
 import com.deskone.engine.EngineHost
@@ -279,8 +278,26 @@ class AgentInitializationController(
         stage(AgentInitializationState.ApplyingPreferences)
         thread = threads.thread(thread.id) ?: thread
         val channelModels = agent.channelModelsFor(thread)
-        val modelDisplay = displayModelId(thread, caps, channelModels)
+        val actualSource = caps.source
+        if (sourceRef != null) {
+            val sameKind = actualSource?.source == sourceRef.source
+            val sameChannel = sourceRef.source != ModelSource.PROVIDER || actualSource?.channelId == sourceRef.channelId
+            if (!sameKind || !sameChannel) throw InitFailure("模型来源校验失败：后端未确认所选来源", true)
+        }
+        val modelDisplay = ModelSourceCatalog.displayModelId(
+            backend = thread.backend,
+            capsModel = caps.model,
+            options = caps.models,
+            providerSource = sourceRef?.source == ModelSource.PROVIDER,
+            channelModels = channelModels,
+        )
         if (modelDisplay.isBlank()) throw InitFailure("后端没有报告可用模型", true)
+        if (sourceRef?.source == ModelSource.PROVIDER) {
+            val actuals = caps.models.mapNotNull { ModelSourceCatalog.actualModelOf(caps.models, it.id) }
+            if (caps.models.isEmpty() || actuals.none { it == ModelLabels.extractModelId(modelDisplay) }) {
+                throw InitFailure("模型来源校验失败：后端当前模型不属于所选服务商渠道", true)
+            }
+        }
         val modes = caps.platformModes()
         val selectedPermission = caps.mode?.takeIf { SessionOptionRules.permissionSupported(it, modes) }
         if (caps.mode != null && modes.isNotEmpty() && selectedPermission == null) {
@@ -314,16 +331,6 @@ class AgentInitializationController(
         _slowHint.value = false
         _state.value = AgentInitializationState.Ready(resolved)
         agent.setInitializationReady(true)
-    }
-
-    /** 显示真实模型 ID：Claude 服务商槽位映射回渠道真实模型名，不做大小写美化或截断。 */
-    private fun displayModelId(thread: ChatThread, caps: AgentSessionCapabilities, channelModels: List<String>): String {
-        val raw = ModelLabels.extractModelId(caps.model.orEmpty())
-        if (raw.isBlank()) return ""
-        if (thread.backend == AgentBackend.CLAUDE_CODE && channelModels.isNotEmpty()) {
-            NativeModelRouting.claudeSlotMap(channelModels)[raw]?.let { return it }
-        }
-        return raw
     }
 
     private fun looksLikeAuthMissing(message: String): Boolean =

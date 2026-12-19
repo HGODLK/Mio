@@ -84,7 +84,7 @@ internal fun AgentRows(graph: AppGraph) {
                     SettingsChoice(if (installed) "重装" else "下载", false, { graph.agent.installBackend(backend.wire) }, enabled = engine.ready && !working)
                     if (backend == AgentBackend.DSH) {
                         SettingsChoice("服务商", false, { graph.shell.openProviders() }, enabled = engine.ready && !working)
-                    } else if (installed) {
+                    } else if (installed && !ModelSourceCatalog.supportsSource(backend)) {
                         SettingsChoice("登录", false, { graph.agent.loginBackend(backend.wire) }, enabled = !working)
                     }
                 }

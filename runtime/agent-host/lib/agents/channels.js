@@ -19,8 +19,11 @@ import {
   activeApiKey, apiKeyRows, backupPiOAuth, checkedKey, checkedUrl, credentialScopeOf,
   deactivateApiKey, piFile, piHasOAuth, piKey, putApiKey, putPiEndpoint, readPiJson,
   removeApiKey, restorePiOAuth, storeFailed, writeJson, buildNativeChannelRow,
+  CLAUDE_SLOT_ORDER, claudeSlotsOf, orderedChannelModels,
 } from './api-keys.js';
 import { syncAcpChannelFiles } from './acp-env.js';
+
+export { CLAUDE_SLOT_ORDER };
 
 const ONE_ROUTE_NATIVE = ['claude', 'codex', 'acp:agy'];
 // DeskOne: DSH 以普通 ACP Agent 运行，也通过同一条绑定路径接收模型渠道。
@@ -78,6 +81,38 @@ export function targetIdsOf(backends) {
 const isNativeBacked = backend => ONE_ROUTE_NATIVE.includes(backend);
 const isAcpBound = backend => ACP_BOUND_BUILTIN.includes(backend) || backend.startsWith('acp:custom-');
 const primaryModelOf = channel => channel.modelSlots?.default || channel.models?.[0];
+
+/**
+ * DeskOne：来源会话的共享模型计划（纯函数）。
+ * codex 直接暴露渠道模型；claude 只暴露前四个模型并按 canonical 槽位命名；其它后端为空计划。
+ */
+export function sourceModelPlan(backendId, channel) {
+  const ids = orderedChannelModels(channel?.models, channel?.modelSlots);
+  if (backendId === 'codex') {
+    const allowed = ids.map(id => ({ id, label: id, actual: id }));
+    return { allowed, defaultRequest: allowed[0]?.id, defaultActual: allowed[0]?.actual };
+  }
+  if (backendId === 'claude') {
+    const top = ids.slice(0, CLAUDE_SLOT_ORDER.length);
+    const allowed = top.map((id, index) => ({ id: CLAUDE_SLOT_ORDER[index], label: id, actual: id }));
+    return { allowed, defaultRequest: 'default', defaultActual: top[0], slotMap: claudeSlotsOf(top) };
+  }
+  return { allowed: [], defaultRequest: undefined, defaultActual: undefined };
+}
+
+/** DeskOne：把后端回报的模型名归一到该来源实际生效的模型；未知值原样返回。 */
+export function resolveProviderActual(backendId, plan, raw) {
+  if (backendId === 'codex') return raw;
+  if (backendId !== 'claude' || typeof raw !== 'string') return raw;
+  const slots = plan?.slotMap ?? {};
+  if (Object.hasOwn(slots, raw)) return slots[raw];
+  if ((plan?.allowed ?? []).some(option => option.actual === raw)) return raw;
+  const lower = raw.toLowerCase();
+  for (const slot of ['sonnet', 'opus', 'haiku']) {
+    if (lower.includes(slot) && typeof slots[slot] === 'string' && slots[slot]) return slots[slot];
+  }
+  return raw;
+}
 
 /** How pi takes the channel: its own provider's key login, a custom endpoint, or not at all. */
 function piRoute(channel, offers, auth) {

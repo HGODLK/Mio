@@ -4,6 +4,7 @@ import com.deskone.core.model.AgentBackend
 import com.deskone.core.model.ModelSource
 import com.deskone.core.model.ModelSourceRef
 import com.deskone.dsh.AgentModelChannel
+import com.deskone.dsh.AgentOption
 import com.deskone.state.ModelSourceCatalog
 import com.deskone.state.ProviderRecord
 import com.deskone.state.ProviderProtocol
@@ -116,5 +117,40 @@ class ModelSourceCatalogTest {
         assertEquals(official, ModelSourceRef.fromJson(official.toJson()))
         assertNull(ModelSourceRef.fromJson(JSONObject().put("kind", "provider")))
         assertNull(ModelSourceRef.fromJson(JSONObject().put("kind", "unknown")))
+    }
+
+    @Test fun Claude服务商最多只展示并映射四个可寻址槽位() {
+        val many = relay.copy(
+            id = "many", name = "多模型",
+            models = listOf("m1", "m2", "m3", "m4", "m5"),
+        )
+        val choices = ModelSourceCatalog.providerChoices(AgentBackend.CLAUDE_CODE, listOf(many), emptyList()).single()
+        assertEquals(listOf("m1", "m2", "m3", "m4"), choices.models.map { it.modelId })
+        assertEquals(listOf("default", "sonnet", "opus", "haiku"), choices.models.map { it.requestModelId })
+        // Codex 直接使用真实模型 ID，不受 Claude 四槽位限制。
+        val codex = ModelSourceCatalog.providerChoices(AgentBackend.CODEX, listOf(many), emptyList()).single()
+        assertEquals(listOf("m1", "m2", "m3", "m4", "m5"), codex.models.map { it.requestModelId })
+    }
+
+    @Test fun Claude槽位按渠道默认模型排序与主机保持一致() {
+        val channel = relay.copy(
+            id = "ordered", name = "默认不在首位",
+            models = listOf("m1", "m2", "m3"), modelSlots = mapOf("default" to "m3"),
+        )
+        val choice = ModelSourceCatalog.providerChoices(AgentBackend.CLAUDE_CODE, listOf(channel), emptyList()).single()
+        assertEquals(listOf("m3", "m1", "m2"), choice.models.map { it.modelId })
+        assertEquals(listOf("default", "sonnet", "opus"), choice.models.map { it.requestModelId })
+    }
+
+    @Test fun 服务商展示模型优先使用主机按来源裁剪后的真实模型ID() {
+        val options = listOf(
+            AgentOption("default", "deepseek-v4.1-flash-1214"),
+            AgentOption("sonnet", "gpt-6.1-sol"),
+        )
+        assertEquals("gpt-6.1-sol", ModelSourceCatalog.displayModelId(AgentBackend.CLAUDE_CODE, "gpt-6.1-sol", options, providerSource = true, channelModels = listOf("deepseek-v4.1-flash-1214", "gpt-6.1-sol")))
+        assertEquals("gpt-6.1-sol", ModelSourceCatalog.actualModelOf(options, "sonnet"))
+        assertEquals("sonnet", ModelSourceCatalog.actualModelOf(options, "sonnet")?.let { actual -> options.first { it.label == actual }.id })
+        // 官方登录/旧会话仍保留 Claude 槽位回退显示。
+        assertEquals("real-claude", ModelSourceCatalog.displayModelId(AgentBackend.CLAUDE_CODE, "sonnet", emptyList(), providerSource = false, channelModels = listOf("real-claude")))
     }
 }

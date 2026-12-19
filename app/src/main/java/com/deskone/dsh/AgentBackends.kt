@@ -449,6 +449,8 @@ data class AgentModelChannel(
     val name: String,
     val endpoints: Map<String, String> = emptyMap(),
     val models: List<String> = emptyList(),
+    /** 渠道的模型槽位映射；服务商默认模型以 modelSlots.default 为准。 */
+    val modelSlots: Map<String, String> = emptyMap(),
     val keyTail: String? = null,
     val uses: List<String> = emptyList(),
     val transport: String = "gateway",
@@ -477,6 +479,9 @@ data class AgentModelChannel(
                 name = json.str("name") ?: json.str("id").orEmpty(),
                 endpoints = endpoints,
                 models = json.strList("models"),
+                modelSlots = LinkedHashMap<String, String>().also { slots ->
+                    json.obj("modelSlots")?.let { obj -> obj.keys().forEach { key -> obj.str(key)?.let { slots[key] = it } } }
+                },
                 keyTail = json.str("keyTail"),
                 uses = uses.distinct(),
                 transport = json.str("transport") ?: "gateway",

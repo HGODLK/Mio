@@ -18,8 +18,9 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { AgentError } from './errors.js';
 
 export const API_KEY_BACKENDS = new Set(['claude', 'codex', 'acp:agy']);
-// Claude Code picks its model from these; a channel's modelSlots maps each tier
-// individually, falling back to modelSlots.default or the channel's first model.
+// DeskOne：Claude 渠道可寻址的槽位顺序，与 hub 的来源模型计划共用。
+export const CLAUDE_SLOT_ORDER = ['default', 'sonnet', 'opus', 'haiku'];
+// Claude Code picks its model from these; DeskOne 按排序后的渠道模型生成 canonical 槽位。
 const CLAUDE_SLOT_ENV = [
   ['default', 'ANTHROPIC_MODEL'],
   ['opus', 'ANTHROPIC_DEFAULT_OPUS_MODEL'],
@@ -446,16 +447,39 @@ export function saveApiKey(module, backend, dir, raw, debug) {
   return putApiKey(module, backend, dir, { id: module.channelProfileSlug(name), name, key, url, model: text(raw?.model, 256) }, debug);
 }
 
-function claudeEnvOf({ model, modelSlots, headers, extraEnv, gateway }) {
+/** DeskOne：渠道模型去空去重；modelSlots.default 在列表内时提到最前。 */
+export function orderedChannelModels(models, modelSlots) {
+  const ids = [];
+  for (const raw of Array.isArray(models) ? models : []) {
+    const id = typeof raw === 'string' ? raw.trim() : '';
+    if (id && !ids.includes(id)) ids.push(id);
+  }
+  const preferred = typeof modelSlots?.default === 'string' ? modelSlots.default.trim() : '';
+  if (preferred && ids.includes(preferred) && ids[0] !== preferred) {
+    ids.splice(ids.indexOf(preferred), 1);
+    ids.unshift(preferred);
+  }
+  return ids;
+}
+
+/** DeskOne：前四个模型生成 canonical 槽位映射；缺少的槽位回退到第一个模型。 */
+export function claudeSlotsOf(ids) {
+  const list = Array.isArray(ids) ? ids.filter(id => typeof id === 'string' && id) : [];
+  if (list.length === 0) return {};
+  return Object.fromEntries(CLAUDE_SLOT_ORDER.map((slot, index) => [slot, list[index] ?? list[0]]));
+}
+
+function claudeEnvOf({ slots, modelSlots, headers, extraEnv, gateway }) {
   const env = {};
   if (isObject(extraEnv)) {
     for (const [k, v] of Object.entries(extraEnv)) {
       if (VALID_ENV_KEY.test(k) && typeof v === 'string') env[k] = v;
     }
   }
-  const fallback = modelSlots?.default || model;
+  const primary = slots.default;
   for (const [slot, envKey] of CLAUDE_SLOT_ENV) {
-    const value = modelSlots?.[slot] || fallback;
+    // DeskOne：四个 canonical 槽位按位置取值；其余槽位保留显式配置，未配置回退首个模型。
+    const value = Object.hasOwn(slots, slot) ? slots[slot] : (modelSlots?.[slot] || primary);
     if (value) env[envKey] = value;
   }
   if (!gateway && isObject(headers) && Object.keys(headers).length > 0) {
@@ -481,6 +505,14 @@ function codexModelsOf({ model, models, modelSlots }) {
   return ordered.length > 0 ? Object.fromEntries(ordered.map(each => [each, each])) : undefined;
 }
 
+/** DeskOne：Claude 渠道行的 models 映射，供 vendor modelTruth 精确还原实际模型。 */
+function claudeModelsOf(slots) {
+  const map = {};
+  for (const actual of Object.values(slots)) map[actual] = actual;
+  for (const slot of CLAUDE_SLOT_ORDER) if (slots[slot]) map[slot] = slots[slot];
+  return Object.keys(map).length > 0 ? map : undefined;
+}
+
 /**
  * DeskOne：构造原生 Claude/Codex 的渠道行，不写全局后端目录。
  * 会话级来源隔离用独立 dataDir 承载同一份行数据，避免改写正在运行会话的路由。
@@ -488,9 +520,22 @@ function codexModelsOf({ model, models, modelSlots }) {
 export function buildNativeChannelRow(module, backend, { id, name, url, model, models, modelSlots, headers, extraEnv, gateway = false }, tokenRef) {
   if (backend === 'acp:agy') return { id, name, tokenRef };
   if (backend === 'claude') {
-    const env = claudeEnvOf({ model, modelSlots, headers, extraEnv, gateway });
+    // DeskOne：无论渠道协议是什么，都按排序后的渠道模型生成 canonical 槽位与 models 映射。
+    const ids = orderedChannelModels(models, modelSlots);
+    if (ids.length === 0) {
+      const fallback = (typeof modelSlots?.default === 'string' && modelSlots.default.trim())
+        || (typeof model === 'string' && model.trim());
+      if (fallback) ids.push(fallback);
+    }
+    const slots = claudeSlotsOf(ids);
+    const env = claudeEnvOf({ slots, modelSlots, headers, extraEnv, gateway });
+    const claudeModels = claudeModelsOf(slots);
     // The vendors document their base URLs without the trailing slash URL parsing adds to a bare host.
-    return { id, name, baseUrl: url.replace(/\/$/, ''), tokenRef, ...(env ? { env } : {}) };
+    return {
+      id, name, baseUrl: url.replace(/\/$/, ''), tokenRef,
+      ...(claudeModels ? { models: claudeModels } : {}),
+      ...(env ? { env } : {}),
+    };
   }
   const codexModels = codexModelsOf({ model, models, modelSlots });
   const env = codexEnvOf(extraEnv);

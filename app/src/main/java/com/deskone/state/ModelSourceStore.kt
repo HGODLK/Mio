@@ -7,6 +7,8 @@ import com.deskone.core.model.ModelSource
 import com.deskone.core.model.ModelSourceRef
 import com.deskone.core.model.NativeModelRouting
 import com.deskone.dsh.AgentModelChannel
+import com.deskone.dsh.AgentOption
+import com.deskone.core.model.ModelLabels
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -46,6 +48,17 @@ class ModelSourceStore(context: Context) {
         if (!ModelSourceCatalog.supportsSource(backend) || channelId.isBlank()) return
         prefs.edit { putString("provider_channel.${backend.wire}", channelId) }
         _channels.update { it + (backend.wire to channelId) }
+    }
+
+    /** 原子切换失败时恢复切换前的已保存来源与渠道；null 表示恢复为“未保存”，继续沿用有效默认。 */
+    fun restore(backend: AgentBackend, source: ModelSource?, channelId: String?) {
+        if (!ModelSourceCatalog.supportsSource(backend)) return
+        prefs.edit {
+            if (source == null) remove("model_source.${backend.wire}") else putString("model_source.${backend.wire}", source.name)
+            if (channelId == null) remove("provider_channel.${backend.wire}") else putString("provider_channel.${backend.wire}", channelId)
+        }
+        _sources.update { if (source == null) it - backend.wire else it + (backend.wire to source) }
+        _channels.update { if (channelId == null) it - backend.wire else it + (backend.wire to channelId) }
     }
 
     companion object {
@@ -99,7 +112,7 @@ object ModelSourceCatalog {
             if (!channel.hasKey || !isCompatible(backend, channel)) continue
             val configured = records[channel.id]
             val ids = if (channel.models.isNotEmpty()) channel.models else configured?.models?.map { it.id.trim() }.orEmpty()
-            val models = modelChoices(backend, ids)
+            val models = modelChoices(backend, ids, channel.modelSlots["default"])
             if (models.isEmpty()) continue
             seen += channel.id
             result += ProviderChoice(channel.id, configured?.name?.takeIf { it.isNotBlank() } ?: channel.name, models)
@@ -115,12 +128,18 @@ object ModelSourceCatalog {
         return result
     }
 
-    private fun modelChoices(backend: AgentBackend, rawIds: List<String>): List<ProviderModelChoice> {
-        val ids = rawIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-        return ids.map { modelId ->
-            val request = NativeModelRouting.sessionModelId(backend, modelId, ids)
-            ProviderModelChoice(modelId = modelId, requestModelId = request, displayName = modelId)
+    private fun modelChoices(backend: AgentBackend, rawIds: List<String>, defaultModel: String? = null): List<ProviderModelChoice> {
+        val raw = rawIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        // 与主机一致：渠道默认模型排第一，Claude 槽位按这个顺序映射到 default/sonnet/opus/haiku。
+        val preferred = defaultModel?.trim()
+        val ids = if (!preferred.isNullOrEmpty() && preferred in raw) listOf(preferred) + raw.filter { it != preferred } else raw
+        if (backend == AgentBackend.CLAUDE_CODE) {
+            // Claude Code 只能寻址 default/sonnet/opus/haiku 四个槽位；超出部分不展示，绝不静默回退到第一个模型。
+            return ids.take(NativeModelRouting.claudeSlots.size).mapIndexed { index, modelId ->
+                ProviderModelChoice(modelId = modelId, requestModelId = NativeModelRouting.claudeSlots[index], displayName = modelId)
+            }
         }
+        return ids.map { modelId -> ProviderModelChoice(modelId = modelId, requestModelId = modelId, displayName = modelId) }
     }
 
     fun candidatesFor(backend: AgentBackend, channels: List<AgentModelChannel>, providers: List<ProviderRecord>): List<ProviderChoice> =
@@ -159,5 +178,34 @@ object ModelSourceCatalog {
         if (source == ModelSource.OFFICIAL_LOGIN) return ModelSourceRef(ModelSource.OFFICIAL_LOGIN)
         val channel = effectiveChannel(backend, source, storedChannelId, channels, candidates) ?: return null
         return ModelSourceRef(ModelSource.PROVIDER, channel.id, channel.name)
+    }
+
+    /** 展示用的真实模型 ID：服务商会话优先用 host 按来源裁剪后的能力选项，不做大小写或后缀美化。 */
+    fun displayModelId(
+        backend: AgentBackend,
+        capsModel: String?,
+        options: List<AgentOption>,
+        providerSource: Boolean,
+        channelModels: List<String>,
+    ): String {
+        val raw = ModelLabels.extractModelId(capsModel.orEmpty())
+        if (raw.isBlank()) return ""
+        if (providerSource) {
+            options.firstOrNull { it.id == raw }?.let { option ->
+                val label = ModelLabels.extractModelId(option.label.orEmpty())
+                if (label.isNotBlank()) return label
+            }
+            return raw
+        }
+        if (backend == AgentBackend.CLAUDE_CODE && channelModels.isNotEmpty()) {
+            NativeModelRouting.claudeSlotMap(channelModels)[raw]?.let { return it }
+        }
+        return raw
+    }
+
+    /** 用户选中某个模型选项时，后端实际应生效的真实模型 ID。 */
+    fun actualModelOf(options: List<AgentOption>, requestId: String): String? {
+        val option = options.firstOrNull { it.id == requestId } ?: return null
+        return ModelLabels.extractModelId(option.label.orEmpty()).takeIf { it.isNotBlank() } ?: ModelLabels.extractModelId(option.id)
     }
 }
