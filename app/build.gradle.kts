@@ -1,6 +1,13 @@
+import java.util.Properties
+
 // DeskOne 自有运行时：独立 agent-host + Ubuntu/Node，不再读取上游子模块的构建产物。
 val runtimeOut = rootProject.file("runtime/out")
 val runtimeAbi = providers.gradleProperty("deskoneRuntimeAbi").orElse("arm64-v8a")
+// 正式签名材料只读仓库根目录的本机 keystore.properties（已忽略，不入库）；密钥库本身放在仓库外。
+val releaseKeystoreProps = Properties().also { props ->
+    val file = rootProject.file("keystore.properties")
+    if (file.isFile) file.reader(Charsets.UTF_8).use { props.load(it) }
+}
 
 plugins {
     id("com.android.application")
@@ -74,10 +81,24 @@ android {
         }
     }
 
+    signingConfigs {
+        if (releaseKeystoreProps.isNotEmpty()) {
+            create("release") {
+                storeFile = rootProject.file(releaseKeystoreProps.getProperty("storeFile"))
+                storePassword = releaseKeystoreProps.getProperty("storePassword")
+                keyAlias = releaseKeystoreProps.getProperty("keyAlias")
+                keyPassword = releaseKeystoreProps.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // 正式包开启 R8 混淆裁剪与无用资源收缩；缺少本机签名材料时只产出未签名包，绝不写入密钥。
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 }

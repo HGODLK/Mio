@@ -6,9 +6,10 @@ DeskOne 是 [ccch1mneyyy/dsh-go](https://github.com/ccch1mneyyy/dsh-go) 的二�
 
 ## 构建
 
-- Android：`.\gradlew.bat :app:assembleDebug`；单测 `.\gradlew.bat :app:testDebugUnitTest`。默认打包 `arm64-v8a`，MuMu 调试可加 `-PdeskoneRuntimeAbi=x86_64`。
+- Android：调试 `.\gradlew.bat :app:assembleDebug`，正式 `.\gradlew.bat :app:assembleRelease`（开启 R8 混淆裁剪与无用资源收缩）；单测 `.\gradlew.bat :app:testDebugUnitTest`。默认打包 `arm64-v8a`，MuMu 调试可加 `-PdeskoneRuntimeAbi=x86_64`。
+- 正式签名：在仓库根目录放本机 `keystore.properties`（已被 git 忽略，不入库；字段 `storeFile`、`storePassword`、`keyAlias`、`keyPassword`，密钥库本身放仓库外），缺失时只产出未签名包。R8 映射在 `app/build/outputs/mapping/release/`，崩溃堆栈用其中的 `mapping.txt` retrace。
 - 运行时：在 x86_64 Linux 上 `bash runtime/build-runtime.sh arm64-v8a`，详见 [runtime/README.md](runtime/README.md)。产物在 `runtime/out/<abi>/`，Gradle 直接打包；未生成产物时 App 仍可编译，启动后显示“运行时没起来”和原因。
-- `minSdk 26`、`targetSdk 37`、Kotlin/AGP 版本未动。APK 输出 `app/build/outputs/apk/debug/app-debug.apk`；导出按 `版本-吃喝代号` 命名（当前版本 `0.0.1-冰美式`）。
+- `minSdk 26`、`targetSdk 37`、Kotlin/AGP 版本未动。APK 输出 `app/build/outputs/apk/debug/app-debug.apk`（正式为 `app/build/outputs/apk/release/app-release.apk`）；导出按 `版本-吃喝代号` 命名（当前版本 `0.0.1-冰美式`）。
 
 ## 运行时
 
