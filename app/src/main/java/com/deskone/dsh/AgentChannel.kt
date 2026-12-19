@@ -240,6 +240,9 @@ class AgentChannel(private val client: DshClient, private val scope: CoroutineSc
         return (result.optJSONArray("sessions") ?: JSONArray()).objects().map(AgentSessionSummary::fromJson)
     }
 
+    suspend fun viewedImage(key: String, id: String): ByteArray =
+        client.connection.getBytes("/dsh-go/v1/agent-backends/image", mapOf("key" to key, "id" to id), timeoutMs = 8000)
+
     suspend fun capabilities(key: String): AgentSessionCapabilities =
         AgentSessionCapabilities.fromJson(request("capabilities", JSONObject().put("key", key)) ?: JSONObject())
 

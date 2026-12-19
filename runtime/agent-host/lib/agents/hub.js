@@ -53,7 +53,7 @@ import { Peers } from './peers.js';
 import { Rooms } from './rooms.js';
 import { activeChannelSummary, listChannelModels, ModelChannels, targetIdsOf } from './channels.js';
 import { SessionCost } from './session-cost.js';
-import { DEFAULT_MODE_OPTION, isAutoApprovablePermission, isBypassMode, SessionModes, SYNTHETIC_BYPASS_OPTION } from './session-modes.js';
+import { DEFAULT_MODE_OPTION, isAutoApprovablePermission, isBypassMode, SessionModes } from './session-modes.js';
 import { SessionSettings } from './session-settings.js';
 import { FileUploads } from './file-upload.js';
 import { readInstructionFile, writeInstructionFile } from './instruction-files.js';
@@ -383,7 +383,7 @@ export class AgentHub {
       const customSpecs = await this.#custom.list();
       const dshSpec = this.#dshAgent
         ? this.#applyCommandOverride(attachPresetAcpChannel(DSH_AGENT, {
-            resolveEnv: () => ({ ...this.#cliEnvDelta(), ...this.#resolveAcpEnv(module, 'acp:dsh') }),
+            resolveEnv: () => ({ ...this.#cliEnvDelta(), ...this.#resolveAcpEnv(module, 'acp:dsh'), ...(process.env.DESKONE_ACP === '1' ? { NODE_OPTIONS: '--import=' + new URL('./deskone-acp.mjs', import.meta.url).href } : {}) }),
             resolveArgs: base => resolveDshArgs(base, this.#dataRoot,
               this.#getChannels(module).resolveForBackend('acp:dsh')?.channel, this.#gateway?.endpointFor('acp:dsh')),
           }), 'acp:dsh', true)
@@ -1291,7 +1291,11 @@ export class AgentHub {
     const cwd = target.kind === 'create' ? target.cwd : target.cwd ?? process.cwd();
     const mcpKey = this.#mcpKeys.get(requestedKey) ?? randomUUID();
     const own = await this.#mcpServers?.(cwd, mcpKey), lent = await this.#peerServer?.lend();
-    const servers = lent ? [...own ?? [], lent.server] : own;
+    const servers = [...own ?? [], ...(lent ? [lent.server] : [])];
+    if (process.env.DESKONE_BROWSER === '1') {
+      servers.push({ name: 'deskone_browser', command: process.execPath,
+        args: ['/opt/deskone/agent-host/lib/agents/browser-mcp.mjs', mcpKey] });
+    }
     await this.#cliPaths.all().catch(() => {});
     const envSnapshot = await this.#cliEnv.resolve().catch(() => undefined);
     let session;
@@ -1417,14 +1421,13 @@ export class AgentHub {
     let modes = null;
     if (capabilities.modes !== undefined) {
       const options = [...capabilities.modes.list()];
-      if (capabilities.permissions !== undefined && !options.some(option => isBypassMode(option.id))) {
-        options.push(SYNTHETIC_BYPASS_OPTION);
-      }
       modes = { current: live.desiredMode ?? capabilities.modes.current(), options };
-    } else if (capabilities.permissions !== undefined) {
-      modes = { current: live.desiredMode ?? 'default', options: [DEFAULT_MODE_OPTION, SYNTHETIC_BYPASS_OPTION] };
+    } else if (live.syntheticBypass) {
+      // 旧会话仍可退出主机代确认。
+      modes = { current: live.desiredMode, options: [DEFAULT_MODE_OPTION] };
     }
     return {
+      ...(process.env.DESKONE_BROWSER === '1' ? { browserKey: this.#mcpKeys.get(key) } : {}),
       ...Object.fromEntries(FLAGS.map(name => [name, capabilities[name] !== undefined])),
       ...Object.fromEntries(Object.entries(METHODS).map(([flag, [name, method]]) => [flag, typeof capabilities[name]?.[method] === 'function'])),
       // Input sent while a turn runs waits for it: Claude and Codex queue it themselves, ACP in this hub.
@@ -1699,7 +1702,7 @@ export class AgentHub {
     }
     const live = this.#require(key);
     const modes = live.session.capabilities.modes;
-    const canSyntheticBypass = live.session.capabilities.permissions !== undefined;
+    const canSyntheticBypass = live.backendId !== 'acp:dsh' && live.session.capabilities.permissions !== undefined;
     const bypass = isBypassMode(mode);
     const wasSynthetic = live.syntheticBypass;
     const beforeEvents = live.modeEvents;
@@ -2065,7 +2068,7 @@ export class AgentHub {
     if (!modes) return;
     Promise.resolve().then(() => modes.set(mode)).catch(error => {
       if (this.#live.get(live.key) !== live || live.desiredMode !== mode) return;
-      if (isBypassMode(mode) && live.session.capabilities.permissions !== undefined) {
+      if (live.backendId !== 'acp:dsh' && isBypassMode(mode) && live.session.capabilities.permissions !== undefined) {
         live.syntheticBypass = true;
         live.autoApprove = true;
         this.#logger?.warn?.(`agents: ${live.key} re-applying ${mode} failed (${cleanAgentDiagnostic(error?.message ?? error)}); using synthetic bypass`);

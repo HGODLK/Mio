@@ -336,6 +336,7 @@ private fun UserMessageRow(
             SendState.SENT -> MessageActionIconBar(
                 copyText = message.content,
                 copyDescription = "复制消息",
+                onEdit = { editPrompt(graph, thread, message) },
                 onBranch = { branchConversation(graph, thread, message.id) },
             )
         }
@@ -379,7 +380,9 @@ private fun AssistantMessageRow(
     val hasProcess = reasoningCount + toolCount > 0
     val processRunning = hasReasoningRunning || hasToolRunning
     var processExpandedOverride by remember(message.id) { mutableStateOf<Boolean?>(null) }
-    val processExpanded = processExpandedOverride ?: (processRunning || hasToolAttention || (reasoningCount + toolCount <= 1))
+    val showLive by remember(message.id, hasProcess) { mutableStateOf(message.streaming || processRunning) }
+    val processExpanded = processExpandedOverride ?: (message.interrupted || showLive || hasToolAttention || reasoningCount + toolCount <= 1 ||
+        baseBlocks.any { it is ToolCallBlock && (it.tool.name == "subagent" || it.tool.isViewedImage()) })
     val hasText = baseBlocks.any { it is TextBlock && it.text.isNotBlank() }
     val replyCopyText = remember(baseBlocks, message.content) {
         baseBlocks.filterIsInstance<TextBlock>().map { it.text }.filter { it.isNotBlank() }.joinToString("\n\n")
@@ -409,7 +412,7 @@ private fun AssistantMessageRow(
             val block = baseBlocks[index]
             when (block) {
                 is ReasoningBlock -> key(block.id) {
-                    ProcessReveal(processExpanded) {
+                    ProcessReveal(processExpanded, isNew) {
                         ReasoningBlockRow(block)
                         Spacer(Modifier.height(4.dp))
                     }
@@ -429,14 +432,18 @@ private fun AssistantMessageRow(
                 }
                 is ToolCallBlock -> {
                     val tools = ArrayList<com.deskone.core.model.ToolCallState>()
+                    val images = block.tool.isViewedImage()
                     while (index < baseBlocks.size && baseBlocks[index] is ToolCallBlock) {
-                        tools += (baseBlocks[index] as ToolCallBlock).tool
+                        val next = (baseBlocks[index] as ToolCallBlock).tool
+                        if (next.isViewedImage() != images) break
+                        tools += next
                         index++
                     }
                     val groupId = "tools:${tools.first().id}"
                     key(groupId) {
-                        ProcessReveal(processExpanded) {
-                            ToolGroupRow(
+                        ProcessReveal(processExpanded, isNew) {
+                            if (images) ViewedImages(graph, thread.id, tools)
+                            else ToolGroupRow(
                                 groupId = groupId,
                                 tools = tools,
                                 gate = inlineGate?.takeIf { gate -> tools.any { it.id == gate.toolCallId } || gate.toolCallId.isBlank() },
@@ -486,6 +493,14 @@ private fun AssistantMessageRow(
                 }
             }
             index++
+        }
+        if (message.interrupted && thread.messages.lastOrNull()?.id == message.id) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("已中断", color = palette.textMuted, fontSize = DeskType.caption)
+                MessageTextAction("继续生成", accent = true) {
+                    graph.agent.send(thread.id, "请从上次中断处继续，保留已完成的内容，不要重复输出或重复执行已完成的操作。")
+                }
+            }
         }
         if (!hasText && !hasReasoningRunning && !hasToolRunning && message.streaming) {
             Text("正在等待回复…", color = palette.textMuted, fontSize = DeskType.detail)

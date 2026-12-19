@@ -126,6 +126,7 @@ private fun LoadingScreen(error: String?, onRetry: () -> Unit) {
 
 @Composable
 private fun DeskOneReady(graph: AppGraph, lightTheme: Boolean) {
+    com.deskone.ui.browser.BrowserRequestListener(graph)
     val palette = LocalDeskPalette.current
     val view = LocalView.current
     val shell by graph.shell.state.collectAsStateWithLifecycle()

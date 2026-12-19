@@ -168,4 +168,21 @@ class AgentTranscriptTest {
         assertEquals(1, tool.diff?.deleted)
         assertEquals("编辑文件", DshToolPresenter.describe(tool.name, tool.argumentsJson).verb)
     }
+    @Test fun interruptedProcessSurvivesNextTurnWithReusedAttempt() {
+        val transcript = AgentTranscript()
+        fun delta(kind: String, text: String) = JSONObject().put("type", "assistant.delta").put("attemptId", "same")
+            .put("delta", JSONObject().put("kind", kind).put("text", text))
+        transcript.reset(listOf(turnStart(), user(1, "先检查"), call(2, "a", "bash", JSONObject()),
+            result(3, "a", "done"), delta("reasoning", "检查中"), delta("text", "部分回答")))
+        assertEquals("检查中", transcript.messages().last().thinking)
+        transcript.apply(listOf(JSONObject().put("type", "assistant.attempt.end").put("attemptId", "same")
+            .put("outcome", "cancelled"), turnEnd("interrupted"), turnStart(2), user(4, "继续", "c2"), delta("text", "后续回答")))
+        val messages = transcript.messages()
+        assertEquals(4, messages.size)
+        assertTrue(messages[1].interrupted)
+        assertEquals(1, messages[1].toolCalls.size)
+        assertEquals("检查中", messages[1].thinking)
+        assertEquals("部分回答", messages[1].content)
+        assertEquals("后续回答", messages.last().content)
+    }
 }

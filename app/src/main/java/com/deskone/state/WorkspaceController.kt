@@ -346,19 +346,20 @@ class WorkspaceController(
 
     // ── 文件管理操作：真实读写，所有路径经过 safeFile 越界检查 ───────────────────
 
-    fun createFile(relativePath: String, openAfter: Boolean = true) = mutate("已新建文件 $relativePath") { project ->
-        val target = repository.safeFile(project, relativePath)
-        require(!target.exists()) { "目标已存在" }
-        require(target.parentFile?.mkdirs() != false || target.parentFile?.isDirectory == true) { "无法创建父目录" }
-        target.writeText("")
-        if (openAfter) relativePath else null
-    }
-
-    fun createFolder(relativePath: String) = mutate("已新建文件夹 $relativePath") { project ->
-        val target = repository.safeFile(project, relativePath)
-        require(!target.exists()) { "目标已存在" }
-        require(target.mkdirs() || target.isDirectory) { "无法创建文件夹" }
-        null
+    suspend fun createEntry(path: String, folder: Boolean) {
+        val project = currentProject ?: error("工作区尚未就绪")
+        val generation = projectGeneration
+        withContext(Dispatchers.IO) {
+            val target = repository.safeFile(project, path)
+            require(!target.exists()) { "同名文件或文件夹已存在" }
+            val parent = target.parentFile ?: error("父目录不存在")
+            check(parent.isDirectory || parent.mkdirs()) { "无法创建父目录" }
+            check(if (folder) target.mkdir() else target.createNewFile()) { "无法创建，请检查名称和目录权限" }
+        }
+        if (generation != projectGeneration) return
+        if (!folder) openFile(path)
+        refresh()
+        _state.update { it.copy(statusMessage = "已新建 $path") }
     }
 
     fun renameEntry(from: String, to: String) = mutate("已重命名为 $to") { project ->
@@ -366,6 +367,7 @@ class WorkspaceController(
         val target = repository.safeFile(project, to)
         require(source.exists()) { "源文件不存在" }
         require(!target.exists()) { "目标已存在" }
+        require(!target.toPath().startsWith(source.toPath())) { "不能移动到自身目录" }
         target.parentFile?.mkdirs()
         runCatching { Files.move(source.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE) }
             .getOrElse { Files.move(source.toPath(), target.toPath()) }
@@ -376,6 +378,7 @@ class WorkspaceController(
         val target = repository.safeFile(project, to)
         require(source.exists()) { "源文件不存在" }
         require(!target.exists()) { "目标已存在" }
+        require(!target.toPath().startsWith(source.toPath())) { "不能复制到自身目录" }
         copyRecursively(source, target)
         Unit
     }

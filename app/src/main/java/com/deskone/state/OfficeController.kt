@@ -87,6 +87,7 @@ class OfficeController(
     }
 
     fun selectFile(path: String) {
+        if (path.substringAfterLast('.', "").lowercase() !in OFFICE_EXTENSIONS) return
         val project = currentProject ?: return
         val projectId = project.id
         val generation = ++documentGeneration
@@ -214,8 +215,8 @@ class OfficeController(
 
     private companion object {
         val OFFICE_EXTENSIONS = setOf(
-            "md", "markdown", "txt", "log", "csv", "tsv", "xlsx", "docx", "pptx", "pdf",
-            "doc", "xls", "ppt", "png", "jpg", "jpeg", "webp", "gif", "bmp", "json", "xml", "kt", "py", "js", "ts",
+            "md", "markdown", "txt", "csv", "tsv", "xlsx", "docx", "pptx", "pdf",
+            "doc", "xls", "ppt",
         )
     }
 }

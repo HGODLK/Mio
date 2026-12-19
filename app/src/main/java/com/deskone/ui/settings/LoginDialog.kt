@@ -68,10 +68,10 @@ internal fun LoginDialog(graph: AppGraph) {
     val state = current.state
     val terminal = state in setOf("completed", "failed", "timed-out", "cancelled", "error") || !current.error.isNullOrBlank()
     val isCodex = current.backend == "codex"
-    val progress = remember(current.eventIdOrBackendKey()) { Animatable(0f) }
+    val progress = remember(current.backend) { Animatable(0f) }
     val scope = rememberCoroutineScope()
     var closing by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { progress.animateTo(1f, com.deskone.motion.deskTween(220)) }
+    LaunchedEffect(progress) { progress.animateTo(1f, com.deskone.motion.deskTween(220)) }
     val requestClose: () -> Unit = {
         if (!closing && !busy) {
             closing = true
@@ -84,8 +84,18 @@ internal fun LoginDialog(graph: AppGraph) {
     val canSubmitCode = !isCodex && current.loginId != null && (current.input == "code" || state == "waiting") && current.url != null
     fun openBrowser() {
         val url = current.url?.takeIf { it.isNotBlank() } ?: return
-        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-            .onFailure { localStatus = "无法打开系统浏览器：${it.message}" }
+        val uri = Uri.parse(url.trim())
+        if (uri.scheme != "https" || uri.host.isNullOrBlank() || uri.userInfo != null) {
+            localStatus = "登录链接无效，请取消后重试"
+            return
+        }
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.onFailure { localStatus = "无法打开系统浏览器，请复制链接后手动打开" }
+    }
+    LaunchedEffect(current.backend, current.loginId, current.url, terminal) {
+        if (!terminal && graph.agent.claimLoginLink(current)) openBrowser()
     }
 
     Dialog(onDismissRequest = requestClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -129,8 +139,11 @@ internal fun LoginDialog(graph: AppGraph) {
                         if (current.url != null) SettingsChoice("打开网页", true, { openBrowser() }, Modifier.fillMaxWidth())
                     }
                 }
-                current.url?.takeIf { it.isNotBlank() && (isCodex && current.code != null || elseBranchNeedsUrl(current)) }?.let {
-                    Text(it, color = palette.textMuted, fontSize = DeskType.caption, fontFamily = MonoFamily)
+                current.url?.takeIf { !terminal && it.startsWith("https://") }?.let { link ->
+                    SettingsChoice("复制登录链接", false, {
+                        clipboard.setText(AnnotatedString(link))
+                        localStatus = "已复制登录链接"
+                    })
                 }
                 current.message?.takeIf { it.isNotBlank() && terminal }?.let { Text(it, color = palette.textMuted, fontSize = DeskType.caption) }
                 localStatus?.let { Text(it, color = palette.textMuted, fontSize = DeskType.caption) }
@@ -139,16 +152,10 @@ internal fun LoginDialog(graph: AppGraph) {
                     if (!terminal && current.loginId != null) {
                         SettingsChoice("取消登录", false, { graph.agent.cancelLogin(current.backend, current.loginId.orEmpty()) }, Modifier.weight(1f), enabled = !busy)
                     }
-                    SettingsChoice(if (terminal) "关闭" else "稍后处理", terminal, requestClose, Modifier.weight(1f))
+                    SettingsChoice(if (terminal) "关闭" else "关闭弹窗", terminal, requestClose, Modifier.weight(1f))
                 }
             }
         }
         }
     }
 }
-
-private fun com.deskone.dsh.AgentBackendAuthView.eventIdOrBackendKey(): String = "$backend:${loginId ?: state}"
-
-/** 非 Codex 的粘贴码流程已显示大按钮，URL 文本只用于没有可提交输入的状态。 */
-private fun elseBranchNeedsUrl(view: com.deskone.dsh.AgentBackendAuthView): Boolean =
-    view.backend != "codex" && !(view.loginId != null && (view.input == "code" || view.state == "waiting") && view.url != null)

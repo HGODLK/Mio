@@ -77,6 +77,7 @@ fun BrowserTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
         if (!addressFocused) address = active?.url.orEmpty()
     }
 
+    val viewportSize = rememberViewport()
     Column(modifier.background(palette.base)) {
         Row(
             modifier = Modifier.fillMaxWidth().height(34.dp).background(palette.low).horizontalScroll(rememberScrollState()).padding(horizontal = 5.dp),
@@ -126,6 +127,7 @@ fun BrowserTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
         ) {
             DeskIconButton(Icons.Rounded.ArrowBack, "后退", { graph.browser.back() }, enabled = state.canGoBack, size = 30.dp)
             DeskIconButton(Icons.Rounded.ArrowForward, "前进", { graph.browser.forward() }, enabled = state.canGoForward, size = 30.dp)
+            ViewportButton(viewportSize)
             DeskIconButton(Icons.Rounded.Refresh, "刷新", { graph.browser.reload() }, size = 30.dp)
             Box(
                 modifier = Modifier
@@ -169,9 +171,11 @@ fun BrowserTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
         } else {
             DeskDivider()
         }
+        PilotBar(graph)
         val bgArgb = palette.base.toArgb()
         val isBlank = active?.url.isNullOrBlank() || active?.url == "about:blank"
         Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().background(palette.base)) {
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             AndroidView(
                 factory = {
                     val view = graph.browser.requireWebView()
@@ -179,10 +183,11 @@ fun BrowserTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
                     view.setBackgroundColor(bgArgb)
                     view
                 },
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.viewport(viewportSize.value, constraints),
                 update = { view -> view.setBackgroundColor(bgArgb) },
                 onRelease = {},
             )
+            }
             if (isBlank && state.loadState != BrowserLoadState.ERROR) {
                 Box(Modifier.fillMaxSize().background(palette.base)) {
                     EmptyHint("在上方输入网址开始浏览", Modifier.fillMaxSize())

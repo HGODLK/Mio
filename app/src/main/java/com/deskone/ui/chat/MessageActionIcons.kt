@@ -22,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.ui.unit.dp
 import com.deskone.theme.LocalDeskPalette
 import kotlinx.coroutines.delay
@@ -32,6 +33,7 @@ internal fun MessageActionIconBar(
     copyText: String,
     copyDescription: String,
     onBranch: () -> Unit,
+    onEdit: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     if (copyText.isBlank()) return
@@ -66,6 +68,7 @@ internal fun MessageActionIconBar(
                 modifier = Modifier.size(15.dp),
             )
         }
+        if (onEdit != null) DeskIconButton(Icons.Rounded.Edit, "编辑并从这里重新开始", onEdit, size = 28.dp, iconSize = 16.dp)
         DeskIconButton(Icons.Rounded.CallSplit, "从这里分叉为新草稿", onBranch, size = 28.dp, iconSize = 16.dp)
     }
 }

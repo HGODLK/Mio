@@ -140,6 +140,13 @@ fun ToolGroupRow(
     onDeny: (String) -> Unit,
 ) {
     if (tools.isEmpty()) return
+    if (tools.size > 1 && tools.any { it.name == "subagent" }) {
+        tools.forEachIndexed { index, tool ->
+            ToolRow(tool, gate?.takeIf { it.toolCallId == tool.id || (index == 0 && it.toolCallId.isBlank()) },
+                projectName, onOpenFile, onApprove, onDeny)
+        }
+        return
+    }
     if (tools.size == 1) {
         val tool = tools.first()
         ToolRow(tool, gate?.takeIf { it.toolCallId == tool.id || it.toolCallId.isBlank() }, projectName, onOpenFile, onApprove, onDeny)
@@ -149,7 +156,7 @@ fun ToolGroupRow(
     val running = tools.any { it.status == ToolCallStatus.RUNNING || it.status == ToolCallStatus.WAITING_APPROVAL }
     val failed = tools.any { it.status == ToolCallStatus.FAILED }
     var userExpanded by remember(groupId) { mutableStateOf<Boolean?>(null) }
-    val expanded = userExpanded ?: (running || failed)
+    val expanded = userExpanded ?: (gate != null || failed)
     val totalMs = tools.sumOf { it.durationMs }
     Column(Modifier.fillMaxWidth()) {
         ActivityLine(
@@ -192,12 +199,19 @@ private fun ToolRow(
     onDeny: (String) -> Unit,
 ) {
     val palette = LocalDeskPalette.current
+    if (tool.name == "subagent") {
+        DelegateCard(tool) { ToolTrailing(tool) }
+        if (gate != null && gate.status == GateStatus.PENDING) {
+            SafetyGateCard(gate, onApprove = { onApprove(gate.id) }, onDeny = { onDeny(gate.id) })
+        }
+        return
+    }
     val kind = remember(tool.name) { toolKind(tool.name) }
     val presentation = remember(tool.name, tool.argumentsJson) { DshToolPresenter.describe(tool.name, tool.argumentsJson) }
     val command = remember(tool.argumentsJson, kind) { toolCommand(tool) }
     val targetPath = remember(tool.argumentsJson, tool.targetPath) { toolTargetPath(tool) }
     val running = tool.status == ToolCallStatus.RUNNING
-    val defaultExpanded = running || tool.status == ToolCallStatus.WAITING_APPROVAL || tool.status == ToolCallStatus.FAILED
+    val defaultExpanded = tool.status == ToolCallStatus.WAITING_APPROVAL
     var userExpanded by remember(tool.id) { mutableStateOf<Boolean?>(null) }
     val expanded = userExpanded ?: defaultExpanded
     val hasDetail = tool.result.isNotBlank() || command.isNotBlank() || tool.diff != null || tool.summary.isNotBlank() || presentation.summary.isNotBlank()

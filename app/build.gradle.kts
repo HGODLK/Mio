@@ -7,6 +7,13 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val deskOneHostFiles = tasks.register<Sync>("deskOneHostFiles") {
+    from(rootProject.file("runtime/agent-host/lib/agents")) {
+        include("hub.js", "browser-mcp.mjs", "acp-env.js", "deskone-acp.mjs")
+    }
+    into(layout.buildDirectory.dir("generated/deskoneHost"))
+}
+
 android {
     namespace = "com.deskone"
     compileSdk = 37
@@ -27,6 +34,7 @@ android {
     sourceSets {
         getByName("main") {
             val abi = runtimeAbi.get()
+            assets.srcDir(layout.buildDirectory.dir("generated/deskoneHost").get().asFile)
             assets.srcDir(File(runtimeOut, "$abi/assets"))
             jniLibs.srcDir(File(runtimeOut, "$abi/jniLibs"))
         }
@@ -98,3 +106,5 @@ dependencies {
     // 仅 JVM 单测提供 XmlPullParser 实现；Android 运行时使用系统自带实现。
     testImplementation("net.sf.kxml:kxml2:2.3.0")
 }
+
+tasks.named("preBuild") { dependsOn(deskOneHostFiles) }

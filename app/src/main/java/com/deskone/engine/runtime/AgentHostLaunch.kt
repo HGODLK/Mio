@@ -45,6 +45,7 @@ object AgentHostLaunch {
         manifest: RuntimeManifest,
         extraEnv: Map<String, String> = emptyMap(),
         guestArgv: List<String> = manifest.launchArgv,
+        hostModules: List<File> = emptyList(),
     ): List<String> {
         require(guestArgv.isNotEmpty()) { "runtime manifest has no launch.argv" }
         val root = rootfs.canonicalPath
@@ -52,6 +53,9 @@ object AgentHostLaunch {
         val argv = ArrayList<String>()
         argv += "$nativeLibDir/libproot.so"
         argv += listOf("--kill-on-exit", "--link2symlink", "--sysvipc", "-L", "-0", "--rootfs=$root", "--cwd=/root")
+        hostModules.forEach { file ->
+            argv += listOf("-b", file.absolutePath + ":/opt/deskone/agent-host/lib/agents/" + file.name)
+        }
         argv += listOf("-b", "/dev")
         argv += listOf("-b", "/dev/urandom:/dev/random")
         argv += listOf("-b", "/proc")

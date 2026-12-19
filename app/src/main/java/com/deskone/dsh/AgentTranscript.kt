@@ -61,6 +61,9 @@ internal object AgentToolNormalizer {
                 if (newText != null) put("new_string", newText)
             }
 
+        if (view?.str("card") == "subagent" && name !in setOf("Agent", "Task", "collab_agent", "spawn_agent", "subagent")) {
+            return normalize("subagent", argsJson, view)
+        }
         val own = listOf(name, title.orEmpty()).firstOrNull { it.startsWith("mcp__peers__") }
         if (own != null) {
             val tool = own.removePrefix("mcp__peers__")
@@ -103,14 +106,11 @@ internal object AgentToolNormalizer {
                 args.str("prompt")?.let { put("prompt", it) }
             })
             "WebSearch", "web_search" -> to("web_search", JSONObject().put("query", first("query") ?: title ?: ""))
-            "Agent", "Task" -> to("subagent", JSONObject().apply {
-                put("description", first("description", "nickname") ?: title ?: "")
-                first("prompt", "message")?.let { put("prompt", it) }
-            })
-            "collab_agent" -> to("subagent", JSONObject().apply {
-                if (title != null) put("description", title)
-                first("prompt", "message")?.let { put("prompt", it) }
-            })
+            "Agent", "Task", "collab_agent", "spawn_agent", "subagent", "delegate_task" ->
+                to("subagent", JSONObject(args.toString()).apply {
+                    put("description", first("description", "nickname", "name") ?: title ?: "")
+                    first("prompt", "message")?.let { put("prompt", it) }
+                })
             "update_steps" -> AgentToolNormalized("", "{}", hidden = true)
             "TodoWrite" -> to("todo_write", JSONObject().apply {
                 args.opt("todos")?.let { if (it != JSONObject.NULL) put("todos", it) }
@@ -171,6 +171,7 @@ internal object AgentToolNormalizer {
         val hasCommand = args.str("command") != null || args.str("cmd") != null
         val path = args.str("file_path") ?: args.str("path")
         if (hasCommand) return "bash"
+        if (args.has("subagent_type") || args.has("agent_type") && args.has("message")) return "subagent"
         if (path != null) {
             return when {
                 args.has("old_string") || args.has("old_text") || args.has("new_string") || args.has("new_text") -> "edit"
@@ -274,6 +275,7 @@ private sealed class AgentRow {
         var argumentsJson: String = "{}"
         var status: AgentToolStatus = AgentToolStatus.RUNNING
         var resultText: String = ""
+        var imageIds: List<String> = emptyList()
         var outputTruncated: Boolean = false
         var diff: FileDiff? = null
         var targetPath: String? = null
@@ -301,6 +303,7 @@ class AgentTranscript {
     private val rows = LinkedHashMap<String, AgentRow>()
     private val attemptRow = HashMap<String, String>()
     private val toolRow = HashMap<String, String>()
+    private val delegates = HashMap<String, AgentRow.Tool>()
     private val tools = HashMap<String, AgentRow.Tool>()
     private val approvals = LinkedHashMap<String, ApprovalRequest>()
     private val questions = LinkedHashMap<String, UserQuestionRequest>()
@@ -355,6 +358,7 @@ class AgentTranscript {
         attemptRow.clear()
         toolRow.clear()
         tools.clear()
+        delegates.clear()
         approvals.clear()
         questions.clear()
         noticeKeys.clear()
@@ -414,10 +418,15 @@ class AgentTranscript {
                 val key = attemptRow[attempt]
                 val row = key?.let { rows[it] as? AgentRow.Assistant }
                 if (row != null && event.str("outcome") != "committed" && row.streaming) {
-                    remove(key)
+                    if (event.str("outcome") in setOf("cancelled", "canceled", "aborted", "interrupted")) {
+                        row.streaming = false
+                        row.interrupted = true
+                        row.closeAll(timeOf(event))
+                    } else remove(key)
                     attemptRow.remove(attempt)
                 }
             }
+            "subagent.start", "subagent.progress", "subagent.end" -> delegate(event)
             "tool.call" -> toolCall(event)
             "tool.output" -> toolOutput(event)
             "tool.result" -> toolResult(event)
@@ -453,8 +462,7 @@ class AgentTranscript {
                 event.intOrNull("postTokens")?.let { contextUsed = it }
             }
             "commands.changed", "pending.changed", "usage", "agent.message", "goal.change", "rate-limit",
-            "task.start", "task.update", "task.output", "task.end", "tasks.snapshot",
-            "subagent.start", "subagent.progress", "subagent.end" -> Unit
+            "task.start", "task.update", "task.output", "task.end", "tasks.snapshot" -> Unit
             else -> if (type.isNotEmpty()) unknownEventTypes += type
         }
     }
@@ -511,6 +519,7 @@ class AgentTranscript {
             }
             row.closeAll(endTime)
         }
+        attemptRow.clear()
         val reason = event.optJSONObject("reason") ?: JSONObject()
         val kind = reason.str("kind") ?: "completed"
         val eventCost = event.optJSONObject("cost")
@@ -520,7 +529,7 @@ class AgentTranscript {
         }
         when (kind) {
             "error" -> notice("error", reason.str("message").orEmpty())
-            "interrupted", "aborted" -> notice("interrupted", "")
+            "interrupted", "aborted", "cancelled", "canceled" -> notice("interrupted", "")
             "blocked" -> notice("blocked", reason.str("detail").orEmpty())
             "other" -> notice("error", reason.str("label").orEmpty())
         }
@@ -548,7 +557,7 @@ class AgentTranscript {
 
     private fun draft(attempt: String): String {
         attemptRow[attempt]?.let { return it }
-        val key = "a:$attempt"
+        val key = "a:$attempt:$cursor"
         attemptRow[attempt] = key
         put(key, AgentRow.Assistant(++cursor, attempt, 0L))
         openTurn?.let { turns[it]?.hasContent = true }
@@ -658,6 +667,37 @@ class AgentTranscript {
         openTurn?.let { turns[it]?.hasContent = true }
     }
 
+    private fun delegate(event: JSONObject) {
+        val id = event.str("agentId") ?: return
+        val parent = event.str("parentCallId")
+        val at = timeOf(event)
+        val row = delegates[id] ?: parent?.let { tools[it] }?.takeIf {
+            val previous = runCatching { JSONObject(it.argumentsJson).str("agentId") }.getOrNull()
+            previous == null || previous == parent || previous == id
+        } ?: run {
+            val key = "delegate:$id"
+            AgentRow.Tool(positionOf(event), key, at).also { put(key, it) }
+        }
+        delegates[id] = row
+        row.name = "subagent"
+        val args = runCatching { JSONObject(row.argumentsJson) }.getOrDefault(JSONObject())
+        args.put("agentId", id)
+        for (field in listOf("kind", "model", "description", "lastTool", "background", "parentAgentId")) {
+            if (event.has(field) && !event.isNull(field) && event.optString(field).isNotBlank()) args.put(field, event.get(field))
+        }
+        event.str("summary")?.let { row.resultText = it.take(16000) }
+        if (event.str("type") == "subagent.end") {
+            row.endedAt = at
+            args.put("ended", true)
+            row.status = when (event.str("status")) {
+                "completed", "succeeded", "success" -> AgentToolStatus.SUCCEEDED
+                "cancelled", "canceled", "stopped" -> AgentToolStatus.INTERRUPTED
+                else -> AgentToolStatus.FAILED
+            }
+        }
+        row.argumentsJson = args.toString()
+    }
+
     private fun toolCall(event: JSONObject) {
         val callId = event.str("callId").orEmpty()
         val seq = positionOf(event)
@@ -705,6 +745,11 @@ class AgentTranscript {
         val callId = event.str("callId")
         val failed = event.optBoolean("isError", false)
         val row = callId?.let { tools[it] } ?: return
+        row.imageIds = event.optJSONArray("images")?.objects()?.mapNotNull { it.str("id") }.orEmpty()
+        if (row.name == "subagent" && !failed) {
+            val args = runCatching { JSONObject(row.argumentsJson) }.getOrNull()
+            if (args?.optBoolean("ended") == true || args?.optBoolean("background") == true && args.has("agentId")) return
+        }
         row.endedAt = timeOf(event)
         val raw = (if (failed) event.str("errorText") else event.str("text")) ?: event.str("text").orEmpty()
         val interrupted = failed && isInterrupted(raw)
@@ -845,7 +890,12 @@ class AgentTranscript {
             }
             if (row is AgentRow.Notice) {
                 flush()
+                if (row.kind == "interrupted" && out.lastOrNull()?.role == MessageRole.ASSISTANT) {
+                    out[out.lastIndex] = out.last().copy(interrupted = true, streaming = false)
+                    continue
+                }
                 out += ChatMessage(
+                    interrupted = row.kind == "interrupted",
                     id = "n${row.seq}",
                     role = MessageRole.ASSISTANT,
                     content = row.text,
@@ -921,6 +971,7 @@ class AgentTranscript {
                         summary = row.summary,
                         result = row.resultText,
                         resultTruncated = row.outputTruncated,
+                        imageIds = row.imageIds,
                         diff = row.diff,
                         targetPath = row.targetPath,
                         durationMs = row.endedAt?.let { end ->
@@ -954,6 +1005,8 @@ class AgentTranscript {
             toolCalls = tools,
             blocks = blocks,
             streaming = streaming && !ended,
+            interrupted = turn?.endKind in setOf("interrupted", "aborted", "cancelled", "canceled") ||
+                (turn?.endKind == null && (rowsInGroup.lastOrNull() as? AgentRow.Assistant)?.interrupted == true),
             error = error,
             modelId = modelId ?: model.orEmpty(),
             createdAt = turn?.startTime ?: 0L,

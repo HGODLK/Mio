@@ -45,6 +45,7 @@ internal object ConversationCodec {
         .put("updatedAt", thread.updatedAt)
         .put("backend", thread.backend.name)
         .put("remoteSessionId", thread.remoteSessionId)
+        .put("editContext", thread.editContext)
         .put("archived", thread.archived)
         .put("messages", JSONArray().apply { thread.messages.forEach { put(messageToJson(it)) } })
 
@@ -62,6 +63,7 @@ internal object ConversationCodec {
             updatedAt = json.optLong("updatedAt"),
             backend = runCatching { AgentBackend.valueOf(json.optString("backend")) }.getOrDefault(AgentBackend.DSH),
             remoteSessionId = json.optNullableString("remoteSessionId"),
+            editContext = json.optNullableString("editContext"),
             archived = json.optBoolean("archived", false),
         )
     }
@@ -73,6 +75,7 @@ internal object ConversationCodec {
         .put("thinking", message.thinking)
         .put("thinkingDurationMs", message.thinkingDurationMs)
         .put("streaming", message.streaming)
+        .put("interrupted", message.interrupted)
         .put("error", message.error ?: JSONObject.NULL)
         .put("modelId", message.modelId)
         .put("createdAt", message.createdAt)
@@ -111,6 +114,7 @@ internal object ConversationCodec {
             thinking = json.optString("thinking"),
             thinkingDurationMs = json.optLong("thinkingDurationMs"),
             streaming = false,
+            interrupted = json.optBoolean("interrupted"),
             toolCalls = tools,
             blocks = storedBlocks.orEmpty(),
             safetyGate = gate,
@@ -155,6 +159,7 @@ internal object ConversationCodec {
         .put("summary", tool.summary)
         .put("result", tool.result)
         .put("resultTruncated", tool.resultTruncated)
+        .put("imageIds", JSONArray(tool.imageIds))
         .put("targetPath", tool.targetPath)
         .put("durationMs", tool.durationMs)
         .put("startedAtMs", tool.startedAtMs)
@@ -169,6 +174,9 @@ internal object ConversationCodec {
         summary = json.optString("summary"),
         result = json.optString("result"),
         resultTruncated = json.optBoolean("resultTruncated", false),
+        imageIds = json.optJSONArray("imageIds")?.let { ids ->
+            List(ids.length()) { ids.optString(it) }.filter(String::isNotBlank)
+        }.orEmpty(),
         diff = json.optJSONObject("diff")?.let(::diffFromJson),
         targetPath = json.optNullableString("targetPath"),
         durationMs = json.optLong("durationMs"),

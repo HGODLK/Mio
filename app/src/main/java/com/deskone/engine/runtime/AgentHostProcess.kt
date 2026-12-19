@@ -46,7 +46,17 @@ class AgentHostProcess(
         val hostJson = AgentHostLaunch.hostJsonPath(rootfs)
         // 崩溃残留的 host.json 里也有凭据；启动前清掉，只信这一次主机写出的文件。
         hostJson.delete()
-        val argv = AgentHostLaunch.prootArgv(nativeLibDir, rootfs, tmp.absolutePath, manifest, extraEnv)
+        // 仅给本次主机进程挂载 APK 配套模块，升级时保留原有运行环境与已安装后端。
+        val modules = listOf("hub.js", "browser-mcp.mjs", "acp-env.js", "deskone-acp.mjs").map { name ->
+            File(tmp, name).also { file ->
+                context.assets.open(name).use { input -> file.outputStream().use { input.copyTo(it) } }
+            }
+        }
+        val argv = AgentHostLaunch.prootArgv(nativeLibDir, rootfs, tmp.absolutePath, manifest,
+            extraEnv + mapOf(
+                "DESKONE_BROWSER" to "1",
+                "DESKONE_ACP" to "1",
+            ), hostModules = modules)
         val builder = ProcessBuilder(argv).directory(context.filesDir)
         val env = builder.environment()
         env.clear()

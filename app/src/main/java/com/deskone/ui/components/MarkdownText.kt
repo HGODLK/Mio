@@ -271,8 +271,11 @@ private fun InlineRichText(
     val annotated = buildAnnotatedString {
         appendInlines(inlines, palette, linkStyles, listener)
     }
+    val codeLayout = remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
     Text(
         text = annotated,
+        modifier = Modifier.inlineCodeBackground(codeLayout, palette.high),
+        onTextLayout = { codeLayout.value = it },
         color = color,
         fontSize = fontSize.sp,
         lineHeight = lineHeight,
@@ -309,8 +312,10 @@ private fun AnnotatedString.Builder.appendInlines(
             is MdInline.Strike -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough, color = palette.textMuted)) {
                 appendInlines(inline.children, palette, linkStyles, listener)
             }
-            is MdInline.Code -> withStyle(SpanStyle(fontFamily = MonoFamily, color = palette.textEmph, background = palette.high)) {
+            is MdInline.Code -> withStyle(SpanStyle(fontFamily = MonoFamily, color = palette.textEmph)) {
+                pushStringAnnotation("desk-code", "")
                 append(inline.text)
+                pop()
             }
             is MdInline.Math -> withStyle(SpanStyle(color = palette.textEmph, fontStyle = FontStyle.Italic)) {
                 append(MathUnicode.format(inline.formula))

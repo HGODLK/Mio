@@ -80,6 +80,7 @@ import com.deskone.ui.settings.SettingsChoice
 import com.deskone.ui.settings.SettingsField
 import kotlin.math.abs
 import com.deskone.theme.DeskType
+import androidx.compose.runtime.key
 
 private enum class EditorMode { EDIT, DIFF }
 
@@ -88,9 +89,9 @@ fun CodeTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
     val palette = LocalDeskPalette.current
     val context = LocalContext.current
     val state by graph.workspace.state.collectAsState()
-    var op by remember { mutableStateOf<FileOp?>(null) }
+    var op by remember(state.projectId) { mutableStateOf<FileOp?>(null) }
     var opInput by remember { mutableStateOf("") }
-    var deleteTarget by remember { mutableStateOf<String?>(null) }
+    var deleteTarget by remember(state.projectId) { mutableStateOf<String?>(null) }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             val name = runCatching {
@@ -144,21 +145,12 @@ fun CodeTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
         DeskDivider()
         EditorTabStrip(graph, state)
         Row(Modifier.weight(1f).fillMaxWidth()) {
-            FileTreePane(
-                directories = state.directoryChildren,
-                treeVersion = state.treeVersion,
-                onLoadDirectory = graph.workspace::loadDirectory,
-                selectedPath = state.selectedPath,
-                onSelect = graph.workspace::openFile,
-                onCreateFile = { op = FileOp("新建文件", ""); opInput = "" },
-                onCreateFolder = { op = FileOp("新建文件夹", ""); opInput = "" },
-                onRename = { state.selectedPath?.let { op = FileOp("重命名", it.substringAfterLast('/')); opInput = it.substringAfterLast('/') } ?: graph.shell.showToast("先从文件树选择文件或文件夹") },
-                onCopy = { state.selectedPath?.let { val base = it.substringAfterLast('/'); op = FileOp("复制到（相对路径）", "$base.copy"); opInput = "$base.copy" } ?: graph.shell.showToast("先选择要复制的文件") },
-                onMove = { state.selectedPath?.let { op = FileOp("移动到（相对路径）", it); opInput = it } ?: graph.shell.showToast("先选择要移动的文件") },
-                onDelete = { state.selectedPath?.let { deleteTarget = it } ?: graph.shell.showToast("先选择要删除的文件") },
-                onImport = { importer.launch(arrayOf("*/*")) },
-                modifier = Modifier.width(186.dp).fillMaxHeight().background(palette.low),
-            )
+            key(state.projectId) {
+                Explorer(graph, state, onOperation = { operation, initial ->
+                    op = operation
+                    opInput = initial
+                }, onDelete = { deleteTarget = it }, onImport = { importer.launch(arrayOf("*/*")) })
+            }
             Box(Modifier.width(1.dp).fillMaxHeight().background(palette.subtle))
             EditorPane(
                 graph = graph,
@@ -167,6 +159,10 @@ fun CodeTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
         }
     }
     op?.let { operation ->
+        if (operation.title.startsWith("新建")) {
+            NewEntryDialog(graph, operation, state.projectName) { op = null }
+            return@let
+        }
         DeskModalDialog(onDismissRequest = { op = null }, modifier = Modifier.widthIn(min = 340.dp, max = 460.dp)) { close ->
                     Text(operation.title, color = palette.textPrimary, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold)
                     SettingsField(
@@ -179,14 +175,12 @@ fun CodeTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
                             val input = opInput.trim()
                             when {
                                 input.isEmpty() -> graph.shell.showToast("请输入名称或路径")
-                                operation.title == "新建文件" -> if (graph.workspace.createFile(input)) close()
-                                operation.title == "新建文件夹" -> if (graph.workspace.createFolder(input)) close()
-                                operation.title == "重命名" -> state.selectedPath?.let { src ->
+                                operation.title == "重命名" -> operation.source?.let { src ->
                                     val target = if ('/' in src) src.substringBeforeLast('/') + "/" + input else input
                                     if (graph.workspace.renameEntry(src, target)) close()
                                 }
-                                operation.title.startsWith("复制") -> state.selectedPath?.let { if (graph.workspace.copyEntry(it, input)) close() }
-                                operation.title.startsWith("移动") -> state.selectedPath?.let { if (graph.workspace.moveEntry(it, input)) close() }
+                                operation.title.startsWith("复制") -> operation.source?.let { if (graph.workspace.copyEntry(it, input)) close() }
+                                operation.title.startsWith("移动") -> operation.source?.let { if (graph.workspace.moveEntry(it, input)) close() }
                             }
                         }, Modifier.weight(1f))
                     }
@@ -200,212 +194,6 @@ fun CodeTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
                         SettingsChoice("取消", false, close, Modifier.weight(1f))
                         SettingsChoice("确认删除", false, { graph.workspace.deleteEntry(path); close() }, Modifier.weight(1f))
                     }
-        }
-    }
-}
-
-private data class FileOp(val title: String, val hint: String)
-
-private class MutableFileNode(val name: String, val path: String, val isDir: Boolean) {
-    val children = linkedMapOf<String, MutableFileNode>()
-    fun freeze(): FileNode = FileNode(name, path, isDir, children.values.map { it.freeze() }.sortedWith(compareBy<FileNode>({ !it.isDir }, { it.name.lowercase() })))
-}
-
-private data class FileNode(val name: String, val path: String, val isDir: Boolean, val children: List<FileNode>)
-
-private fun buildFileTree(files: List<WorkspaceFile>): List<FileNode> {
-    val root = MutableFileNode("", "", true)
-    files.forEach { file ->
-        val parts = file.relativePath.split('/')
-        var current = root
-        var prefix = ""
-        parts.forEachIndexed { index, part ->
-            prefix = if (prefix.isEmpty()) part else "$prefix/$part"
-            val isDir = index < parts.lastIndex || file.isDirectory
-            current = current.children.getOrPut(part) { MutableFileNode(part, prefix, isDir) }
-        }
-    }
-    return root.freeze().children
-}
-
-@Composable
-private fun FileTreePane(
-    directories: Map<String, List<WorkspaceFile>>,
-    treeVersion: Int,
-    onLoadDirectory: (String) -> Unit,
-    selectedPath: String?,
-    onSelect: (String) -> Unit,
-    onCreateFile: () -> Unit,
-    onCreateFolder: () -> Unit,
-    onRename: () -> Unit,
-    onCopy: () -> Unit,
-    onMove: () -> Unit,
-    onDelete: () -> Unit,
-    onImport: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val palette = LocalDeskPalette.current
-    var expanded by remember { mutableStateOf(setOf<String>()) }
-    var menuOpen by remember { mutableStateOf(false) }
-    var menuAnchor by remember { mutableStateOf(Rect.Zero) }
-    // 已打开文件或从交付卡片跳转时，按需展开父目录并加载对应单层。
-    LaunchedEffect(selectedPath, treeVersion) {
-        val path = selectedPath ?: return@LaunchedEffect
-        if ('/' !in path) return@LaunchedEffect
-        val parents = ArrayList<String>()
-        var dir = path.substringBeforeLast('/')
-        while (dir.isNotEmpty()) {
-            parents += dir
-            dir = dir.substringBeforeLast('/', "")
-        }
-        parents.asReversed().forEach { parent ->
-            expanded = expanded + parent
-            if (!directories.containsKey(parent)) onLoadDirectory(parent)
-        }
-    }
-    LaunchedEffect(treeVersion, expanded) {
-        expanded.forEach { dir -> if (!directories.containsKey(dir)) onLoadDirectory(dir) }
-    }
-    Column(modifier.padding(vertical = 6.dp)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("工作区文件", color = palette.textMuted, fontSize = DeskType.caption, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).padding(horizontal = 2.dp, vertical = 3.dp))
-            Box(Modifier.onGloballyPositioned { menuAnchor = it.boundsInWindow() }) {
-                Text("操作 ▾", color = palette.accent, fontSize = DeskType.caption, modifier = Modifier.clip(RoundedCornerShape(7.dp)).clickable { menuOpen = true }.padding(horizontal = 6.dp, vertical = 4.dp))
-            }
-        }
-        AnchoredPopup(expanded = menuOpen, onDismiss = { menuOpen = false }, anchorBounds = menuAnchor, alignEnd = false, modifier = Modifier.width(220.dp)) {
-            PopupCard {
-                PopupOption("新建文件", null, false) { menuOpen = false; onCreateFile() }
-                PopupOption("新建文件夹", null, false) { menuOpen = false; onCreateFolder() }
-                PopupOption("重命名", null, false) { menuOpen = false; onRename() }
-                PopupOption("复制", null, false) { menuOpen = false; onCopy() }
-                PopupOption("移动", null, false) { menuOpen = false; onMove() }
-                PopupOption("导入文件", null, false) { menuOpen = false; onImport() }
-                PopupOption("删除", null, false) { menuOpen = false; onDelete() }
-            }
-        }
-        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
-            val rootChildren = directories[""]
-            if (rootChildren == null) {
-                Text("正在读取目录…", color = palette.textMuted, fontSize = DeskType.caption, modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp))
-            } else if (rootChildren.isEmpty()) {
-                Text("当前工作区为空", color = palette.textMuted, fontSize = DeskType.caption, modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp))
-            } else {
-                LazyFileChildren(
-                    relativeDir = "", children = rootChildren, depth = 0, directories = directories,
-                    expanded = expanded, selectedPath = selectedPath, onSelect = onSelect,
-                    onToggle = { path ->
-                        if (path in expanded) expanded = expanded - path
-                        else { expanded = expanded + path; onLoadDirectory(path) }
-                    },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun LazyFileChildren(
-    relativeDir: String,
-    children: List<WorkspaceFile>,
-    depth: Int,
-    directories: Map<String, List<WorkspaceFile>>,
-    expanded: Set<String>,
-    selectedPath: String?,
-    onSelect: (String) -> Unit,
-    onToggle: (String) -> Unit,
-) {
-    val palette = LocalDeskPalette.current
-    children.forEach { entry ->
-        val pad = (8 + depth * 12).dp
-        if (entry.isDirectory) {
-            val isExpanded = entry.relativePath in expanded
-            Row(
-                modifier = Modifier.fillMaxWidth().clickable { onToggle(entry.relativePath) }.padding(start = pad, end = 8.dp, top = 5.dp, bottom = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                androidx.compose.material3.Icon(
-                    if (!isExpanded) Icons.Rounded.ChevronRight else Icons.Rounded.ExpandMore,
-                    contentDescription = if (isExpanded) "收起文件夹" else "展开文件夹", tint = palette.textMuted, modifier = Modifier.size(14.dp),
-                )
-                androidx.compose.material3.Icon(Icons.Rounded.Folder, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(14.dp))
-                Spacer(Modifier.width(5.dp))
-                Text(entry.relativePath.substringAfterLast('/'), color = palette.textSecondary, fontSize = DeskType.caption, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            if (isExpanded) {
-                val nested = directories[entry.relativePath]
-                when {
-                    nested == null -> Text("正在加载…", color = palette.textMuted, fontSize = DeskType.micro, modifier = Modifier.padding(start = pad + 30.dp, top = 3.dp, bottom = 3.dp))
-                    nested.isEmpty() -> Text("空目录", color = palette.textMuted, fontSize = DeskType.micro, modifier = Modifier.padding(start = pad + 30.dp, top = 3.dp, bottom = 3.dp))
-                    else -> LazyFileChildren(entry.relativePath, nested, depth + 1, directories, expanded, selectedPath, onSelect, onToggle)
-                }
-            }
-        } else {
-            val selected = entry.relativePath == selectedPath
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 5.dp).clip(RoundedCornerShape(8.dp))
-                    .background(if (selected) palette.high else Color.Transparent).clickable { onSelect(entry.relativePath) }
-                    .padding(start = (pad.value - 5f + 18f).dp, end = 7.dp, top = 5.dp, bottom = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    entry.relativePath.substringAfterLast('/'),
-                    color = if (selected) palette.textPrimary else palette.textSecondary,
-                    fontSize = DeskType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun FileNodeRow(
-    node: FileNode,
-    depth: Int,
-    collapsed: Set<String>,
-    selectedPath: String?,
-    onSelect: (String) -> Unit,
-    onToggle: (String) -> Unit,
-) {
-    val palette = LocalDeskPalette.current
-    val pad = (8 + depth * 12).dp
-    if (node.isDir) {
-        val isCollapsed = node.path in collapsed
-        Row(
-            modifier = Modifier.fillMaxWidth().clickable { onToggle(node.path) }.padding(start = pad, end = 8.dp, top = 5.dp, bottom = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            androidx.compose.material3.Icon(
-                if (isCollapsed) Icons.Rounded.ChevronRight else Icons.Rounded.ExpandMore,
-                contentDescription = null,
-                tint = palette.textMuted,
-                modifier = Modifier.size(14.dp),
-            )
-            androidx.compose.material3.Icon(Icons.Rounded.Folder, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(14.dp))
-            Spacer(Modifier.width(5.dp))
-            Text(node.name, color = palette.textSecondary, fontSize = DeskType.caption, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        if (!isCollapsed) node.children.forEach { FileNodeRow(it, depth + 1, collapsed, selectedPath, onSelect, onToggle) }
-    } else {
-        val selected = node.path == selectedPath
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 5.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(if (selected) palette.high else Color.Transparent)
-                .clickable { onSelect(node.path) }
-                .padding(start = (pad.value - 5f + 18f).dp, end = 7.dp, top = 5.dp, bottom = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                node.name,
-                color = if (selected) palette.textPrimary else palette.textSecondary,
-                fontSize = DeskType.caption,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
         }
     }
 }

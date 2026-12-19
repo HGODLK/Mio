@@ -62,7 +62,7 @@ fun ReasoningBlockRow(block: ReasoningBlock, modifier: Modifier = Modifier) {
     val configuration = LocalConfiguration.current
     var expandedOverride by remember(block.id) { mutableStateOf<Boolean?>(null) }
     val running = block.running
-    val expanded = if (running) true else expandedOverride ?: false
+    val expanded = expandedOverride ?: false
     val chevron by animateFloatAsState(if (expanded) 180f else 0f, deskTween(if (expanded) 220 else 170), label = "思考箭头")
 
     val scroll = rememberScrollState()
@@ -110,8 +110,9 @@ fun ReasoningBlockRow(block: ReasoningBlock, modifier: Modifier = Modifier) {
             pulse.snapTo(0.35f)
         }
     }
-    val preview = remember(block.text) {
-        block.text.lineSequence().map { it.trim().trimStart('#', '*', '-', '>', ' ').trim() }
+    val preview = remember(block.text, running) {
+        if (running) block.text.takeLast(56).replace('\n', ' ').trim()
+        else block.text.lineSequence().map { it.trim().trimStart('#', '*', '-', '>', ' ').trim() }
             .firstOrNull { it.isNotBlank() }.orEmpty()
     }
     val finishedMaxHeight = (configuration.screenHeightDp * 0.36f).coerceIn(220f, 312f).dp
@@ -124,7 +125,7 @@ fun ReasoningBlockRow(block: ReasoningBlock, modifier: Modifier = Modifier) {
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().heightIn(min = 34.dp).clip(RoundedCornerShape(8.dp))
-                .clickable(enabled = !running && block.text.isNotBlank()) {
+                .clickable(enabled = block.text.isNotBlank()) {
                     expandedOverride = !expanded
                 }.padding(end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -139,7 +140,7 @@ fun ReasoningBlockRow(block: ReasoningBlock, modifier: Modifier = Modifier) {
                 fontWeight = if (running) FontWeight.Medium else FontWeight.Normal,
                 modifier = Modifier.padding(start = 2.dp),
             )
-            if (!running && !expanded && preview.isNotBlank()) {
+            if (!expanded && preview.isNotBlank()) {
                 Text(
                     text = " · $preview",
                     color = palette.textMuted,
@@ -169,7 +170,7 @@ fun ReasoningBlockRow(block: ReasoningBlock, modifier: Modifier = Modifier) {
                     }.padding(horizontal = 6.dp, vertical = 4.dp),
                 )
             }
-            if (!running && block.text.isNotBlank()) {
+            if (block.text.isNotBlank()) {
                 Icon(
                     Icons.Rounded.ExpandMore,
                     contentDescription = if (expanded) "收起思考" else "展开思考",

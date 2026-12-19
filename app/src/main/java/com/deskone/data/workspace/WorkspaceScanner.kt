@@ -58,7 +58,7 @@ object WorkspaceScanner {
             val canonical = runCatching { child.canonicalFile }.getOrNull() ?: return@mapNotNull null
             if (!inside(root, canonical)) return@mapNotNull null
             when {
-                child.isDirectory && name !in SKIP_DIRS && !link -> WorkspaceFile(
+                child.isDirectory && name != ".git" && !link -> WorkspaceFile(
                     relative, true, 0L, false, child.lastModified(),
                     childCount = runCatching { child.list()?.size ?: 0 }.getOrDefault(0),
                 )

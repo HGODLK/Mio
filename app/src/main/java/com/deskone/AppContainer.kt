@@ -42,6 +42,7 @@ data class AppGraph(
     val pty: GuestPty,
     val agent: AgentChatController,
     val browser: BrowserController,
+    val browserRequests: com.deskone.data.browser.BrowserRequests = com.deskone.data.browser.BrowserRequests(),
     val engine: EngineHost,
     val toolchains: ToolchainController,
     val providers: ProviderController,
@@ -94,7 +95,7 @@ class AppContainer(private val app: Application) {
                 val terminalController = TerminalController(workspaceRepository, scope)
                 val engineHost = EngineHost(app, scope)
                 val settingsController = SettingsController(app, preferences, engineHost, scope)
-                val agentController = AgentChatController(scope, threadRepository, engineHost);
+                val agentController = AgentChatController(scope, threadRepository, engineHost, com.deskone.state.SessionChoices(app))
                 val toolchainController = ToolchainController(app, engineHost, scope)
                 val providerController = ProviderController(app, scope, agentController, engineHost, secrets)
                 val workspaceManager = WorkspaceManagerController(app, workspaceRepository, threadRepository, scope)

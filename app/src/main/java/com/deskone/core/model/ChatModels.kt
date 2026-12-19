@@ -35,6 +35,7 @@ data class ToolCallState(
     /** 真实事件时间，用于运行中计时；旧记录为 0。 */
     val startedAtMs: Long = 0L,
     val endedAtMs: Long = 0L,
+    val imageIds: List<String> = emptyList(),
 )
 
 enum class ToolCallStatus { RUNNING, WAITING_APPROVAL, SUCCESS, DENIED, FAILED, INTERRUPTED }
@@ -90,6 +91,7 @@ data class ChatMessage(
     /** 只有主机明确上报 Token 时才记录，否则保持 null。 */
     val inputTokens: Long? = null,
     val outputTokens: Long? = null,
+    val interrupted: Boolean = false,
 )
 
 data class ChatThread(
@@ -102,6 +104,7 @@ data class ChatThread(
     val updatedAt: Long = System.currentTimeMillis(),
     val backend: AgentBackend = AgentBackend.NONE,
     val remoteSessionId: String? = null,
+    val editContext: String? = null,
     val archived: Boolean = false,
 )
 

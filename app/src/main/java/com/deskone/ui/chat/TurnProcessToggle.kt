@@ -1,5 +1,7 @@
 package com.deskone.ui.chat
 
+import androidx.compose.runtime.setValue
+
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -33,8 +35,10 @@ import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 
 @Composable
-internal fun ProcessReveal(expanded: Boolean, content: @Composable ColumnScope.() -> Unit) {
-    SpringReveal(expanded) { Column(content = content) }
+internal fun ProcessReveal(expanded: Boolean, animateEntry: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    var entered by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(!animateEntry) }
+    androidx.compose.runtime.LaunchedEffect(Unit) { entered = true }
+    SpringReveal(expanded && entered) { Column(content = content) }
 }
 
 /**

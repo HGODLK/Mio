@@ -44,6 +44,7 @@ class ProviderController(
     private var hostChannels = AgentModelChannels()
 
     init {
+        agent.modelProfiles = { _providers.value.ifEmpty { _local.value } }
         scope.launch { agent.channels.collect { channels -> hostChannels = channels; rebuild() } }
         scope.launch {
             engineHost.status.collect { status ->

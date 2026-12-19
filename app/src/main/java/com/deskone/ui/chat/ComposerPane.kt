@@ -110,6 +110,7 @@ import com.deskone.dsh.AgentInputImage
 import com.deskone.dsh.AgentSessionCapabilities
 import com.deskone.state.ProviderRecord
 import com.deskone.state.SettingsSection
+import com.deskone.state.platformModes
 import com.deskone.state.VisualPolicy
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
@@ -151,6 +152,16 @@ fun ComposerPane(
     val providers by graph.providers.providers.collectAsState()
     val info = snapshot.backends.firstOrNull { it.id == thread.backend.wire }
     val activeRecord = providers.firstOrNull { thread.backend.wire in it.bindings && it.available && !it.pending }
+    val engine by graph.engine.status.collectAsState()
+    LaunchedEffect(engine.ready, thread.id, thread.backend, info?.installed, info?.stale, info?.auth, activeRecord?.id) {
+        if (!engine.ready || thread.backend == AgentBackend.NONE) return@LaunchedEffect
+        if (info?.stale == true) {
+            graph.agent.refreshBackends(refresh = true)
+        } else if (info?.installed == true && caps == null && !streaming &&
+            (activeRecord != null || info.authOk || thread.backend == AgentBackend.DSH || thread.remoteSessionId != null)) {
+            graph.agent.loadModels(thread.id) {}
+        }
+    }
     val loggedInAccount = info?.authOk == true && info.activeChannel == null
     val supportsImages = VisualPolicy.supportsImages(activeRecord, caps?.model, loggedInAccount, caps?.images != null)
     val maxImages = (caps?.images?.maxImagesPerMessage ?: 0).takeIf { it > 0 } ?: 4
@@ -169,16 +180,21 @@ fun ComposerPane(
     }.getOrNull() ?: uri.lastPathSegment
 
     fun addUris(uris: List<Uri>) {
-        if (uris.isEmpty()) return
+        if (uris.isEmpty() || imageBusy) return
         if (!supportsImages) { imageMessage = "当前模型不支持图片"; return }
         val room = maxImages - pendingImages.size
         if (room <= 0) { imageMessage = "最多发送 $maxImages 张图片"; return }
+        val total = caps?.images?.maxMessageImageBytes?.takeIf { it > 0 } ?: (2L * 1024 * 1024)
+        val remaining = total - pendingImages.sumOf { it.image.byteCount.toLong() }
+        val perImage = minOf(targetBytes, remaining / minOf(room, uris.size))
+        if (perImage < 8192) { imageMessage = "本条消息的图片已达大小上限，请分开发送"; return }
+        val edge = minOf(2048, caps?.images?.maxImageDimension?.takeIf { it > 0 } ?: 2048)
         imageBusy = true; imageMessage = null
         scope.launch {
             val results = withContext(Dispatchers.IO) {
                 uris.take(room).map { uri ->
                     runCatching {
-                        ImageCompressor(maxEdge = 2048, maxBytes = targetBytes).compress({ resolver.openInputStream(uri) }, displayName(uri))
+                        ImageCompressor(maxEdge = edge, maxBytes = perImage).compress({ resolver.openInputStream(uri) }, displayName(uri))
                     }
                 }
             }
@@ -366,7 +382,7 @@ fun ComposerPane(
                         graph.shell.openSettings(SettingsSection.MODELS)
                     }.padding(7.dp), color = palette.accent, fontSize = DeskType.detail, maxLines = 1)
                 }
-                EffortPicker(graph, thread, caps, activeRecord)
+                EffortPicker(graph, thread, caps)
                 Box(Modifier.weight(0.58f), contentAlignment = Alignment.CenterEnd) {
                     AgentModelPicker(graph, thread, caps, activeRecord, setupHint)
                 }
@@ -428,16 +444,23 @@ private fun PermissionModeChip(graph: AppGraph, thread: ChatThread, caps: AgentS
     val palette = LocalDeskPalette.current
     var expanded by remember { mutableStateOf(false) }
     var anchor by remember { mutableStateOf(Rect.Zero) }
-    val modes = caps?.modes.orEmpty()
+    val modes = caps?.platformModes().orEmpty()
     val current = modes.firstOrNull { it.id == caps?.mode }
-    val title = if (current != null) ModelLabels.modeTitle(current.id, current.label)
-        else modes.firstOrNull()?.let { ModelLabels.modeTitle(it.id, it.label) } ?: "权限模式"
-    val icon = if (caps?.mode?.contains("bypass", ignoreCase = true) == true || caps?.mode == "full-access") Icons.Rounded.LockOpen else Icons.Rounded.Shield
-    val enabled = modes.isNotEmpty()
+    val title = when {
+        caps?.syntheticBypass == true -> "主机自动确认"
+        current != null -> current.label
+        caps == null -> "连接会话…"
+        else -> caps.mode ?: "平台默认权限"
+    }
+    val icon = if (caps?.mode?.contains("bypass", ignoreCase = true) == true || caps?.mode in setOf("full-access", "danger-full-access")) Icons.Rounded.LockOpen else Icons.Rounded.Shield
+    val enabled = modes.isNotEmpty() || caps == null
 
     Box(Modifier.onGloballyPositioned { anchor = it.boundsInWindow() }) {
         Row(
-            modifier = Modifier.height(30.dp).clip(RoundedCornerShape(10.dp)).clickable(enabled = enabled) { expanded = true }.padding(horizontal = 8.dp),
+            modifier = Modifier.height(30.dp).clip(RoundedCornerShape(10.dp)).clickable(enabled = enabled) {
+                if (caps == null) graph.agent.loadModels(thread.id, graph.shell::showToast)
+                expanded = true
+            }.padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             Icon(icon, contentDescription = null, tint = if (enabled) palette.textSecondary else palette.textMuted, modifier = Modifier.size(15.dp))
@@ -451,7 +474,7 @@ private fun PermissionModeChip(graph: AppGraph, thread: ChatThread, caps: AgentS
             if (modes.isEmpty()) Text("当前会话没有报告可切换的权限模式", color = palette.textMuted, fontSize = DeskType.caption, modifier = Modifier.padding(10.dp))
             Column(Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState())) {
                 modes.forEach { mode ->
-                    PopupOption(title = ModelLabels.modeTitle(mode.id, mode.label), subtitle = mode.description, selected = mode.id == caps?.mode, onClick = {
+                    PopupOption(title = mode.label, subtitle = mode.description, selected = mode.id == caps?.mode, onClick = {
                         graph.agent.setMode(thread.id, mode.id); expanded = false
                     })
                 }
@@ -461,60 +484,8 @@ private fun PermissionModeChip(graph: AppGraph, thread: ChatThread, caps: AgentS
 }
 
 @Composable
-private fun AgentModelPicker(graph: AppGraph, thread: ChatThread, caps: AgentSessionCapabilities?, activeRecord: ProviderRecord?, setupHint: String?) {
-    val palette = LocalDeskPalette.current
-    var expanded by remember(thread.id, thread.backend) { mutableStateOf(false) }
-    var anchor by remember { mutableStateOf(Rect.Zero) }
-    val options = VisualPolicy.modelOptions(activeRecord, caps?.models.orEmpty())
-    val providers by graph.providers.providers.collectAsState()
-    val names = remember(providers) {
-        providers.flatMap { it.models }.associate { it.id.trim() to it.displayName.ifBlank { ModelLabels.pretty(it.id) } }
-    }
-    val modelId = ModelLabels.extractModelId(caps?.model.orEmpty())
-    val modelLabel = modelId.takeIf { it.isNotBlank() }?.let { id ->
-        options.firstOrNull { it.id == id }?.label?.let { label -> ModelLabels.display(id, names + (id to label)) }
-            ?: ModelLabels.display(id, names)
-    }
-    val label = modelLabel ?: if (setupHint != null) "选择模型" else "默认模型"
-
-    Box(Modifier.onGloballyPositioned { anchor = it.boundsInWindow() }) {
-        Row(
-            modifier = Modifier.height(30.dp).clip(RoundedCornerShape(10.dp)).clickable { expanded = true }.padding(start = 8.dp, end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(label, color = palette.textSecondary, fontSize = DeskType.detail, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).widthIn(max = 240.dp))
-            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(16.dp))
-        }
-    }
-
-    AnchoredPopup(expanded = expanded, onDismiss = { expanded = false }, anchorBounds = anchor, modifier = Modifier.width(340.dp)) {
-        PopupCard {
-            PopupHeading("模型")
-            if (setupHint != null) {
-                PopupHeading(setupHint)
-            } else if (options.isEmpty() && caps == null) {
-                PopupOption("加载可用模型", "连接当前会话，不发送消息", false) {
-                    graph.agent.loadModels(thread.id) { message -> graph.shell.showToast(message) }
-                }
-            } else if (options.isEmpty()) {
-                PopupHeading("当前会话未提供其他模型")
-            } else {
-                options.forEach { item ->
-                    PopupOption(title = ModelLabels.display(item.id, names + (item.id to item.label)), subtitle = item.description, selected = item.id == modelId, onClick = {
-                        val providerIds = activeRecord?.models?.map { it.id.trim() }.orEmpty()
-                        val sessionModel = NativeModelRouting.sessionModelId(thread.backend, item.id, providerIds)
-                        graph.agent.setModel(thread.id, sessionModel, graph.shell::showToast); expanded = false
-                    })
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun EffortPicker(graph: AppGraph, thread: ChatThread, caps: AgentSessionCapabilities?, activeRecord: ProviderRecord?) {
-    val modelId = ModelLabels.extractModelId(caps?.model.orEmpty())
-    val levels = VisualPolicy.reasoningLevels(activeRecord, modelId.takeIf { it.isNotBlank() }, caps?.efforts.orEmpty().map { it.id })
+private fun EffortPicker(graph: AppGraph, thread: ChatThread, caps: AgentSessionCapabilities?) {
+    val levels = caps?.efforts.orEmpty().map { it.id }.filter { it.isNotBlank() }.distinct()
     if (thread.backend == AgentBackend.NONE || levels.isEmpty()) return
     val palette = LocalDeskPalette.current
     var expanded by remember(thread.id) { mutableStateOf(false) }

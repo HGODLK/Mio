@@ -229,6 +229,7 @@ data class AgentSessionCapabilities(
     val queues: Boolean = false,
     /** 主机按当前会话/模型声明的图片限制；null 表示该后端或模型不收图片。 */
     val images: AgentImageCapabilities? = null,
+    val browserKey: String? = null,
 ) {
     val canSwitchModel: Boolean get() = models.isNotEmpty()
 
@@ -238,6 +239,7 @@ data class AgentSessionCapabilities(
             val modes = json.obj("modes")
             val effort = json.obj("effort")
             return AgentSessionCapabilities(
+                browserKey = json.str("browserKey"),
                 permissions = json.optBoolean("permissions", false),
                 questions = json.optBoolean("questions", false),
                 model = models?.str("current"),

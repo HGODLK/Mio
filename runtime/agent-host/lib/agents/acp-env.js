@@ -7,7 +7,7 @@
 // - Non-enumerable `env` getter for `acp:custom-*` so `Object.keys(spec)` stays
 //   strictly `['args', 'command', 'key', 'label']`.
 import { createHash } from 'node:crypto';
-import { mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync, rmSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { writeJson } from './api-keys.js';
@@ -321,8 +321,18 @@ export function resolveDshArgs(base, dataRoot, channel, gateway) {
   const provider = 'deskone-gateway';
   const anthropic = !!channel.endpoints?.anthropic;
   const api = anthropic ? 'anthropic-messages' : channel.endpoints?.responses ? 'openai-responses' : 'openai-completions';
-  const models = channel.models.map(id => ({ id, contextWindow: 500000, maxTokens: 128000,
-    reasoningEfforts: { off: null, low: 'low', medium: 'medium', high: 'high' } }));
+  let profiles = [];
+  try {
+    profiles = JSON.parse(readFileSync(join(dataRoot, 'deskone-models.json'), 'utf8'))[channel.id] ?? [];
+  } catch { /* 旧版客户端使用主机默认值 */ }
+  const models = channel.models.map(id => {
+    const m = profiles.find(item => item.id.trim() === id);
+    const tiers = m?.tiers?.filter(t => ['off','minimal','low','medium','high','xhigh','max'].includes(t.level));
+    return { id, contextWindow: Number(m?.contextWindow) || 500000, maxTokens: Number(m?.maxOutput) || 128000,
+      input: m?.supportsImage ? ['text','image'] : ['text'],
+      reasoningEfforts: !m ? { off:null, low:'low', medium:'medium', high:'high' } :
+        m.reasoningEnabled && tiers?.some(t => t.level !== 'off') ? Object.fromEntries(tiers.map(t => [t.level,t.level === 'off' ? null : t.apiValue])) : false };
+  });
   const patch = [
     { id: 'llm-pi-ai', config: { providers: { [provider]: {
       api, baseURL: anthropic ? gateway.rootUrl : gateway.v1Url, apiKeyEnv: 'DESKONE_GATEWAY_KEY', models,

@@ -17,6 +17,9 @@ object ChatHistoryMerge {
                 val collision = message.role == MessageRole.ASSISTANT && old.role == MessageRole.ASSISTANT &&
                     precedingUserId(merged, directIndex) != precedingUserId(incoming, incomingIndex)
                 if (!collision) {
+                    if (old.interrupted && message.role == MessageRole.ASSISTANT &&
+                        (old.toolCalls.size > message.toolCalls.size || old.thinking.length > message.thinking.length ||
+                            old.blocks.size > message.blocks.size)) return@forEachIndexed
                     merged[directIndex] = if (message.role == MessageRole.USER) message.copy(sendState = SendState.SENT) else message
                     return@forEachIndexed
                 }
