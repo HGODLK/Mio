@@ -45,9 +45,16 @@ function startServer(t) {
       if (resolve) { waiters.delete(message.id); resolve(message); }
     }
   });
-  t.after(() => {
+  t.after(async () => {
     child.kill();
-    rmSync(dir, { recursive: true, force: true });
+    // 等子进程真正退出再删临时目录：Windows 上子进程仍打开着目录内文件时 rmSync 会 EPERM。
+    if (child.exitCode === null && child.signalCode === null) {
+      await new Promise(resolve => {
+        const timer = setTimeout(() => { child.kill('SIGKILL'); resolve(); }, 1500);
+        child.once('exit', () => { clearTimeout(timer); resolve(); });
+      });
+    }
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
   const request = (id, method, params) => new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(`rpc timeout ${method} (stderr=${stderr})`)), 8000);
@@ -95,8 +102,21 @@ test('initialize 与 tools/list 暴露完整 viewport 参数和截图坐标协�
   assert.equal(schema.properties.desktop.type, 'boolean');
   assert.equal(schema.properties.x.minimum, 0);
   assert.equal(schema.properties.y.minimum, 0);
-  // 描述里必须说明截图坐标版本与视口信息
-  for (const keyword of ['fitMode', 'coordinateVersion', 'imageWidth', 'imageHeight', 'zoom', 'desktop', 'screenshot']) {
+  // 可选局部截图 region：对象参数、四个字段必填、保持 additionalProperties=false
+  assert.equal(schema.properties.region.type, 'object');
+  assert.equal(schema.properties.region.additionalProperties, false);
+  assert.deepEqual(schema.properties.region.required, ['x', 'y', 'width', 'height']);
+  for (const name of ['x', 'y']) {
+    assert.equal(schema.properties.region.properties[name].type, 'integer');
+    assert.equal(schema.properties.region.properties[name].minimum, 0);
+  }
+  for (const name of ['width', 'height']) {
+    assert.equal(schema.properties.region.properties[name].type, 'integer');
+    assert.equal(schema.properties.region.properties[name].minimum, 1);
+  }
+  // 描述里必须说明截图坐标版本、视口信息与局部截图语义
+  for (const keyword of ['fitMode', 'coordinateVersion', 'imageWidth', 'imageHeight', 'zoom', 'desktop', 'screenshot',
+    'region', 'fullImageWidth', 'fullImageHeight', 'crop']) {
     assert.ok(tool.description.includes(keyword), `description missing ${keyword}`);
   }
   const pong = await server.request(3, 'ping', {});
@@ -149,6 +169,56 @@ test('screenshot 返回图片内容与包含宽高和坐标版本的元数据文
   assert.equal(parsed.coordinateVersion, 5);
   assert.equal(parsed.viewport.fitScale, 0.375);
   assert.equal(parsed.viewport.renderHeight, 2133);
+});
+
+test('screenshot 的局部区域参数原样转发，裁剪图与区域元数据文本一并回传', async t => {
+  const server = startServer(t);
+  const args = { action: 'screenshot', region: { x: 100, y: 50, width: 300, height: 200 } };
+  const pending = server.request(21, 'tools/call', { name: 'browser', arguments: args });
+  const request = await readRequest(server.dir);
+  assert.equal(request.payload.key, 'test-browser-key');
+  assert.deepEqual(request.payload.args, args);
+  const meta = {
+    kind: 'screenshot', imageWidth: 300, imageHeight: 200, coordinateVersion: 5,
+    coordinateSpace: 'screenshot-pixels',
+    region: { x: 100, y: 50, width: 300, height: 200 },
+    fullImageWidth: 720, fullImageHeight: 800,
+    viewport: { requestedWidth: 1920, requestedHeight: 1080, renderWidth: 1920, renderHeight: 2133, cssViewportWidth: 1920, cssViewportHeight: 2133, displayWidth: 720, displayHeight: 800, fitScale: 0.375, zoom: 100, desktop: true, fitMode: 'fit-width', coordinateVersion: 5 },
+  };
+  writeFileSync(request.path.replace(/\.req$/, '.out'), JSON.stringify({ image: 'iVBORw0KGgo', meta }));
+  const reply = await pending;
+  assert.equal(reply.result.isError, undefined);
+  assert.equal(reply.result.content.length, 2);
+  assert.deepEqual(reply.result.content[0], { type: 'image', mimeType: 'image/png', data: 'iVBORw0KGgo' });
+  const parsed = JSON.parse(reply.result.content[1].text);
+  assert.equal(parsed.imageWidth, 300);
+  assert.equal(parsed.imageHeight, 200);
+  assert.deepEqual(parsed.region, { x: 100, y: 50, width: 300, height: 200 });
+  assert.equal(parsed.fullImageWidth, 720);
+  assert.equal(parsed.fullImageHeight, 800);
+  assert.equal(parsed.coordinateVersion, 5);
+  // 旧版整张截图 meta（没有 region/fullImageWidth）仍原样透传，不因新增可选字段改变
+  await until(() => requestFiles(server.dir).length === 0, { label: 'cropped request cleanup' });
+  const fullPending = server.request(22, 'tools/call', { name: 'browser', arguments: { action: 'screenshot' } });
+  const fullRequest = await readRequest(server.dir);
+  const fullMeta = { kind: 'screenshot', imageWidth: 720, imageHeight: 800, coordinateVersion: 5, coordinateSpace: 'screenshot-pixels' };
+  writeFileSync(fullRequest.path.replace(/\.req$/, '.out'), JSON.stringify({ image: 'iVBORw0KGgo', meta: fullMeta }));
+  const fullReply = await fullPending;
+  assert.deepEqual(JSON.parse(fullReply.result.content[1].text), fullMeta);
+  await until(() => requestFiles(server.dir).length === 0, { label: 'full request cleanup' });
+});
+
+test('局部区域非法时 App 返回的 error 原样转为 isError，不产生图片内容', async t => {
+  const server = startServer(t);
+  const args = { action: 'screenshot', region: { x: 700, y: 0, width: 100, height: 100 } };
+  const pending = server.request(23, 'tools/call', { name: 'browser', arguments: args });
+  const request = await readRequest(server.dir);
+  assert.deepEqual(request.payload.args, args);
+  const message = '截图区域超出范围：region(700, 0, 100, 100) 超出当前截图 720×800';
+  writeFileSync(request.path.replace(/\.req$/, '.out'), JSON.stringify({ error: message }));
+  const reply = await pending;
+  assert.equal(reply.result.isError, true);
+  assert.deepEqual(reply.result.content, [{ type: 'text', text: message }]);
 });
 
 test('旧截图坐标被拒绝时错误文本原样返回 isError 提示重新截图', async t => {

@@ -24,6 +24,8 @@ import kotlin.math.max
  *
  * 坐标约定：截图像素与坐标点击使用同一坐标空间——截图是浏览器卡片可见区域的图像，
  * 点击时先把截图像素换算为渲染坐标（ViewportTransform.screenshotToRender），再直接派发给 WebView。
+ * 局部截图（region）的坐标仍以整张可见卡片截图（采样后）的像素为参考系；返回的裁剪图像素
+ * 通过 CapturePlan 加回裁剪原点后，再走同一套显示/渲染换算，因此裁剪后按返回图像素点击仍然正确。
  * 每次视口布局变化都会递增坐标版本，旧截图坐标失效并提示重新截图。
  */
 internal class BrowserPilot(private val browser: BrowserController) {
@@ -35,6 +37,7 @@ internal class BrowserPilot(private val browser: BrowserController) {
     private var lastScreenshotVersion: Int? = null
     private var lastScreenshotWidth = 0
     private var lastScreenshotHeight = 0
+    private var lastScreenshotPlan: CapturePlan? = null
 
     fun stop() {
         enabled = false
@@ -54,7 +57,7 @@ internal class BrowserPilot(private val browser: BrowserController) {
         val action = args.getString("action")
         return when (action) {
             "viewport" -> applyViewport(args)
-            "screenshot" -> capture()
+            "screenshot" -> capture(args)
             "click" -> if (args.has("x") || args.has("y")) clickAt(args) else pageAction(action, args)
             "open", "read", "fill", "scroll" -> pageAction(action, args)
             else -> error("不支持的动作")
@@ -110,8 +113,11 @@ internal class BrowserPilot(private val browser: BrowserController) {
         return JSONObject().put("result", info.toString())
     }
 
-    /** 截取当前卡片可见区域；实际图片宽高、坐标版本与视口信息一并返回。 */
-    private suspend fun capture(): JSONObject {
+    /**
+     * 截取当前卡片可见区域；可选 region 按完整截图（采样后）像素裁剪局部。
+     * 实际返回图片宽高、坐标版本、区域原点/完整截图尺寸（仅局部）与视口信息一并返回。
+     */
+    private suspend fun capture(args: JSONObject): JSONObject {
         awaitLoad()
         checkVisible()
         check(isWebUrl(view.url.orEmpty())) { "请先打开网页" }
@@ -119,15 +125,23 @@ internal class BrowserPilot(private val browser: BrowserController) {
         val version = layout.version
         val info = viewportInfo(versionOverride = version)
         val transform = layout.transform
-        val sample = checkNotNull(ScreenshotSampler.sampleSize(transform.displayWidth, transform.displayHeight)) { "截图尺寸无效" }
+        // 区域在整张截图采样后的像素坐标系中校验；非法区域直接作为错误回给 Agent，不产生截图。
+        val plan = try {
+            BrowserCaptureGeometry.plan(transform.displayWidth, transform.displayHeight, BrowserCaptureGeometry.parseArgsRegion(args))
+        } catch (e: IllegalArgumentException) {
+            error(e.message ?: "截图区域无效")
+        }
         val base64 = withContext(Dispatchers.Main.immediate) {
-            val bitmap = Bitmap.createBitmap(sample.width, sample.height, Bitmap.Config.ARGB_8888)
+            val bitmap = Bitmap.createBitmap(plan.imageWidth, plan.imageHeight, Bitmap.Config.ARGB_8888)
             try {
                 val canvas = Canvas(bitmap)
-                // 截图坐标系：图像像素 → 显示像素 → 渲染像素；只画卡片可见区域，留白/超出部分自然裁掉。
-                canvas.scale(sample.width.toFloat() / transform.displayWidth, sample.height.toFloat() / transform.displayHeight)
-                canvas.translate(transform.offsetX, transform.offsetY)
-                canvas.scale(transform.scale, transform.scale)
+                // 截图坐标系：渲染坐标 → 显示像素 → 完整截图采样像素 → 减去裁剪原点得返回图像像素；
+                // Canvas 调用顺序与 CaptureDrawTransform 的映射一致，整张截图时平移量为 0（与旧实现完全一致）。
+                val draw = plan.drawTransform(transform)
+                canvas.translate(draw.shiftX, draw.shiftY)
+                canvas.scale(draw.sampleScaleX, draw.sampleScaleY)
+                canvas.translate(draw.displayOffsetX, draw.displayOffsetY)
+                canvas.scale(draw.renderScale, draw.renderScale)
                 view.draw(canvas)
                 withContext(Dispatchers.IO) {
                     val stream = java.io.ByteArrayOutputStream()
@@ -139,15 +153,10 @@ internal class BrowserPilot(private val browser: BrowserController) {
             }
         }
         lastScreenshotVersion = version
-        lastScreenshotWidth = sample.width
-        lastScreenshotHeight = sample.height
-        val meta = JSONObject()
-            .put("kind", "screenshot")
-            .put("imageWidth", sample.width)
-            .put("imageHeight", sample.height)
-            .put("coordinateVersion", version)
-            .put("coordinateSpace", "screenshot-pixels")
-            .put("viewport", info)
+        lastScreenshotWidth = plan.imageWidth
+        lastScreenshotHeight = plan.imageHeight
+        lastScreenshotPlan = plan
+        val meta = BrowserCaptureGeometry.meta(plan, version, info)
         return JSONObject().put("image", base64).put("meta", meta)
     }
 
@@ -167,12 +176,10 @@ internal class BrowserPilot(private val browser: BrowserController) {
         val x = args.optDouble("x", Double.NaN)
         val y = args.optDouble("y", Double.NaN)
         check(x.isFinite() && y.isFinite()) { "坐标必须是数字" }
-        val point = layout.transform.screenshotToRender(
-            x = x.toFloat(),
-            y = y.toFloat(),
-            imageWidth = lastScreenshotWidth,
-            imageHeight = lastScreenshotHeight,
-        ) ?: error("坐标超出截图范围或位于留白区域，请重新截图")
+        val plan = checkNotNull(lastScreenshotPlan) { "请先截图，再按截图坐标点击" }
+        // 返回图像素（局部截图即裁剪图像素）→ 加回裁剪原点 → 完整截图显示/渲染换算；留白或越界仍拒绝点击。
+        val point = plan.toRender(x.toFloat(), y.toFloat(), layout.transform)
+            ?: error("坐标超出截图范围或位于留白区域，请重新截图")
         dispatchClick(point.x, point.y)
         return JSONObject().put(
             "result",
@@ -294,6 +301,7 @@ internal class BrowserPilot(private val browser: BrowserController) {
         }
         val shotVersion = lastScreenshotVersion
         if (shotVersion != null) {
+            // 最近一次成功截图（可能是局部裁剪图）的像素尺寸：与点击 x/y 使用的坐标空间一致。
             info.put("screenshotWidth", lastScreenshotWidth)
             info.put("screenshotHeight", lastScreenshotHeight)
             info.put("screenshotCoordinateVersion", shotVersion)

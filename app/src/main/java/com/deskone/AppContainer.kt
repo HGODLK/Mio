@@ -5,6 +5,7 @@ import com.deskone.cdp.CdpLoopbackProxy
 import com.deskone.core.storage.AppPreferences
 import com.deskone.core.storage.ConversationStore
 import com.deskone.core.storage.SecretStore
+import com.deskone.data.browser.BrowserCaptureStore
 import com.deskone.data.browser.BrowserController
 import com.deskone.data.terminal.TerminalController
 import com.deskone.data.terminal.GuestPty
@@ -47,7 +48,9 @@ data class AppGraph(
     val pty: GuestPty,
     val agent: AgentChatController,
     val browser: BrowserController,
-    val browserRequests: com.deskone.data.browser.BrowserRequests = com.deskone.data.browser.BrowserRequests(),
+    /** 本轮进程内成功的内置浏览器截图（整张/局部）：BrowserRequests 写入，聊天侧按 threadId 读取。 */
+    val browserCaptures: BrowserCaptureStore = BrowserCaptureStore(),
+    val browserRequests: com.deskone.data.browser.BrowserRequests = com.deskone.data.browser.BrowserRequests(browserCaptures),
     val engine: EngineHost,
     val toolchains: ToolchainController,
     val providers: ProviderController,

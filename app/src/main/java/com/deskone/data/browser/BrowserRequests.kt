@@ -15,7 +15,10 @@ internal data class PilotStatus(val thread: String, val title: String, val actio
                                 val pending: Boolean, val tab: String)
 
 /** 授权仅绑定一个主机会话、一个标签页和当前轮次。退出前台、关闭面板或切换标签立即撤销。 */
-class BrowserRequests {
+class BrowserRequests(
+    /** 成功截图写入的 App 侧进程内存储；与 AppGraph.browserCaptures 共用同一实例。 */
+    private val captureStore: BrowserCaptureStore = BrowserCaptureStore(),
+) {
     private val state = MutableStateFlow<PilotStatus?>(null)
     internal val status = state.asStateFlow()
     private var pilot: BrowserPilot? = null
@@ -37,6 +40,11 @@ class BrowserRequests {
     internal fun validate(graph: AppGraph) {
         val ui = graph.shell.state.value
         val active = graph.agent.runningThreads.value
+        // 已从线程列表消失的会话不再保留截图字节；仍存在的会话（含归档）不受影响。
+        val known = graph.threads.threads.value.mapTo(HashSet()) { it.id }
+        known += active
+        known += graph.threads.selectedThreadId.value
+        captureStore.retainThreads(known)
         if (blocked !in active) blocked = null
         val current = state.value ?: return
         if (!ui.workbenchOpen || WorkbenchTab.BROWSER !in ui.panes ||
@@ -142,6 +150,16 @@ class BrowserRequests {
                 val reply = task.await()
                 check(session.enabled)
                 state.value = state.value?.copy(action = "已$label")
+                if (action == "screenshot" && reply.has("image")) {
+                    // 成功截图（整张或局部）同步一份给 App 侧聊天数据通路；采集失败绝不影响 Agent 收到的原回复。
+                    try {
+                        withContext(Dispatchers.Default) { captureStore.recordReply(id, reply) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // 仅附加展示用途，解析/保存失败时静默忽略。
+                    }
+                }
                 // reply 已是协议对象：普通动作 {"result": "..."}，截图 {"image": base64, "meta": {...}}。
                 reply
             } finally { operation = null }
