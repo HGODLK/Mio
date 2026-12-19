@@ -56,6 +56,77 @@ export function adaptAcp(source) {
   ];
   if (!changes.every(([before]) => source.includes(before))) return source;
   for (const [before,after] of changes) source = source.replace(before,after);
+  return adaptAcpFork(source);
+}
+
+/**
+ * 给 DSH 0.3.0-rc.4 的 ACP 桥补原生分叉/回退（官方客户端走内部 session/fork，但 ACP 桥未暴露）。
+ * 仅当编译产物锚点完全匹配时生效；不匹配时保留原桥行为，由宿主报告不支持，不假装成功。
+ */
+export function adaptAcpFork(source) {
+  const forkMethod = [
+    '\t\tasync deskoneFork(params, signal, mode) {',
+    '\t\t\tassertOpen();',
+    '\t\t\tconst parentId = brandString(params.sessionId);',
+    '\t\t\tconst record = sessions.get(parentId);',
+    '\t\t\tif (record === void 0) throw invalidParams("session is not active");',
+    '\t\t\tconst meta = params._meta && typeof params._meta === "object" ? params._meta : void 0;',
+    '\t\t\tconst anchor = meta && typeof meta.deskoneAnchor === "string" && meta.deskoneAnchor !== "" ? meta.deskoneAnchor : void 0;',
+    '\t\t\tlet turn;',
+    '\t\t\tif (anchor !== void 0) {',
+    '\t\t\t\tconst match = /#(\\d+)(?:\\.\\d+)?$/.exec(anchor);',
+    '\t\t\t\tif (match === null) throw invalidParams("unsupported message anchor");',
+    '\t\t\t\tturn = Number(match[1]);',
+    '\t\t\t}',
+    '\t\t\tconst session = record.agent.session;',
+    '\t\t\tconst view = typeof session.readonlyView === "function" ? session.readonlyView() : void 0;',
+    '\t\t\tif (view === void 0 || typeof view.fork !== "function") throw internalError("session fork is unavailable");',
+    '\t\t\tconst events = view.snapshotEvents();',
+    '\t\t\tconst ends = events.filter(event => event.type === "turn/end");',
+    '\t\t\tlet boundary;',
+    '\t\t\tif (mode === "rewind") {',
+    '\t\t\t\tif (turn === void 0 || turn <= 1) throw invalidParams("cannot rewind before the first turn");',
+    '\t\t\t\tconst target = ends.find(event => Number(event.data && event.data.turn) === turn - 1) ?? ends[turn - 2];',
+    '\t\t\t\tboundary = target && target.seq;',
+    '\t\t\t} else if (turn === void 0) {',
+    '\t\t\t\tconst last = events.findLast(event => event.type === "turn/end");',
+    '\t\t\t\tif (last === void 0) throw invalidParams("session has no completed turn to fork from");',
+    '\t\t\t\tboundary = last.seq;',
+    '\t\t\t\tfor (const next of events.slice(boundary + 1)) {',
+    '\t\t\t\t\tif (next.type === "turn/start" || next.type === "user/message" && next.surfaceOp === "append" || next.type === "agent/inbox/spliced") break;',
+    '\t\t\t\t\tboundary = next.seq;',
+    '\t\t\t\t}',
+    '\t\t\t} else {',
+    '\t\t\t\tconst target = ends.find(event => Number(event.data && event.data.turn) === turn) ?? ends[turn - 1];',
+    '\t\t\t\tboundary = target && target.seq;',
+    '\t\t\t}',
+    '\t\t\tif (boundary === void 0) throw invalidParams("fork boundary is unavailable");',
+    '\t\t\tconst childId = brandString("session-" + randomUUID());',
+    '\t\t\tconst child = await view.fork(childId, { at: boundary, meta: {} });',
+    '\t\t\ttry {',
+    '\t\t\t\tif (typeof child.flush === "function") await child.flush();',
+    '\t\t\t} finally {',
+    '\t\t\t\tif (typeof child.close === "function") await child.close();',
+    '\t\t\t}',
+    '\t\t\treturn { sessionId: childId };',
+    '\t\t},',
+  ].join('\n');
+  const forkChanges = [
+    [
+      'sessionCapabilities: {\n\t\t\t\t\t\tclose: {},\n\t\t\t\t\t\tlist: {},\n\t\t\t\t\t\tresume: {}\n\t\t\t\t\t}',
+      'sessionCapabilities: {\n\t\t\t\t\t\tclose: {},\n\t\t\t\t\t\tlist: {},\n\t\t\t\t\t\tresume: {},\n\t\t\t\t\t\tfork: {}\n\t\t\t\t\t}',
+    ],
+    [
+      '\t\tasync listSessions(params, signal) {',
+      forkMethod + '\n\t\tasync listSessions(params, signal) {',
+    ],
+    [
+      '.onNotification(methods.agent.session.cancel, ({ params }) => implementation.cancel(params)).connect(stream);',
+      '.onNotification(methods.agent.session.cancel, ({ params }) => implementation.cancel(params)).onRequest("session/fork", ({ params, signal }) => implementation.deskoneFork(params, signal, "fork")).onRequest("session/rewind", ({ params, signal }) => implementation.deskoneFork(params, signal, "rewind")).connect(stream);',
+    ],
+  ];
+  if (!forkChanges.every(([before]) => source.includes(before))) return source;
+  for (const [before, after] of forkChanges) source = source.replace(before, after);
   return source;
 }
 

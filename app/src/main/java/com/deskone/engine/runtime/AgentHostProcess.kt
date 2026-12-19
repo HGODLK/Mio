@@ -55,11 +55,16 @@ class AgentHostProcess(
                 context.assets.open(name).use { input -> file.outputStream().use { input.copyTo(it) } }
             }
         }
+        // 覆盖 rootfs 中 vendored ACP 后端，补上 DSH 的 fork/rewind 客户端转发；不触碰基础运行时与已安装后端。
+        val vendorOverlay = File(tmp, "deskone-agent-backends.mjs").also { file ->
+            context.assets.open("deskone-agent-backends.mjs").use { input -> file.outputStream().use { input.copyTo(it) } }
+        }
         val argv = AgentHostLaunch.prootArgv(nativeLibDir, rootfs, tmp.absolutePath, manifest,
             extraEnv + mapOf(
                 "DESKONE_BROWSER" to "1",
                 "DESKONE_ACP" to "1",
-            ), hostModules = modules)
+            ), hostModules = modules + vendorOverlay,
+            overlayTargets = mapOf(vendorOverlay.name to "/opt/deskone/agent-host/lib/vendor/agent-backends/agent-backends.mjs"))
         val builder = ProcessBuilder(argv).directory(context.filesDir)
         val env = builder.environment()
         env.clear()

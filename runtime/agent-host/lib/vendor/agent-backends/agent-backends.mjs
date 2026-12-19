@@ -27333,6 +27333,8 @@ var QUERY_TIMEOUT_MS = 1e4;
 var advertised = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var supportsAcpList = (init) => advertised(init.agentCapabilities?.sessionCapabilities?.list);
 var supportsAcpResume = (init) => advertised(init.agentCapabilities?.sessionCapabilities?.resume);
+// DeskOne：仅当 ACP 服务端声明 sessionCapabilities.fork 时才暴露原生分叉能力（DSH 桥由 deskone-acp.mjs 适配补上）。
+var supportsAcpFork = (init) => init?.agentCapabilities?.sessionCapabilities?.fork !== undefined && init.agentCapabilities.sessionCapabilities.fork !== null;
 async function withAcpAgent(launch, host, use, borrowed) {
   const connection = borrowed?.connection ?? new AcpConnection(launch, {
     notification() {
@@ -28927,6 +28929,33 @@ async function openAcpSession(backendId, launch, target, host, agentKey, discove
   }
   const capabilities = {
     native: {},
+    // DeskOne：ACP 原生分叉（DSH 运行时适配补的 session/fork）；只有服务端声明支持时才暴露。
+    ...supportsAcpFork(init) ? {
+      fork: {
+        async fork(anchor) {
+          const params = { sessionId, cwd, mcpServers };
+          if (anchor !== void 0 && anchor !== "") params._meta = { deskoneAnchor: anchor };
+          const answer = rec4(await withTimeout(connection.request("session/fork", params), 9e4, "session/fork"));
+          const id = str3(answer?.sessionId);
+          if (id === void 0 || id === "") throw new Error("session/fork returned no session id");
+          return { backendId, sessionId: id };
+        }
+      },
+      // DSH 的原生 fork 可停在指定轮次之前，用作对话回退；只回退对话，不回滚工作区文件。
+      ...backendId === "acp:dsh" ? {
+        rewind: {
+          async rewind(anchor, mode) {
+            if (mode !== "conversation") return { kind: "refused", reason: "仅支持回退对话" };
+            const answer = rec4(await withTimeout(connection.request("session/rewind", {
+              sessionId, cwd, mcpServers, _meta: { deskoneAnchor: anchor }
+            }), 9e4, "session/rewind"));
+            const id = str3(answer?.sessionId);
+            if (id === void 0 || id === "") return { kind: "refused", reason: "后端没有返回回退后的会话" };
+            return { kind: "rewound", session: { backendId, sessionId: id } };
+          }
+        }
+      } : {}
+    } : {},
     // Startup confirms which servers were supplied, not whether they connected.
     inventory: () => Promise.resolve({
       mcpServers: mcpServers.map((server) => ({ name: server.name, status: "pending", scope: null })),

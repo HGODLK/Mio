@@ -14,6 +14,10 @@ val deskOneHostFiles = tasks.register<Sync>("deskOneHostFiles") {
             "channels.js", "api-keys.js", "commands.js", "gateway.js", "login.js",
         )
     }
+    // 带 ACP 原生分叉/回退客户端能力的 vendored backend 覆盖层（不重建 rootfs，运行时只覆盖该文件）。
+    from(rootProject.file("runtime/agent-host/lib/vendor/agent-backends/agent-backends.mjs")) {
+        rename { "deskone-agent-backends.mjs" }
+    }
     into(layout.buildDirectory.dir("generated/deskoneHost"))
 }
 
