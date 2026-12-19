@@ -20,7 +20,8 @@ object ChatHistoryMerge {
                     if (old.interrupted && message.role == MessageRole.ASSISTANT &&
                         (old.toolCalls.size > message.toolCalls.size || old.thinking.length > message.thinking.length ||
                             old.blocks.size > message.blocks.size)) return@forEachIndexed
-                    merged[directIndex] = if (message.role == MessageRole.USER) message.copy(sendState = SendState.SENT, imageIds = old.imageIds.ifEmpty { message.imageIds }) else message
+                    val anchor = message.nativeAnchor ?: old.nativeAnchor
+                    merged[directIndex] = if (message.role == MessageRole.USER) message.copy(sendState = SendState.SENT, imageIds = old.imageIds.ifEmpty { message.imageIds }, nativeAnchor = anchor) else message.copy(nativeAnchor = anchor)
                     return@forEachIndexed
                 }
                 val stableId = "${message.id}:${message.createdAt}"
@@ -35,7 +36,7 @@ object ChatHistoryMerge {
                         (it.id == message.id || (message.clientMessageId != null && it.clientMessageId == message.clientMessageId))
                 }
             } else -1
-            if (optimisticIndex >= 0) merged[optimisticIndex] = message.copy(sendState = SendState.SENT, imageIds = merged[optimisticIndex].imageIds.ifEmpty { message.imageIds }) else merged += message
+            if (optimisticIndex >= 0) merged[optimisticIndex] = message.copy(sendState = SendState.SENT, imageIds = merged[optimisticIndex].imageIds.ifEmpty { message.imageIds }, nativeAnchor = message.nativeAnchor ?: merged[optimisticIndex].nativeAnchor) else merged += message
         }
         return merged
     }

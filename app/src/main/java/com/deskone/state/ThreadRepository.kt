@@ -113,12 +113,29 @@ class ThreadRepository(
         return true
     }
 
-    internal fun addBranch(source: ChatThread, key: String): ChatThread {
+    /** 为后端原生分叉的新会话建立同工作区、同来源的正式线程；标题只用后端标题（未返回前沿用原标题），不加本地前缀。 */
+    internal fun addBranch(source: ChatThread, key: String, projectId: String = source.projectId): ChatThread {
         val existing = _threads.value.firstOrNull { it.remoteSessionId == key }
-        val branch = existing ?: createThread(source.projectId, source.backend)
-        updateThread(branch.id, persistNow = true) {
-            it.copy(title = "分叉 · " + source.title.removePrefix("分叉 · "), remoteSessionId = key)
+        if (existing != null) {
+            if (_selectedThreadId.value == source.id) selectThread(existing.id)
+            return existing
         }
+        val now = System.currentTimeMillis()
+        val branch = ChatThread(
+            id = "draft-" + UUID.randomUUID().toString(),
+            projectId = projectId,
+            title = source.title,
+            contextTrayVisible = true,
+            createdAt = now,
+            updatedAt = now,
+            backend = source.backend,
+            remoteSessionId = key,
+            modelSource = source.modelSource,
+            modelChannelId = source.modelChannelId,
+            modelChannelName = source.modelChannelName,
+        )
+        // 不调用 createThread：分叉不应顺手丢掉同项目里尚未发送的草稿。
+        _threads.update { listOf(branch) + it }
         if (_selectedThreadId.value == source.id) selectThread(branch.id)
         return checkNotNull(thread(branch.id))
     }
@@ -146,6 +163,15 @@ class ThreadRepository(
         if (live.isEmpty()) return
         val current = _threads.value
         val known = current.mapNotNull { it.remoteSessionId }.toSet()
+        val liveByKey = live.associateBy { it.key }
+        var titleChanged = false
+        val synced = current.map { thread ->
+            val hostTitle = thread.remoteSessionId?.let { liveByKey[it]?.title }?.takeIf { it.isNotBlank() }
+            if (hostTitle != null && hostTitle != thread.title) {
+                titleChanged = true
+                thread.copy(title = hostTitle)
+            } else thread
+        }
         val added = live.filter { it.key.isNotEmpty() && it.key !in known }.map { session ->
             val backend = AgentBackend.fromWire(session.backendId)
             ChatThread(
@@ -162,8 +188,8 @@ class ThreadRepository(
                 modelChannelName = session.source?.channelName,
             )
         }
-        if (added.isEmpty()) return
-        _threads.value = (current + added).sortedByDescending { it.updatedAt }
+        if (added.isEmpty() && !titleChanged) return
+        _threads.value = (synced + added).sortedByDescending { it.updatedAt }
         schedulePersist()
     }
 

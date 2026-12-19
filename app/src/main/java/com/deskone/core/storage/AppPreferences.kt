@@ -64,7 +64,8 @@ class AppPreferences(context: Context) {
         set(value) = prefs.edit().putFloat(KEY_ROW_SPLIT_RATIO, value.coerceIn(SPLIT_RATIO_MIN, SPLIT_RATIO_MAX)).apply()
 
     /**
-     * 工作区展示状态（`workspace.<id>.collapsed`、`workspace.<id>.showAllThreads`）相关的全部键值。
+     * 工作区展示状态（`workspace.<id>.collapsed`、`workspace.<id>.expandedBatches`；
+     * 兼容只读旧版 `workspace.<id>.showAllThreads`）相关的全部键值。
      * 由 WorkspacePresentationController 负责解析与写回，这里只做键值存取。
      */
     fun workspacePresentationEntries(): Map<String, Any?> =
@@ -72,6 +73,10 @@ class AppPreferences(context: Context) {
 
     fun putWorkspaceBoolean(key: String, value: Boolean) {
         prefs.edit().putBoolean(key, value).apply()
+    }
+
+    fun putWorkspaceInt(key: String, value: Int) {
+        prefs.edit().putInt(key, value).apply()
     }
 
     fun removeWorkspaceKeys(keys: Collection<String>) {

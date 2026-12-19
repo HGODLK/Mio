@@ -230,6 +230,8 @@ data class AgentSessionCapabilities(
     val effort: String? = null,
     val efforts: List<AgentOption> = emptyList(),
     val fork: Boolean = false,
+    /** 后端支持原生回退对话（编辑已发送消息时使用），不包含工作区文件回滚。 */
+    val rewind: Boolean = false,
     val compact: Boolean = false,
     val context: Boolean = false,
     val rename: Boolean = false,
@@ -259,6 +261,7 @@ data class AgentSessionCapabilities(
                 effort = effort?.str("current"),
                 efforts = (effort?.optJSONArray("levels") ?: JSONArray()).objects().map(AgentOption::fromJson),
                 fork = json.optBoolean("fork", false),
+                rewind = json.optBoolean("rewind", false),
                 compact = json.optBoolean("compact", false),
                 context = json.optBoolean("context", false),
                 rename = json.optBoolean("rename", false),

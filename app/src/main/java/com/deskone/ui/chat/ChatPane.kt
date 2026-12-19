@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -82,6 +83,7 @@ fun ChatPane(
     val workspace by graph.workspace.state.collectAsState()
     val engine by graph.engine.status.collectAsState()
     val thread = threads.firstOrNull { it.id == selectedThreadId }
+    val editSession by graph.agent.editing.collectAsState()
     val projects by graph.threads.projects.collectAsState()
     val project = projects.find { it.id == projectId } ?: graph.threads.currentProject()
     var draft by remember(selectedThreadId) { mutableStateOf(ChatDraftMemory.get(selectedThreadId.orEmpty())) }
@@ -95,6 +97,21 @@ fun ChatPane(
     val light = palette.base.luminance() > 0.5f
     val topOverlayPadding = with(density) { headerHeightPx.toDp() }.coerceAtLeast(mode.topBarHeight) + 12.dp
     val bottomOverlayPadding = with(density) { composerHeightPx.toDp() }.coerceAtLeast(if (thread != null) 104.dp else 24.dp) + 16.dp
+
+    LaunchedEffect(selectedThreadId) {
+        val previous = graph.agent.editing.value
+        graph.agent.cancelEditingOutside(selectedThreadId)
+        if (previous != null && !previous.busy && previous.threadId != selectedThreadId) ChatDraftMemory.put(previous.threadId, "")
+    }
+    // 开始原地编辑或回退失败恢复时，把输入框同步为该会话保存的编辑草稿；用户继续输入不会被覆盖。
+    LaunchedEffect(editSession) {
+        val session = editSession ?: return@LaunchedEffect
+        if (!session.busy && session.threadId == selectedThreadId) {
+            draft = session.text
+            ChatDraftMemory.put(session.threadId, session.text)
+            graph.shell.focusComposer()
+        }
+    }
 
     Box(modifier.fillMaxSize().background(palette.base)) {
         // 底层真实聊天内容：录进 backdrop 图层，供悬浮顶栏与悬浮输入框实时模糊采样。
@@ -252,13 +269,27 @@ fun ChatPane(
                     thread = thread,
                     draft = draft,
                     onDraftChange = { draft = it; ChatDraftMemory.put(thread.id, it) },
+                    onCancelEdit = {
+                        graph.agent.cancelEdit(thread.id)
+                        draft = ""
+                        ChatDraftMemory.put(thread.id, "")
+                    },
                     onSend = { images ->
-                        val text = draft.trim()
-                        if (text.isNotEmpty() || images.isNotEmpty()) {
-                            val accepted = graph.agent.send(thread.id, text, images)
+                        val edit = editSession?.takeIf { it.threadId == thread.id }
+                        if (edit != null) {
+                            val text = draft.trim()
+                            if (text.isEmpty() && images.isEmpty() && edit.imageIds.isEmpty()) return@ComposerPane false
+                            val accepted = graph.agent.sendEdited(thread.id, text, images, graph.shell::showToast)
                             if (accepted) { draft = ""; ChatDraftMemory.put(thread.id, "") }
                             accepted
-                        } else false
+                        } else {
+                            val text = draft.trim()
+                            if (text.isNotEmpty() || images.isNotEmpty()) {
+                                val accepted = graph.agent.send(thread.id, text, images)
+                                if (accepted) { draft = ""; ChatDraftMemory.put(thread.id, "") }
+                                accepted
+                            } else false
+                        }
                     },
                     backdropLayer = backdrop,
                     backdropBounds = { backdropBounds },

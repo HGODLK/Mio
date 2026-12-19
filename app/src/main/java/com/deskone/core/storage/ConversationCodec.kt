@@ -61,7 +61,8 @@ internal object ConversationCodec {
         return ChatThread(
             id = json.optString("id"),
             projectId = json.optString("projectId"),
-            title = json.optString("title", "新对话"),
+            // 旧版本本地编辑/分叉会在标题前加前缀；标题改用 Agent 整理结果后，读取时清掉历史前缀。
+            title = json.optString("title", "新对话").removePrefix("编辑 · ").removePrefix("分叉 · ").ifBlank { json.optString("title", "新对话") },
             messages = messages,
             contextTrayVisible = json.optBoolean("contextTrayVisible", messages.isEmpty()),
             createdAt = json.optLong("createdAt"),
@@ -95,6 +96,7 @@ internal object ConversationCodec {
         .put("questionGate", message.questionGate?.let(::questionGateToJson) ?: JSONObject.NULL)
         .put("imageIds", JSONArray(message.imageIds))
         .put("clientMessageId", message.clientMessageId ?: JSONObject.NULL)
+        .put("nativeAnchor", message.nativeAnchor ?: JSONObject.NULL)
         .put("sendState", message.sendState.name)
         .put("inputTokens", message.inputTokens ?: JSONObject.NULL)
         .put("outputTokens", message.outputTokens ?: JSONObject.NULL)
@@ -135,6 +137,7 @@ internal object ConversationCodec {
             durationMs = json.optLong("durationMs"),
             imageIds = json.optJSONArray("imageIds")?.let { ids -> List(ids.length()) { ids.optString(it) }.filter { it.isNotBlank() } }.orEmpty(),
             clientMessageId = json.optNullableString("clientMessageId"),
+            nativeAnchor = json.optNullableString("nativeAnchor"),
             sendState = sendState,
             inputTokens = if (json.has("inputTokens") && !json.isNull("inputTokens")) json.optLong("inputTokens") else null,
             outputTokens = if (json.has("outputTokens") && !json.isNull("outputTokens")) json.optLong("outputTokens") else null,

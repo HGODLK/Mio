@@ -81,6 +81,9 @@ import com.deskone.motion.deskTween
 import com.deskone.state.SettingsSection
 import com.deskone.state.WorkspacePresentation
 import com.deskone.state.WorkspacePresentationState
+import com.deskone.state.remainingThreadCount
+import com.deskone.state.threadExpansionActionLabel
+import com.deskone.state.visibleThreadCount
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.ui.chat.PopupCard
@@ -95,9 +98,6 @@ import com.deskone.ui.settings.SettingsChoice
 import com.deskone.ui.settings.SettingsField
 import com.deskone.ui.settings.WorkspaceManagerDialog
 import kotlin.math.roundToInt
-
-/** 每个项目默认露出的会话数，多的收进"展开显示"。 */
-private const val THREADS_PER_PROJECT = 5
 
 /** 横屏常驻侧栏：收起时剩一条 64dp 的图标栏，展开 280ms、收起 220ms 的平滑过渡，不回弹。 */
 @Composable
@@ -209,7 +209,7 @@ private fun SidebarContent(
     val selectedProjectId by graph.threads.selectedProjectId.collectAsState()
     val selectedThreadId by graph.threads.selectedThreadId.collectAsState()
     val pinnedIds by graph.threads.pinnedIds.collectAsState()
-    // 工作区展开/收起与"展开显示全部对话"按稳定工作区 ID 持久化；不随侧栏关闭、重组或重启丢失。
+    // 工作区折叠与“展开显示”批次数按稳定工作区 ID 持久化；不随侧栏关闭、重组或重启丢失。
     val context = LocalContext.current
     val presentation = remember(context) { WorkspacePresentation.get(context) }
     val presentationStates by presentation.states.collectAsState()
@@ -275,8 +275,8 @@ private fun SidebarContent(
         Spacer(Modifier.height(6.dp))
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp)) {
             if (searching) {
-                // 搜索期间结果临时全部展开为扁平列表，不修改也不写入持久化的折叠状态；
-                // 关闭搜索后回到原来的工作区展开/收起选择。
+                // 搜索期间结果临时全部展开为扁平列表，不修改也不写入持久化的折叠/展开批次状态；
+                // 关闭搜索后回到原来的工作区收起/展开选择与已展开批次数。
                 val needle = query.trim()
                 val results = ThreadSearch.search(live, needle)
                 if (needle.isNotEmpty() && results.isEmpty()) {
@@ -319,7 +319,6 @@ private fun SidebarContent(
                     val isCurrent = project.id == selectedProjectId
                     val state = presentationStates[project.id] ?: WorkspacePresentationState()
                     val isCollapsed = state.collapsed
-                    val expandedAll = state.showAllThreads
                     ProjectGroup(isCurrent, expanded = !isCollapsed) {
                         Row(
                             modifier = Modifier
@@ -366,8 +365,9 @@ private fun SidebarContent(
                             if (projectThreads.isEmpty()) {
                                 SectionHint("暂无对话")
                             }
-                            val visible = if (expandedAll) projectThreads else projectThreads.take(THREADS_PER_PROJECT)
-                            visible.forEach { thread ->
+                            val visibleCount = visibleThreadCount(projectThreads.size, state.expandedBatches)
+                            val remainingCount = remainingThreadCount(projectThreads.size, state.expandedBatches)
+                            projectThreads.take(visibleCount).forEach { thread ->
                                 ThreadRow(
                                     thread = thread,
                                     selected = thread.id == selectedThreadId,
@@ -378,15 +378,20 @@ private fun SidebarContent(
                                     onMenu = { openMenu(thread, it) },
                                 )
                             }
-                            if (projectThreads.size > THREADS_PER_PROJECT) {
+                            val expansionLabel = threadExpansionActionLabel(projectThreads.size, state.expandedBatches)
+                            if (expansionLabel != null) {
                                 Text(
-                                    text = if (expandedAll) "收起" else "展开显示（${projectThreads.size - THREADS_PER_PROJECT}）",
+                                    text = expansionLabel,
                                     color = palette.textMuted,
                                     fontSize = DeskType.detail,
                                     modifier = Modifier
                                         .padding(start = 24.dp, top = 2.dp, bottom = 2.dp)
                                         .clip(RoundedCornerShape(8.dp))
-                                        .clickable { presentation.toggleShowAllThreads(project.id) }
+                                        .clickable {
+                                            // 还有剩余就再展开一批 15 条；全部显示完后“收起”回到默认 5 条。
+                                            if (remainingCount > 0) presentation.expandMore(project.id)
+                                            else presentation.collapseExpanded(project.id)
+                                        }
                                         .padding(horizontal = 10.dp, vertical = 6.dp),
                                 )
                             }

@@ -49,4 +49,23 @@ class ConversationSourceCodecTest {
         val formalEmpty = ChatThread(id = "agent-codex/s2", projectId = "p1", title = "Codex", backend = AgentBackend.CODEX, remoteSessionId = "codex/s2")
         assertFalse(formalEmpty.isDraft)
     }
+
+    @Test fun 消息后端锚点往返保留且旧记录为null() {
+        val message = ChatMessage(
+            id = "u:c1", role = MessageRole.USER, content = "你好", clientMessageId = "c1", nativeAnchor = "native-user-1",
+        )
+        val encoded = ConversationCodec.messageToJson(message)
+        assertEquals("native-user-1", ConversationCodec.messageFromJson(encoded).nativeAnchor)
+        val assistant = ChatMessage(id = "turn-1", role = MessageRole.ASSISTANT, content = "回复", nativeAnchor = "native-assistant-1")
+        assertEquals("native-assistant-1", ConversationCodec.messageFromJson(ConversationCodec.messageToJson(assistant)).nativeAnchor)
+        val legacy = JSONObject(encoded.toString()).apply { remove("nativeAnchor") }
+        assertNull(ConversationCodec.messageFromJson(legacy).nativeAnchor)
+    }
+
+    @Test fun 旧的本地编辑与分叉标题前缀读取时清理() {
+        val base = JSONObject().put("id", "t1").put("projectId", "p1").put("backend", "CODEX").put("messages", JSONArray())
+        assertEquals("原标题", ConversationCodec.threadFromJson(JSONObject(base.toString()).put("title", "编辑 · 原标题")).title)
+        assertEquals("原标题", ConversationCodec.threadFromJson(JSONObject(base.toString()).put("title", "分叉 · 原标题")).title)
+        assertEquals("后端整理标题", ConversationCodec.threadFromJson(JSONObject(base.toString()).put("title", "后端整理标题")).title)
+    }
 }

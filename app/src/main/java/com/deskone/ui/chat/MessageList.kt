@@ -324,8 +324,8 @@ private fun UserMessageRow(
             SendState.SENT -> MessageActionIconBar(
                 copyText = message.content,
                 copyDescription = "复制消息",
-                onEdit = { editPrompt(graph, thread, message) },
-                onBranch = { branchConversation(graph, thread, message.id) },
+                onEdit = { graph.agent.startEdit(thread.id, message.id, graph.shell::showToast) },
+                onBranch = { graph.agent.branchFromMessage(thread.id, message.id, graph.shell::showToast) },
             )
         }
     }
@@ -516,7 +516,7 @@ private fun AssistantMessageRow(
                     MessageActionIconBar(
                         copyText = replyCopyText,
                         copyDescription = "复制回复",
-                        onBranch = { branchConversation(graph, thread, message.id) },
+                        onBranch = { graph.agent.branchFromMessage(thread.id, message.id, graph.shell::showToast) },
                     )
                     Spacer(Modifier.weight(1f))
                     if (meta.isNotBlank()) {

@@ -1936,14 +1936,31 @@ export class AgentHub {
     return this.#capability(key, 'effort', 'has no effort levels').set(effort);
   }
 
-  // 仅从空闲会话末尾分叉，消息级定位由客户端的正文草稿单独处理。
-  async fork(key) {
-    const live = this.#require(key);
-    if (live.activeTurn || ['running', 'requires-action'].includes(live.session.status)) {
-      throw new AgentError('busy', '请等待当前回合结束后再分叉');
+  /** 从空闲会话分叉：anchor 为后端原生消息锚点，省略时从会话末尾分叉。 */
+  async fork(key, anchor) {
+    this.#assertIdle(key, '分叉');
+    if (anchor !== undefined && (typeof anchor !== 'string' || anchor.trim() === '')) {
+      throw new AgentError('bad-request', 'anchor must be a nonempty string');
     }
-    const result = await this.#capability(key, 'fork', 'cannot fork').fork();
+    const capability = this.#capability(key, 'fork', 'cannot fork');
+    const result = anchor === undefined ? await capability.fork() : await capability.fork(anchor);
     return { backendId: result.backendId, sessionId: result.sessionId };
+  }
+
+  /** 原生回退到 anchor 之前的对话分叉；只回退对话，不恢复工作区文件。 */
+  async rewind(key, anchor) {
+    this.#assertIdle(key, '回退');
+    if (typeof anchor !== 'string' || anchor.trim() === '') {
+      throw new AgentError('bad-request', 'anchor is required');
+    }
+    const result = await this.#capability(key, 'rewind', 'cannot rewind').rewind(anchor, 'conversation');
+    if (result?.kind === 'refused') throw new AgentError('rewind-refused', result.reason || '后端拒绝回退');
+    const session = result?.kind === 'rewound' ? result.session : undefined;
+    if (typeof session?.backendId !== 'string' || session.backendId === ''
+      || typeof session?.sessionId !== 'string' || session.sessionId === '') {
+      throw new AgentError('rewind-failed', '后端没有返回回退后的会话');
+    }
+    return { backendId: session.backendId, sessionId: session.sessionId };
   }
 
   async compact(key) {
@@ -2617,6 +2634,15 @@ export class AgentHub {
   #require(key) {
     const live = this.#live.get(key);
     if (live === undefined) throw new AgentError('not-live', 'this session is no longer running on the host');
+    return live;
+  }
+
+  /** 分叉与回退共用：会话忙时在调用后端前拒绝。 */
+  #assertIdle(key, action) {
+    const live = this.#require(key);
+    if (live.activeTurn || ['running', 'requires-action'].includes(live.session.status)) {
+      throw new AgentError('busy', `请等待当前回合结束后再${action}`);
+    }
     return live;
   }
 

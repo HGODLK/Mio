@@ -87,6 +87,8 @@ data class ChatMessage(
     val durationMs: Long = 0L,
     /** 仅用户消息：本地提交与主机回传的合并标识。 */
     val clientMessageId: String? = null,
+    /** 后端原生消息/轮次锚点，用于原生分叉与回退；旧记录为 null。 */
+    val nativeAnchor: String? = null,
     val imageIds: List<String> = emptyList(),
     val sendState: SendState = SendState.SENT,
     /** 只有主机明确上报 Token 时才记录，否则保持 null。 */

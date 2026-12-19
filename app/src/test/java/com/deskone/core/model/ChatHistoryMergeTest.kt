@@ -48,4 +48,15 @@ class ChatHistoryMergeTest {
         assertEquals("旧回复最终稿", merged[1].content)
         assertEquals("新回复", merged[3].content)
     }
+
+    @Test fun 主机回放带来后端锚点且不会抹掉已持久化的锚点() {
+        val existing = listOf(ChatMessage("u:c1", MessageRole.USER, "问题", clientMessageId = "c1", sendState = SendState.SENDING))
+        val incoming = listOf(ChatMessage("u:c1", MessageRole.USER, "问题", clientMessageId = "c1", nativeAnchor = "native-user-1"))
+        val echoed = ChatHistoryMerge.merge(existing, incoming).single()
+        assertEquals("native-user-1", echoed.nativeAnchor)
+        assertEquals(SendState.SENT, echoed.sendState)
+        // 旧主机回放不带锚点时不能覆盖本地已经记下的后端定位。
+        val replay = listOf(ChatMessage("u:c1", MessageRole.USER, "问题", clientMessageId = "c1", nativeAnchor = null))
+        assertEquals("native-user-1", ChatHistoryMerge.merge(listOf(echoed), replay).single().nativeAnchor)
+    }
 }

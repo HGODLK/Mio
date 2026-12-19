@@ -68,7 +68,7 @@ internal fun MessageActionIconBar(
                 modifier = Modifier.size(15.dp),
             )
         }
-        if (onEdit != null) DeskIconButton(Icons.Rounded.Edit, "编辑并从这里重新开始", onEdit, size = 28.dp, iconSize = 16.dp)
-        DeskIconButton(Icons.Rounded.CallSplit, "从这里分叉为新草稿", onBranch, size = 28.dp, iconSize = 16.dp)
+        if (onEdit != null) DeskIconButton(Icons.Rounded.Edit, "原地编辑并重新生成", onEdit, size = 28.dp, iconSize = 16.dp)
+        DeskIconButton(Icons.Rounded.CallSplit, "从此消息原生分叉", onBranch, size = 28.dp, iconSize = 16.dp)
     }
 }

@@ -361,11 +361,23 @@ class AgentChannel(private val client: DshClient, private val scope: CoroutineSc
         request("effort", JSONObject().put("key", key).put("effort", effort ?: JSONObject.NULL))
     }
 
-    suspend fun fork(key: String): String {
-        val result = checkNotNull(request("fork", JSONObject().put("key", key), 90_000L))
+    suspend fun fork(key: String, anchor: String? = null): String {
+        val args = JSONObject().put("key", key)
+        if (!anchor.isNullOrBlank()) args.put("anchor", anchor)
+        val result = checkNotNull(request("fork", args, 90_000L))
         val backend = result.getString("backendId")
         val session = result.getString("sessionId")
         require(backend == key.substringBefore('/') && session.isNotBlank() && "$backend/$session" != key)
+        return "$backend/$session"
+    }
+
+    /** 原生回退到某条消息之前（只回退对话上下文），返回同一来源下的新会话 key；原线程由调用方继续使用。 */
+    suspend fun rewind(key: String, anchor: String): String {
+        require(anchor.isNotBlank()) { "缺少后端消息定位信息" }
+        val result = checkNotNull(request("rewind", JSONObject().put("key", key).put("anchor", anchor), 90_000L))
+        val backend = result.getString("backendId")
+        val session = result.getString("sessionId")
+        require(backend == key.substringBefore('/') && session.isNotBlank() && "$backend/$session" != key) { "后端返回了无效的回退会话" }
         return "$backend/$session"
     }
 

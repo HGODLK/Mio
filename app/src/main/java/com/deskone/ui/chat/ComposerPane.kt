@@ -139,6 +139,7 @@ fun ComposerPane(
     modifier: Modifier = Modifier,
     backdropLayer: GraphicsLayer? = null,
     backdropBounds: () -> Rect = { Rect.Zero },
+    onCancelEdit: () -> Unit = {},
 ) {
     val palette = LocalDeskPalette.current
     val context = LocalContext.current
@@ -152,11 +153,14 @@ fun ComposerPane(
     val providers by graph.providers.providers.collectAsState()
     val preparingThreads by graph.agent.preparingThreads.collectAsState()
     val switchState by graph.agent.modelSwitch.state.collectAsState()
+    val editSession by graph.agent.editing.collectAsState()
+    val editingThis = editSession?.takeIf { it.threadId == thread.id }
     val info = snapshot.backends.firstOrNull { it.id == thread.backend.wire }
     val activeRecord = providers.firstOrNull { thread.backend.wire in it.bindings && it.available && !it.pending }
     val switching = switchState.switching && switchState.threadId == thread.id
     val preparing = thread.id in preparingThreads
-    val busyOptions = switching || preparing
+    val rewinding = editingThis?.busy == true
+    val busyOptions = switching || preparing || rewinding
     val supportsImages = VisualPolicy.supportsImages(activeRecord, caps?.model, info?.authOk == true && info.activeChannel == null, caps?.images != null)
     val maxImages = (caps?.images?.maxImagesPerMessage ?: 0).takeIf { it > 0 } ?: 4
     val targetBytes = minOf(5L * 1024 * 1024, (caps?.images?.maxImageBytes ?: 0L).takeIf { it > 0 } ?: (2L * 1024 * 1024))
@@ -251,7 +255,7 @@ fun ComposerPane(
         else -> null
     }
     val canSend = setupHint == null && caps != null && !streaming && !busyOptions && !imageBusy &&
-        (draft.isNotBlank() || pendingImages.isNotEmpty()) && supportsOrNoImages(pendingImages.size, supportsImages)
+        (draft.isNotBlank() || pendingImages.isNotEmpty() || editingThis?.imageIds?.isNotEmpty() == true) && supportsOrNoImages(pendingImages.size, supportsImages)
     fun submit() {
         if (!canSend) return
         val images = pendingImages.map { AgentInputImage(it.image.mediaType, it.image.base64, it.image.name) }
@@ -309,6 +313,34 @@ fun ComposerPane(
             priority = 5,
         ) {
             Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 10.dp, top = 12.dp, bottom = 8.dp)) {
+                if (editingThis != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            when {
+                                editingThis.busy -> "正在回退到这条消息并重新生成…"
+                                editingThis.imageIds.isNotEmpty() -> "正在编辑已发送消息 · 保留原图片 ${editingThis.imageIds.size} 张"
+                                else -> "正在编辑已发送消息 · 发送后在当前对话重新生成"
+                            },
+                            color = palette.accent,
+                            fontSize = DeskType.caption,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (!editingThis.busy) {
+                            Text(
+                                "取消",
+                                color = palette.textSecondary,
+                                fontSize = DeskType.caption,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(onClick = onCancelEdit)
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
                 if (pendingImages.isNotEmpty()) {
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         pendingImages.forEach { item ->

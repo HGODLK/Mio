@@ -11,9 +11,21 @@ const PLACEMENTS = new Set(['turn', 'steer', 'followup', 'now']);
 const DECISIONS = new Set(['allow-once', 'allow-always', 'reject']);
 const GOAL_ACTIONS = new Set(['set', 'pause', 'resume', 'clear']);
 const CONTEXT_DETAILS = new Set(['summary', 'full']);
+const MAX_ANCHOR = 1024;
 export const agentString = (value, max = 4096) => (typeof value === 'string' && value.length <= max ? value : undefined);
 const str = agentString;
 const bad = message => new AgentError('bad-request', message);
+
+/** 可选的消息锚点：去掉首尾空白后为空视为未指定；非字符串或超长直接拒绝。 */
+function anchorOf(message) {
+  const raw = message.anchor;
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== 'string') throw bad('anchor must be a string');
+  const anchor = raw.trim();
+  if (anchor === '') return undefined;
+  if (anchor.length > MAX_ANCHOR) throw bad(`anchor must be at most ${MAX_ANCHOR} characters`);
+  return anchor;
+}
 
 /** Agents start as plain processes: no shell expands `~`, so the bridge does. */
 const folderOf = cwd => (cwd === '~' ? homedir() : cwd?.startsWith('~/') ? join(homedir(), cwd.slice(2)) : cwd);
@@ -390,7 +402,14 @@ export function createAgentCommands(hub, {
       return (await hub.setEffort(str(message.key, 1024) ?? '', effort)) ?? {};
     },
     async fork(message) {
-      return hub.fork(str(message.key, 1024) ?? '');
+      return hub.fork(str(message.key, 1024) ?? '', anchorOf(message));
+    },
+    async rewind(message) {
+      const key = str(message.key, 1024);
+      if (!key) throw bad('key is required');
+      const anchor = anchorOf(message);
+      if (!anchor) throw bad('anchor is required');
+      return hub.rewind(key, anchor);
     },
     async compact(message) {
       await hub.compact(str(message.key, 1024) ?? '');

@@ -12,11 +12,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.deskone.AppGraph
 import com.deskone.core.model.Project
-import com.deskone.core.model.branchDraft
 import com.deskone.state.canRebind
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
-import com.deskone.ui.chat.ChatDraftMemory
 import com.deskone.ui.components.DeskModalDialog
 
 @Composable
@@ -58,11 +56,8 @@ internal fun WorkspaceBindingDialog(graph: AppGraph, threadId: String, dismiss: 
                 return
             }
         } else {
-            val draft = source.messages.lastOrNull()?.let { branchDraft(source.messages, it.id) }
-            val target = graph.threads.newInProject(project.id, source.backend)
-            graph.threads.renameThread(target.id, "分叉 · " + source.title.removePrefix("分叉 · "))
-            ChatDraftMemory.put(target.id, draft ?: ChatDraftMemory.get(threadId))
-            graph.shell.showToast("已在目标工作区创建对话，未发送")
+            // 由后端原生分叉整段对话到目标工作区；原对话保持不动，不再把聊天记录拼成文本草稿。
+            graph.agent.branchToProject(threadId, project.id, graph.shell::showToast)
         }
         dismiss()
         navigate()
@@ -71,7 +66,7 @@ internal fun WorkspaceBindingDialog(graph: AppGraph, threadId: String, dismiss: 
     DeskModalDialog(dismiss, Modifier.widthIn(max = 540.dp).fillMaxWidth(0.92f)) { close ->
         Text(if (move) "绑定工作区" else "在其他工作区继续", color = palette.textPrimary, fontSize = DeskType.title)
         Text(if (move) "将此对话和文字草稿移到目标工作区。"
-            else "原会话保留在原目录。新对话引用最近的正文作为草稿，不复制文件和工具记录。",
+            else "原会话保留在原目录。新对话由后端原生分叉保留全部消息，不复制工作区文件。",
             color = palette.textSecondary, fontSize = DeskType.detail)
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
             projects.forEach { project ->

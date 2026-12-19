@@ -254,13 +254,15 @@ private class AssistantSegment(
 private sealed class AgentRow {
     abstract var seq: Int
 
-    class User(override var seq: Int, val id: String, val time: Long, val text: String, val images: List<String>) : AgentRow()
+    class User(override var seq: Int, val id: String, val time: Long, val text: String, val images: List<String>, val anchor: String?) : AgentRow()
     class Assistant(override var seq: Int, val attemptId: String, var time: Long) : AgentRow() {
         val segments = ArrayList<AssistantSegment>()
         var segmentCount = 0
         var streaming: Boolean = true
         var interrupted: Boolean = false
         var model: String? = null
+        /** 后端原生消息/轮次锚点，供原生分叉或回退定位；没有时保持 null。 */
+        var anchor: String? = null
 
         fun closeReasoning(at: Long) {
             segments.lastOrNull()?.takeIf { it.kind == SegmentKind.REASONING && it.endedAt == null }?.endedAt = at
@@ -385,7 +387,7 @@ class AgentTranscript {
                 val ready = event.str("title")
                 if (!ready.isNullOrEmpty()) title = ready
             }
-            "session.title" -> title = event.str("title")
+            "session.title" -> event.str("title")?.takeIf { it.isNotBlank() }?.let { title = it }
             "session.cwd" -> event.str("cwd")?.let { cwd = it }
             "session.reset" -> {
                 clear()
@@ -552,7 +554,7 @@ class AgentTranscript {
         val open = openTurn?.let { turns[it] }
         if (open != null && !open.hasContent) open.startSeq = seq + 1
         val key = if (id.isNotEmpty()) "u:$id" else "u:#$seq"
-        put(key, AgentRow.User(seq, id, timeOf(event), text, event.optJSONArray("images")?.objects()?.mapNotNull { it.str("id") }.orEmpty()))
+        put(key, AgentRow.User(seq, id, timeOf(event), text, event.optJSONArray("images")?.objects()?.mapNotNull { it.str("id") }.orEmpty(), event.str("anchor")?.takeIf { it.isNotBlank() }))
     }
 
     private fun draft(attempt: String): String {
@@ -574,6 +576,7 @@ class AgentTranscript {
         if (kind != "text" && kind != "reasoning") return
         val key = draft(event.str("attemptId").orEmpty())
         val row = rows[key] as? AgentRow.Assistant ?: return
+        event.str("anchor")?.takeIf { it.isNotBlank() }?.let { row.anchor = it }
         if (!row.streaming) return
         val text = delta.str("text").orEmpty()
         if (text.isEmpty()) return
@@ -594,6 +597,7 @@ class AgentTranscript {
         val blocks = (event.optJSONArray("blocks") ?: JSONArray()).objects()
         val seq = positionOf(event)
         val row = rows[key] as? AgentRow.Assistant ?: return
+        event.str("anchor")?.takeIf { it.isNotBlank() }?.let { row.anchor = it }
         val at = timeOf(event)
         val canonical = if (event.has("canonical")) event.optBoolean("canonical") else true
         val canonicalSegments = blocks.mapNotNull { block ->
@@ -886,6 +890,7 @@ class AgentTranscript {
                     content = row.text,
                     imageIds = row.images,
                     clientMessageId = row.id,
+                    nativeAnchor = row.anchor,
                     createdAt = row.time,
                 )
                 continue
@@ -997,6 +1002,7 @@ class AgentTranscript {
         val textBlocks = blocks.filterIsInstance<TextBlock>()
         val reasoningBlocks = blocks.filterIsInstance<ReasoningBlock>()
         val tools = blocks.filterIsInstance<ToolCallBlock>().map { it.tool }
+        val nativeAnchor = rowsInGroup.asReversed().firstNotNullOfOrNull { (it as? AgentRow.Assistant)?.anchor }
         return ChatMessage(
             id = "turn-${turn?.number ?: rowsInGroup.firstOrNull()?.seq ?: 0}",
             role = MessageRole.ASSISTANT,
@@ -1015,6 +1021,7 @@ class AgentTranscript {
             durationMs = duration,
             inputTokens = turn?.inputTokens,
             outputTokens = turn?.outputTokens,
+            nativeAnchor = nativeAnchor,
         )
     }
 

@@ -10,7 +10,6 @@ import com.deskone.core.model.ModelSourceRef
 import com.deskone.core.model.ModelLabels
 import com.deskone.core.model.NativeModelRouting
 import com.deskone.core.model.SendState
-import com.deskone.core.model.ThreadTitle
 import com.deskone.dsh.AgentApiKeys
 import com.deskone.dsh.AgentAttachment
 import com.deskone.dsh.AgentBackendAuthView
@@ -51,6 +50,16 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+
+/** 已发送用户消息的原地编辑会话：只针对同一线程、同一条已确认消息。 */
+data class MessageEditSession(
+    val threadId: String,
+    val messageId: String,
+    val anchor: String,
+    val text: String,
+    val imageIds: List<String>,
+    val busy: Boolean = false,
+)
 
 /**
  * agent-host 的统一会话与设置控制器：对话只走这一条通道，不再有 DSH 引擎会话。
@@ -96,6 +105,9 @@ class AgentChatController internal constructor(
     /** 每个会话独立的运行状态，发送、等待工具与停止不再共用一个 activeThreadId。 */
     private val _runningThreads = MutableStateFlow<Set<String>>(emptySet())
     val runningThreads: StateFlow<Set<String>> = _runningThreads.asStateFlow()
+
+    private val _editing = MutableStateFlow<MessageEditSession?>(null)
+    val editing: StateFlow<MessageEditSession?> = _editing.asStateFlow()
 
     private val _snapshot = MutableStateFlow(AgentBackendsSnapshot())
     val snapshot: StateFlow<AgentBackendsSnapshot> = _snapshot.asStateFlow()
@@ -430,9 +442,8 @@ class AgentChatController internal constructor(
             if (it.role == MessageRole.USER && it.content.startsWith(prefix)) it.copy(content = it.content.removePrefix(prefix)) else it
         })
         val hostTitle = transcript.title?.takeIf { it.isNotBlank() }
-        val firstUser = messages.firstOrNull { it.role == MessageRole.USER && it.content.isNotBlank() }?.content
-        val derived = if (ThreadTitle.isDefault(thread.title)) firstUser?.let { ThreadTitle.fromUserMessage(it) } else null
-        val title = hostTitle ?: derived ?: thread.title
+        // 标题只采用 Agent 整理后通过 session.title / session.ready 回传的标题；不再用首条用户消息本地截断生成。
+        val title = hostTitle ?: thread.title
         threads.updateThread(threadId) { current ->
             current.copy(messages = messages, title = title, updatedAt = System.currentTimeMillis())
         }
@@ -925,12 +936,13 @@ class AgentChatController internal constructor(
                 keyToThread.remove(runtime.key)
                 error("后端当前模型不属于所选服务商渠道")
             }
+            val latest = threads.thread(thread.id) ?: current
             if (runtime.turn == null) {
-                if (thread.isDraft && !runtime.prepared) {
+                if (latest.isDraft && !runtime.prepared) {
                     // 兜底：未预初始化就发送时也按该来源的默认值先对齐再提交。
-                    applyDraftPreferences(opened, current, runtime)
+                    applyDraftPreferences(opened, latest, runtime)
                 } else if (!runtime.prepared) {
-                    restoreEffort(opened, current, runtime)
+                    restoreEffort(opened, latest, runtime)
                 }
             }
             runtime
@@ -999,10 +1011,14 @@ class AgentChatController internal constructor(
                 val runtime = openOrAttach(opened, source) ?: return@launch report("会话未连接")
                 if (threadId in runningThreads.value) return@launch report("请等待当前回合结束")
                 if (fork) {
-                    if (!runtime.capabilities.fork) return@launch report("该 Agent 不支持原生分叉，可用消息下方的正文分叉")
+                    if (legacySourceUnknown(source)) return@launch report("旧会话没有记录模型来源，不能保证分叉沿用原服务商；请新建对话")
+                    if (!runtime.capabilities.fork) return@launch report("该 Agent 不支持原生分叉；不会把聊天记录转成文本草稿")
                     val branch = threads.addBranch(source, opened.fork(runtime.key))
                     if (openOrAttach(opened, branch) == null) report("分叉已保存，尚未连接")
-                    else report("已创建原生分叉，与原会话共用工作区文件")
+                    else {
+                        threads.flushPersist()
+                        report("已创建原生分叉，原对话保持不变，共用工作区文件")
+                    }
                 } else {
                     if (!runtime.capabilities.compact) return@launch report("该 Agent 不支持压缩上下文")
                     opened.compact(runtime.key)
@@ -1011,6 +1027,206 @@ class AgentChatController internal constructor(
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 report("会话操作未确认，请检查主机连接和会话列表")
+            } finally {
+                sessionActions.remove(threadId)
+            }
+        }
+    }
+
+    /** 旧会话没有记录来源时，禁止原生分叉/回退到默认来源，避免跨来源串流。 */
+    private fun legacySourceUnknown(thread: ChatThread): Boolean =
+        ModelSourceCatalog.supportsSource(thread.backend) && ModelSourceRef.fromThread(thread) == null
+
+    private fun sessionCaps(threadId: String): AgentSessionCapabilities? =
+        _threadCapabilities.value[threadId] ?: runtimes[threadId]?.capabilities
+
+    /**
+     * 开始编辑一条已发送的用户消息：只允许当前线程内原地重来。
+     * 需要后端原生 rewind 能力与该消息的原生锚点；不新建线程、不拼接历史文本。
+     */
+    fun startEdit(threadId: String, messageId: String, report: (String) -> Unit): Boolean {
+        val thread = threads.thread(threadId) ?: return false
+        val message = thread.messages.firstOrNull { it.id == messageId } ?: return false
+        if (message.role != MessageRole.USER || message.sendState != SendState.SENT) return false
+        if (threadId in runningThreads.value || threadId in _preparingThreads.value || modelSwitch.isSwitching(threadId) || threadId in sessionActions) {
+            report("请等待当前回复或会话操作结束后再编辑"); return false
+        }
+        if (thread.remoteSessionId.isNullOrEmpty()) { report("会话尚未连接，暂时不能编辑"); return false }
+        if (legacySourceUnknown(thread)) { report("旧会话没有记录模型来源，不能原地重新生成；请新建对话"); return false }
+        if (sessionCaps(threadId)?.rewind != true) { report("当前 Agent 不支持原生回退，已发送消息不能原地编辑"); return false }
+        val anchor = message.nativeAnchor?.takeIf { it.isNotBlank() }
+        if (anchor == null) {
+            report("这条消息缺少后端定位信息，无法原地编辑；请新建对话继续")
+            return false
+        }
+        _editing.value = MessageEditSession(threadId, messageId, anchor, message.content, message.imageIds)
+        return true
+    }
+
+    fun cancelEdit(threadId: String) {
+        val current = _editing.value ?: return
+        if (current.threadId == threadId && !current.busy) _editing.value = null
+    }
+
+    fun cancelEditingOutside(threadId: String?) {
+        val current = _editing.value ?: return
+        if (!current.busy && current.threadId != threadId) _editing.value = null
+    }
+
+    /**
+     * 提交原地编辑：后端先回退到这条消息之前，成功后在同一个线程 ID 内切换到回退会话并重发。
+     * 原消息图片保留，用户新附加的图片一并发送；失败恢复编辑草稿，不产生第二个对话。
+     */
+    fun sendEdited(threadId: String, text: String, newImages: List<AgentInputImage> = emptyList(), report: (String) -> Unit = {}): Boolean {
+        val session = _editing.value?.takeIf { it.threadId == threadId } ?: return false
+        if (session.busy) return false
+        if (text.isBlank() && session.imageIds.isEmpty() && newImages.isEmpty()) return false
+        val thread = threads.thread(threadId) ?: return false
+        if (thread.messages.none { it.id == session.messageId }) { _editing.value = null; return false }
+        if (threadId in runningThreads.value || threadId in _preparingThreads.value || modelSwitch.isSwitching(threadId) || threadId in sessionActions) {
+            report("请等待当前回复或会话操作结束后再编辑"); return false
+        }
+        val opened = channelOrNull()
+        if (opened == null) {
+            report(unavailableMessage())
+            return false
+        }
+        _editing.value = session.copy(text = text, busy = true)
+        scope.launch {
+            var before: ChatThread? = null
+            var rewound = false
+            try {
+                val images = ArrayList<AgentInputImage>()
+                for (id in session.imageIds) {
+                    val bytes = sentImages.read(id) ?: error("原消息的图片已不可用，无法保留原图")
+                    images += AgentInputImage(mediaTypeOf(bytes), android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP), id)
+                }
+                images += newImages
+                val runtime = runtimes[threadId] ?: openOrAttach(opened, thread) ?: error("会话未连接")
+                if (threadId in runningThreads.value) error("请等待当前回复结束后再编辑")
+                if (!runtime.capabilities.rewind) error("当前 Agent 不支持原生回退")
+                before = threads.thread(threadId) ?: error("对话不存在")
+                if (before.messages.none { it.id == session.messageId }) error("要编辑的消息已不存在")
+                // 后端确认之前不动本地线程。编辑第一条用户消息时本来就没有历史需要回退，直接在同来源下新建干净会话，
+                // 避免 Claude 拒绝回退到第一条消息、旧 Codex 不支持 beforeTurnId 的限制。
+                val firstUser = before.messages.none { it.role == MessageRole.USER && it.sendState == SendState.SENT && it.id != session.messageId }
+                val rewoundKey = if (firstUser) {
+                    val fresh = withTimeout(60_000L) {
+                        opened.create(before.backend.wire, threads.project(before.projectId)?.guestPath, source = sourceForOpen(before), prepared = false)
+                    }
+                    fresh.session.key.ifBlank { error("后端没有返回新会话标识") }
+                } else {
+                    withTimeout(90_000L) { opened.rewind(runtime.key, session.anchor) }
+                }
+                rewound = true
+                runCatching { opened.detach(runtime.key) }
+                runtimes.remove(threadId, runtime)
+                keyToThread.remove(runtime.key)
+                transcripts.remove(threadId)
+                // 同一线程 ID 原地切到回退后的会话；清空本地消息，让后端回放成为历史唯一来源，避免 ID 不同导致重复。
+                threads.updateThread(threadId, persistNow = true) {
+                    it.copy(remoteSessionId = rewoundKey, prepared = false, messages = emptyList())
+                }
+                val updated = threads.thread(threadId) ?: error("对话不存在")
+                val attached = openOrAttach(opened, updated) ?: error("无法重新连接回退后的会话")
+                if (attached.key != rewoundKey) error("回退会话未确认")
+                if (!send(threadId, text, images)) error("无法提交修改后的消息")
+                _editing.value = null
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                val snapshot = before
+                if (rewound && snapshot != null) {
+                    // 回退已发生但重连/发送失败：恢复原线程指向与消息快照，编辑草稿仍可重试。
+                    runtimes.remove(threadId)?.let { old -> keyToThread.remove(old.key) }
+                    transcripts.remove(threadId)
+                    threads.updateThread(threadId, persistNow = true) {
+                        it.copy(
+                            remoteSessionId = snapshot.remoteSessionId,
+                            prepared = snapshot.prepared,
+                            messages = snapshot.messages,
+                            title = snapshot.title,
+                        )
+                    }
+                }
+                if (_editing.value?.threadId == threadId) _editing.value = session.copy(text = text, busy = false)
+                report("编辑消息失败：${error.message ?: "后端未确认"}")
+            }
+        }
+        return true
+    }
+
+    /** 从指定消息处原生分叉：后端 fork(anchor) 创建保留真实历史的新会话，不把聊天记录塞进输入框。 */
+    fun branchFromMessage(threadId: String, messageId: String, report: (String) -> Unit) {
+        val source = threads.thread(threadId) ?: return
+        if (source.remoteSessionId.isNullOrEmpty()) return report("会话尚未连接")
+        if (threadId in runningThreads.value || threadId in _preparingThreads.value || modelSwitch.isSwitching(threadId)) return report("请等待当前回复或会话操作结束后再分叉")
+        if (legacySourceUnknown(source)) return report("旧会话没有记录模型来源，不能保证分叉沿用原服务商；请新建对话")
+        val message = source.messages.firstOrNull { it.id == messageId } ?: return
+        val anchor = message.nativeAnchor?.takeIf { it.isNotBlank() } ?: return report("这条消息缺少后端定位信息，无法原生分叉")
+        if (sessionCaps(threadId)?.fork != true) return report("当前 Agent 不支持原生分叉；不会把聊天记录转成文本草稿")
+        val opened = ensureChannel() ?: return report(unavailableMessage())
+        if (!sessionActions.add(threadId)) return report("正在处理该会话")
+        scope.launch {
+            try {
+                val runtime = openOrAttach(opened, source) ?: return@launch report("会话未连接")
+                if (threadId in runningThreads.value) return@launch report("请等待当前回合结束")
+                if (!runtime.capabilities.fork) return@launch report("当前 Agent 不支持原生分叉")
+                val key = opened.fork(runtime.key, anchor)
+                val branch = threads.addBranch(source, key)
+                if (openOrAttach(opened, branch) == null) report("分叉已创建，尚未连接")
+                else {
+                    threads.flushPersist()
+                    report("已创建分叉对话，原对话保持不变")
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                report("分叉失败：${error.message ?: "后端未确认"}")
+            } finally {
+                sessionActions.remove(threadId)
+            }
+        }
+    }
+
+    private fun mediaTypeOf(bytes: ByteArray): String = when {
+        bytes.size >= 8 && bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() && bytes[2] == 0x4E.toByte() && bytes[3] == 0x47.toByte() -> "image/png"
+        bytes.size >= 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte() -> "image/jpeg"
+        bytes.size >= 6 && bytes.copyOfRange(0, 4).decodeToString() == "GIF8" -> "image/gif"
+        bytes.size >= 12 && bytes.copyOfRange(8, 12).decodeToString() == "WEBP" -> "image/webp"
+        else -> "image/jpeg"
+    }
+
+    /** 在其他工作区继续：由后端原生分叉整段对话，保留全部真实消息；不在输入框写转录文本。 */
+    fun branchToProject(threadId: String, projectId: String, report: (String) -> Unit) {
+        val source = threads.thread(threadId) ?: return
+        if (threads.project(projectId) == null) return report("目标工作区不存在")
+        if (projectId == source.projectId) return
+        if (source.isDraft) { report("空对话请直接绑定到目标工作区"); return }
+        if (source.remoteSessionId.isNullOrEmpty()) return report("会话尚未连接")
+        if (threadId in runningThreads.value || threadId in _preparingThreads.value || modelSwitch.isSwitching(threadId) || threadId in sessionActions) {
+            return report("请等待当前回复或会话操作结束后再继续")
+        }
+        if (legacySourceUnknown(source)) return report("旧会话没有记录模型来源，不能保证分叉沿用原服务商；请新建对话")
+        if (sessionCaps(threadId)?.fork != true) return report("当前 Agent 不支持原生分叉，无法把完整对话带到其它工作区")
+        val opened = ensureChannel() ?: return report(unavailableMessage())
+        if (!sessionActions.add(threadId)) return report("正在处理该会话")
+        scope.launch {
+            try {
+                val runtime = openOrAttach(opened, source) ?: return@launch report("会话未连接")
+                if (threadId in runningThreads.value) return@launch report("请等待当前回合结束")
+                if (!runtime.capabilities.fork) return@launch report("当前 Agent 不支持原生分叉")
+                val key = opened.fork(runtime.key)
+                val branch = threads.addBranch(source, key, projectId)
+                if (openOrAttach(opened, branch) == null) report("已在目标工作区创建分叉，尚未连接")
+                else {
+                    threads.flushPersist()
+                    report("已在目标工作区创建分叉，原对话保持不变")
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                report("在其它工作区继续失败：${error.message ?: "后端未确认"}")
             } finally {
                 sessionActions.remove(threadId)
             }
