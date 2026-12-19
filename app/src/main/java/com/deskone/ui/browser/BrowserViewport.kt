@@ -32,6 +32,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -46,59 +47,66 @@ import com.deskone.ui.components.DeskGlass
 import com.deskone.ui.components.DeskDivider
 
 /**
- * 地址栏旁的分辨率入口与悬浮玻璃菜单：
- * 显示方式 / 桌面分辨率 / 页面缩放（− 百分比 +，可点开预设档位）/ 恢复默认。
- * 所有修改立即应用；[onOpen] 用于用户开始调整视口时接管并停止 Agent。
+ * 地址栏旁的分辨率入口（宽窗格显示“分辨率 · 百分比”，中等宽度只显示分辨率）。
+ * 它只负责展示文案与上报锚点，弹层展开状态由 BrowserTabPane 统一持有，
+ * 这样工具条上常驻的缩放百分比也能打开同一个弹层。
+ * [onOpen] 传入入口在窗口中的位置作为弹层锚点，并用于用户开始调整视口时接管并停止 Agent。
  */
 @Composable
 internal fun ViewportMenuButton(
-    viewport: DesktopViewport,
-    onOpen: () -> Unit,
-    onApply: (DesktopViewport) -> Unit,
+    label: String,
+    onOpen: (Rect) -> Unit,
 ) {
     val palette = LocalDeskPalette.current
-    var expanded by remember { mutableStateOf(false) }
-    var anchor by remember { mutableStateOf(Rect.Zero) }
-
-    Box(Modifier.onGloballyPositioned { anchor = it.boundsInWindow() }) {
-        Row(
-            modifier = Modifier
-                .height(30.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .clickable {
-                    onOpen()
-                    expanded = true
-                }
-                .padding(horizontal = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Icon(
-                Icons.Rounded.AspectRatio,
-                contentDescription = "分辨率与缩放",
-                tint = palette.textSecondary,
-                modifier = Modifier.size(15.dp),
-            )
-            Text(
-                "${viewport.resolutionLabel} · ${viewport.zoom}%",
-                color = palette.textSecondary,
-                fontSize = DeskType.caption,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+    Row(
+        modifier = Modifier
+            .onGloballyPositioned { bounds = it.boundsInWindow() }
+            .height(30.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(role = Role.Button, onClickLabel = "打开分辨率与缩放设置") { onOpen(bounds) }
+            .padding(horizontal = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(
+            Icons.Rounded.AspectRatio,
+            contentDescription = "分辨率与缩放",
+            tint = palette.textSecondary,
+            modifier = Modifier.size(15.dp),
+        )
+        Text(
+            label,
+            color = palette.textSecondary,
+            fontSize = DeskType.caption,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
+}
 
+/**
+ * 悬浮玻璃视口弹层：显示方式 / 桌面分辨率 / 页面缩放（− 百分比 +，可点开预设档位）/ 恢复默认。
+ * 所有修改立即应用；[onApply] 由调用方统一处理“先停止 Agent 接管，再更新视口”。
+ */
+@Composable
+internal fun ViewportMenuPopup(
+    expanded: Boolean,
+    anchorBounds: Rect,
+    viewport: DesktopViewport,
+    onDismiss: () -> Unit,
+    onApply: (DesktopViewport) -> Unit,
+) {
     AnchoredPopup(
         expanded = expanded,
-        onDismiss = { expanded = false },
-        anchorBounds = anchor,
+        onDismiss = onDismiss,
+        anchorBounds = anchorBounds,
         modifier = Modifier.width(332.dp),
     ) {
         ViewportMenu(
             viewport = viewport,
             onApply = onApply,
-            onClose = { expanded = false },
+            onClose = onDismiss,
         )
     }
 }

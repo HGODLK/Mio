@@ -1,6 +1,7 @@
 package com.deskone.data.browser
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -98,9 +99,13 @@ class ViewportLayoutPlannerTest {
                         "css=${layout.expectedCssWidth} target=$targetCss res=$resolution zoom=$zoom dw=$dw",
                         abs(layout.expectedCssWidth - targetCss) <= targetCss * 0.01,
                     )
-                    // FIT_WIDTH 下整张卡片宽度都被渲染区覆盖，高度方向几乎精确填满
-                    assertEquals(dw.toFloat(), t.renderWidth * t.scale, 0.6f)
-                    assertEquals(dh.toFloat(), t.renderHeight * t.scale, 0.6f)
+                    // FIT_WIDTH 下渲染区必须完整覆盖卡片四边（不能留缝）；为消除 roundToInt 的半像素误差，
+                    // 统一缩放会抬到刚好铺满高度或宽度，另一方向最多多出不足 1px 并交给宿主裁剪。
+                    val coverW = t.renderWidth * t.scale
+                    val coverH = t.renderHeight * t.scale
+                    assertTrue("coverW=$coverW dw=$dw", coverW >= dw - 0.001f && coverW <= dw + 1f)
+                    assertTrue("coverH=$coverH dh=$dh", coverH >= dh - 0.001f && coverH <= dh + 1f)
+                    assertTrue("$resolution@$zoom ${dw}x$dh", layout.isEdgeToEdge())
                 }
             }
         }
@@ -304,5 +309,64 @@ class ViewportLayoutPlannerTest {
         val base = plan()
         assertEquals(base.coordinateSignature(), base.copy(version = 7).coordinateSignature())
         assertEquals(3, base.copy(version = 3).version)
+    }
+
+    @Test
+    fun `适应宽度四边覆盖显示区且不留底色细缝`() {
+        // 覆盖全部预设分辨率、缩放档位、常见窗格尺寸（含比桌面更宽/更窄、横宽/竖长）与密度：
+        // FIT_WIDTH 的偏移必须恒为 0，渲染区在宽高两个方向都必须不小于显示区，不允许 roundToInt 留下缝隙。
+        val displays = listOf(
+            320 to 520, 480 to 700, 600 to 1000, 720 to 800, 900 to 900,
+            1080 to 1400, 1400 to 1500, 1920 to 1080, 2400 to 1100, 2560 to 900,
+        )
+        for ((w, h) in DesktopViewport.RESOLUTION_PRESETS) {
+            for (zoom in DesktopViewport.ZOOM_PRESETS) {
+                for ((dw, dh) in displays) {
+                    for (density in listOf(1f, 2f, 2.75f)) {
+                        val layout = plan(width = w, height = h, zoom = zoom, displayWidth = dw, displayHeight = dh, density = density)
+                        val t = layout.transform
+                        val label = "${w}x$h@$zoom ${dw}x$dh density=$density -> ${t.renderWidth}x${t.renderHeight} scale=${t.scale}"
+                        assertEquals(label, 0f, t.offsetX, 0f)
+                        assertEquals(label, 0f, t.offsetY, 0f)
+                        val coverW = t.renderWidth * t.scale
+                        val coverH = t.renderHeight * t.scale
+                        assertTrue("$label coverW=$coverW", coverW >= dw - 0.01f)
+                        assertTrue("$label coverW=$coverW", coverW <= dw + 3f)
+                        assertTrue("$label coverH=$coverH", coverH >= dh - 0.01f)
+                        assertTrue("$label coverH=$coverH", coverH <= dh + 1f)
+                        assertTrue(label, layout.isEdgeToEdge())
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `完整显示与实际尺寸保留留白和居中语义不被贴边逻辑改变`() {
+        // 完整显示：用户主动选择，上下留白必须保留。
+        val contain = plan(fitMode = BrowserFitMode.FIT_CONTAIN, displayWidth = 720, displayHeight = 800)
+        assertEquals(0f, contain.transform.offsetX, 0.001f)
+        assertEquals(197.5f, contain.transform.offsetY, 0.001f)
+        assertFalse("完整显示的留白不应被贴边逻辑填满", contain.isEdgeToEdge())
+        // 卡片刻意取 16:9 时完整显示本来就铺满，这是分辨率与窗格恰好同比例，不是被拉伸。
+        assertTrue(plan(fitMode = BrowserFitMode.FIT_CONTAIN, displayWidth = 1600, displayHeight = 900).isEdgeToEdge())
+
+        // 实际尺寸：比例固定 1，超出部分平移查看。
+        val actual = plan(fitMode = BrowserFitMode.ACTUAL_SIZE, displayWidth = 720, displayHeight = 800)
+        assertEquals(1f, actual.transform.scale, 0.0001f)
+        assertEquals(0f, actual.transform.offsetX, 0.001f)
+        assertEquals(0f, actual.transform.offsetY, 0.001f)
+        // 此时渲染缓冲 1920×1080 本身就比 720×800 卡片大，内容从左上角铺满卡片，只是超出部分要平移查看。
+        assertTrue(actual.isEdgeToEdge())
+        val panned = plan(fitMode = BrowserFitMode.ACTUAL_SIZE, displayWidth = 720, displayHeight = 800, panX = 1200f, panY = 280f)
+        assertEquals(-1200f, panned.transform.offsetX, 0.001f)
+        assertEquals(-280f, panned.transform.offsetY, 0.001f)
+        assertEquals(1f, panned.transform.scale, 0.0001f)
+        assertFalse("平移后内容不再从显示区左上角开始", panned.isEdgeToEdge())
+        // 卡片比渲染缓冲更大时实际尺寸居中显示，不强行放大铺满。
+        val centered = plan(fitMode = BrowserFitMode.ACTUAL_SIZE, displayWidth = 2400, displayHeight = 1400)
+        assertEquals(240f, centered.transform.offsetX, 0.001f)
+        assertEquals(160f, centered.transform.offsetY, 0.001f)
+        assertFalse(centered.isEdgeToEdge())
     }
 }

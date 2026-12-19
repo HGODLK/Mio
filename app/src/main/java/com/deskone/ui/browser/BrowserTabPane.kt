@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -42,6 +43,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
@@ -85,6 +87,9 @@ fun BrowserTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
     val addressFocus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
+    // 分辨率入口与常驻缩放百分比共用同一个视口弹层的展开状态和锚点。
+    var viewportMenuOpen by remember { mutableStateOf(false) }
+    var viewportMenuAnchor by remember { mutableStateOf(Rect.Zero) }
 
     LaunchedEffect(active?.url, addressFocused) {
         if (!addressFocused) address = active?.url.orEmpty()
@@ -113,6 +118,12 @@ fun BrowserTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
                 addressFocusTick += 1
             }
         }
+    }
+    // 打开视口弹层（分辨率入口或百分比）同样视为用户接管，先停止 Agent 操作。
+    val openViewportMenu: (Rect) -> Unit = { anchor ->
+        graph.browserRequests.stop()
+        viewportMenuAnchor = anchor
+        viewportMenuOpen = true
     }
 
     Column(
@@ -176,50 +187,68 @@ fun BrowserTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
                 iconSize = 15.dp,
             )
         }
-        Row(
-            modifier = Modifier.fillMaxWidth().height(42.dp).padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            // 用户点击工具栏或地址栏导航即视为接管，先停止 Agent 操作。
-            DeskIconButton(Icons.Rounded.ArrowBack, "后退", { graph.browserRequests.stop(); graph.browser.back() }, enabled = state.canGoBack, size = 30.dp)
-            DeskIconButton(Icons.Rounded.ArrowForward, "前进", { graph.browserRequests.stop(); graph.browser.forward() }, enabled = state.canGoForward, size = 30.dp)
-            DeskIconButton(Icons.Rounded.Refresh, "刷新", { graph.browserRequests.stop(); graph.browser.reload() }, size = 30.dp)
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(32.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(palette.low)
-                    .padding(horizontal = 9.dp),
-                contentAlignment = Alignment.CenterStart,
+        // 地址栏工具条按可用宽度自适应：缩放三件套（− 百分比 +）始终常驻；
+        // 宽窗格保留“分辨率 · 百分比”入口，中等宽度只留分辨率文案，窄窗格收起独立入口、改由百分比打开同一个弹层。
+        BoxWithConstraints(Modifier.fillMaxWidth().height(42.dp)) {
+            val toolbarDensity = BrowserToolbarPolicy.densityFor(maxWidth.value)
+            val entryLabel = BrowserToolbarPolicy.entryLabel(toolbarDensity, viewport)
+            Row(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                BasicTextField(
-                    value = address,
-                    onValueChange = { address = it },
-                    singleLine = true,
-                    textStyle = TextStyle(color = palette.textSecondary, fontSize = DeskType.caption, fontFamily = MonoFamily),
-                    cursorBrush = SolidColor(palette.accent),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                    keyboardActions = KeyboardActions(onGo = {
-                        graph.browserRequests.stop()
-                        graph.browser.navigate(address)
-                        addressFocused = false
-                        focusManager.clearFocus()
-                        keyboard?.hide()
-                    }),
+                // 用户点击工具栏或地址栏导航即视为接管，先停止 Agent 操作。
+                DeskIconButton(Icons.Rounded.ArrowBack, "后退", { graph.browserRequests.stop(); graph.browser.back() }, enabled = state.canGoBack, size = 30.dp)
+                DeskIconButton(Icons.Rounded.ArrowForward, "前进", { graph.browserRequests.stop(); graph.browser.forward() }, enabled = state.canGoForward, size = 30.dp)
+                DeskIconButton(Icons.Rounded.Refresh, "刷新", { graph.browserRequests.stop(); graph.browser.reload() }, size = 30.dp)
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(addressFocus)
-                        .onFocusChanged { addressFocused = it.isFocused },
+                        .weight(1f)
+                        .height(32.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(palette.low)
+                        .padding(horizontal = 9.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    BasicTextField(
+                        value = address,
+                        onValueChange = { address = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = palette.textSecondary, fontSize = DeskType.caption, fontFamily = MonoFamily),
+                        cursorBrush = SolidColor(palette.accent),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                        keyboardActions = KeyboardActions(onGo = {
+                            graph.browserRequests.stop()
+                            graph.browser.navigate(address)
+                            addressFocused = false
+                            focusManager.clearFocus()
+                            keyboard?.hide()
+                        }),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(addressFocus)
+                            .onFocusChanged { addressFocused = it.isFocused },
+                    )
+                }
+                // 常驻缩放按钮：− / 当前百分比 / +。点 −/+ 先 stop 接管再按预设档位 stepZoom；
+                // 点百分比打开原视口弹层（分辨率、显示方式、预设缩放、恢复默认都保留）。
+                BrowserZoomControl(
+                    zoom = viewport.zoom,
+                    onStep = { direction -> applyViewport(graph.browser.viewport.value.stepZoom(direction)) },
+                    onOpenMenu = openViewportMenu,
                 )
+                if (entryLabel != null) {
+                    ViewportMenuButton(label = entryLabel, onOpen = openViewportMenu)
+                }
             }
-            ViewportMenuButton(
-                viewport = viewport,
-                onOpen = { graph.browserRequests.stop() },
-                onApply = applyViewport,
-            )
         }
+        ViewportMenuPopup(
+            expanded = viewportMenuOpen,
+            anchorBounds = viewportMenuAnchor,
+            viewport = viewport,
+            onDismiss = { viewportMenuOpen = false },
+            onApply = applyViewport,
+        )
         if (state.loadState == BrowserLoadState.LOADING) {
             Box(Modifier.fillMaxWidth().height(2.dp).background(palette.low)) {
                 Box(

@@ -1,5 +1,6 @@
 package com.deskone.data.browser
 
+import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
@@ -106,6 +107,18 @@ data class ViewportLayout(
         append(" o=").append(transform.offsetX).append(',').append(transform.offsetY)
         append(" p=").append(initialScalePercent)
     }
+
+    /**
+     * 内容是否从显示区左上角开始并铺满整个显示区（无留白、无居中、无平移；FIT_WIDTH 贴边回归用）。
+     * 允许 [tolerance] 像素的浮点误差。FIT_CONTAIN 的居中留白、ACTUAL_SIZE 平移后的偏移、
+     * 或卡片大于渲染缓冲时的居中，都返回 false；恰好同比例填满或实际尺寸缓冲本身大于卡片时返回 true。
+     */
+    fun isEdgeToEdge(tolerance: Float = 0.01f): Boolean {
+        val t = transform
+        return abs(t.offsetX) <= tolerance && abs(t.offsetY) <= tolerance &&
+            t.displayX(t.renderWidth.toFloat()) >= t.displayWidth - tolerance &&
+            t.displayY(t.renderHeight.toFloat()) >= t.displayHeight - tolerance
+    }
 }
 
 /** 坐标版本：布局签名变化时递增，旧截图坐标随之失效。 */
@@ -138,7 +151,8 @@ class CoordinateVersionTracker {
  *
  * - 桌面模式（desktop=true）下，100% 缩放时每个 CSS 像素映射 1 个渲染像素，页面按桌面分辨率宽度布局：
  *   cssW = width / zoom。渲染缓冲宽度至少为 width（卡片比桌面更宽时取卡片像素宽，避免放大模糊），
- *   FIT_WIDTH 的渲染高度按卡片宽高比动态计算，使内容正好填满卡片高度。
+ *   FIT_WIDTH 的渲染高度按卡片宽高比动态计算，使内容正好填满卡片高度；取整造成的半像素误差由统一缩放兜底，
+ *   保证渲染区完整覆盖显示区（无留白细缝）。FIT_CONTAIN 与 ACTUAL_SIZE 的居中、留白和平移语义不变。
  * - 移动模式（desktop=false）下，100% 缩放时每个 CSS 像素映射 density 个渲染像素（即 1 CSS 像素 = 1dp），
  *   页面按 width/density 的自然 CSS 宽度布局。
  * - 页面缩放只改变初始缩放（CSS 视口宽度 = 桌面宽度 / 缩放），窗口适配只改变渲染缓冲与原生缩放，
@@ -203,8 +217,12 @@ object BrowserViewportLayoutPlanner {
         var outPanY = 0f
         when (settings.fitMode) {
             BrowserFitMode.FIT_WIDTH -> {
-                scale = dw.toFloat() / renderWidth.toFloat()
-                renderHeight = (dh / scale.toDouble()).roundToInt().coerceAtLeast(1)
+                val widthScale = dw.toFloat() / renderWidth.toFloat()
+                renderHeight = (dh / widthScale.toDouble()).roundToInt().coerceAtLeast(1)
+                // 贴边：宽度适配是主约束；高度按 roundToInt 取整可能少算半个像素，底部会露出宿主底色细缝。
+                // 此时把统一缩放抬到刚好铺满高度（横向通常只多出不到 1px、极端宽扁窗格约 2px，由宿主裁剪），
+                // 保证页面四边完整覆盖显示区、不留底色细缝。
+                scale = max(widthScale, dh.toFloat() / renderHeight.toFloat())
                 offsetX = 0f
                 offsetY = 0f
             }
@@ -234,7 +252,8 @@ object BrowserViewportLayoutPlanner {
             while (renderWidth.toLong() * renderHeight > DesktopViewport.MAX_RENDER_PIXELS && renderHeight > 1) renderHeight--
             when (settings.fitMode) {
                 BrowserFitMode.FIT_WIDTH -> {
-                    scale = dw.toFloat() / renderWidth.toFloat()
+                    // 与第三步一致：宽度适配为主，统一缩放钳到同时铺满高度，避免底部留缝。
+                    scale = max(dw.toFloat() / renderWidth.toFloat(), dh.toFloat() / renderHeight.toFloat())
                     offsetX = 0f
                     offsetY = 0f
                 }

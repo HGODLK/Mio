@@ -155,4 +155,39 @@ class ViewportTransformTest {
         assertTrue(small.width.toLong() * small.height <= 100_000)
         assertEquals(2f, small.width.toFloat() / small.height, 0.02f)
     }
+
+    @Test
+    fun `贴边取整后的统一缩放仍让截图坐标单调映射到渲染区`() {
+        // 720×800 卡片、1920×1080@100%：渲染缓冲 1920×2133，统一缩放取到刚好铺满高度（≈0.3750586），
+        // 比旧的 720/1920 略大 0.00006，用来消除 roundToInt 在底部留下的半像素缝隙。
+        val layout = BrowserViewportLayoutPlanner.plan(DesktopViewport.DEFAULT, 720, 800, 2f)!!
+        val t = layout.transform
+        assertTrue("贴边后的 FIT_WIDTH 应覆盖整个显示区", layout.isEdgeToEdge())
+        assertEquals(1920, t.renderWidth)
+        assertEquals(2133, t.renderHeight)
+        assertEquals(0f, t.offsetX, 0f)
+        assertEquals(0f, t.offsetY, 0f)
+
+        // 屏幕四角与中心都映射到渲染区内，方向不变；与旧比例 0.375 的坐标差小于 0.5 像素。
+        val topLeft = t.screenshotToRender(0f, 0f, 720, 800)!!
+        assertEquals(0f, topLeft.x, 0.001f)
+        assertEquals(0f, topLeft.y, 0.001f)
+        val bottomRight = t.screenshotToRender(719f, 799f, 720, 800)!!
+        assertTrue("x=${bottomRight.x}", bottomRight.x > 1916f && bottomRight.x < 1920f)
+        assertTrue("y=${bottomRight.y}", bottomRight.y > 2129f && bottomRight.y < 2133f)
+        assertEquals(719f / 0.375f, bottomRight.x, 0.5f)
+        assertEquals(799f / 0.375f, bottomRight.y, 0.5f)
+        val center = t.screenshotToRender(360f, 400f, 720, 800)!!
+        assertEquals(360f / t.scale, center.x, 0.001f)
+        assertEquals(400f / t.scale, center.y, 0.001f)
+        // 正向映射与截图→渲染严格互为反函数，Agent 点击与截图共用同一坐标空间。
+        assertEquals(360f, t.displayX(center.x), 0.001f)
+        assertEquals(400f, t.displayY(center.y), 0.001f)
+        assertEquals(719f, t.displayX(bottomRight.x), 0.05f)
+        assertEquals(799f, t.displayY(bottomRight.y), 0.05f)
+        assertTrue("底边内容必须落在渲染缓冲内", t.containsRender(bottomRight.x, bottomRight.y))
+        // 越界保护与旧语义一致。
+        assertNull(t.screenshotToRender(720f, 0f, 720, 800))
+        assertNull(t.screenshotToRender(0f, 800f, 720, 800))
+    }
 }
