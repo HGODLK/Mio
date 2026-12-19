@@ -187,6 +187,7 @@ class DeskPopupPositionProvider(
     private val anchor: Rect,
     private val gapPx: Int,
     private val alignEnd: Boolean = true,
+    private val placed: (IntOffset) -> Unit = {},
 ) : PopupPositionProvider {
     override fun calculatePosition(
         anchorBounds: IntRect,
@@ -201,7 +202,7 @@ class DeskPopupPositionProvider(
             y = anchor.top.roundToInt() - gapPx - popupContentSize.height
         }
         val clampedY = y.coerceIn(8, (windowSize.height - popupContentSize.height - 8).coerceAtLeast(8))
-        return IntOffset(clampedX, clampedY)
+        return IntOffset(clampedX, clampedY).also(placed)
     }
 }
 
@@ -223,25 +224,28 @@ fun AnchoredPopup(
     if (!expanded && !mounted) return
     val density = LocalDensity.current
     val gap = with(density) { 8.dp.roundToPx() }
+    var origin by remember { mutableStateOf(IntOffset.Zero) }
+    val provider = remember(anchorBounds, gap, alignEnd) {
+        DeskPopupPositionProvider(anchorBounds, gap, alignEnd) { origin = it }
+    }
     Popup(
-        popupPositionProvider = DeskPopupPositionProvider(anchorBounds, gap, alignEnd),
+        popupPositionProvider = provider,
         onDismissRequest = onDismiss,
         properties = PopupProperties(focusable = true, dismissOnBackPress = true, dismissOnClickOutside = true),
     ) {
         // Popup 是独立窗口，自带 AndroidComposeView 会重置 LocalDensity；在内容最外层补回整体界面缩放。
         ProvideUiScaleDensity {
-            // anchorBounds 是窗口物理像素坐标，比较基准也要用真实设备密度换算屏幕高度，不能吃界面缩放。
-            val screenHeightPx = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp *
-                LocalContext.current.resources.displayMetrics.density
-            val topAnchor = anchorBounds.center.y < screenHeightPx / 2f
             Box(modifier.graphicsLayer {
                 val p = progress.value
                 alpha = p
                 scaleX = 0.94f + 0.06f * p
                 scaleY = scaleX
-                translationY = (if (topAnchor) -10.dp else 10.dp).toPx() * (1f - p)
+                // 使用布局裁切后的真实弹层位置，窄窗和靠边菜单也从按钮处展开。
+                val x = (anchorBounds.center.x - origin.x) / size.width.coerceAtLeast(1f)
+                val y = (anchorBounds.center.y - origin.y) / size.height.coerceAtLeast(1f)
+                translationY = (if (y < 0.5f) -10.dp else 10.dp).toPx() * (1f - p)
                 transformOrigin = androidx.compose.ui.graphics.TransformOrigin(
-                    if (alignEnd) 1f else 0f, if (topAnchor) 0f else 1f,
+                    x.coerceIn(0f, 1f), y.coerceIn(0f, 1f),
                 )
             }) { content() }
         }

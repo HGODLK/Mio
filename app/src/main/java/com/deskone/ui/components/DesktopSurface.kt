@@ -43,7 +43,7 @@ internal fun Modifier.deskFeedback(source: MutableInteractionSource, selected: B
     val palette = LocalDeskPalette.current
     val hovered by source.collectIsHoveredAsState()
     val pressed by source.collectIsPressedAsState()
-    val scale = animateFloatAsState(if (pressed) 0.92f else 1f, deskTween(if (pressed) 80 else 160), label = "按钮按压")
+    val scale = animateFloatAsState(if (pressed) 0.95f else 1f, deskTween(if (pressed) 80 else 160), label = "按钮按压")
     val color by animateColorAsState(when {
         selected -> palette.accentSoft
         enabled && hovered -> palette.high

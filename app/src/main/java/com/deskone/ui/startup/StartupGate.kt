@@ -1,7 +1,7 @@
 package com.deskone.ui.startup
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
+import com.deskone.motion.DeskEase
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -43,7 +43,7 @@ import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import kotlinx.coroutines.launch
 
-private val StartupEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+private val StartupEasing = DeskEase
 private val MaskLight = Color(0xFFF7F8FA)
 private val MaskDark = Color(0xFF121314)
 

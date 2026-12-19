@@ -3,6 +3,8 @@ package com.deskone.ui.workbench
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.*
@@ -93,7 +95,11 @@ internal fun PaneGrid(graph: AppGraph, mode: DeskLayoutMode) {
                                 drop = paneDrop(panes.size, px / widthPx, py / heightPx, layout.left / safeW, layout.top / safeH, state.splitLeft)
                             }
                         }
-                        Column(Modifier.offset { IntOffset(x.roundToPx(), y.roundToPx()) }.size(width, height).zIndex(if (moving) 2f else 0f).graphicsLayer {
+                        Column(Modifier.offset { IntOffset(x.roundToPx(), y.roundToPx()) }.layout { measurable, _ ->
+                            // 在测量阶段读取尺寸，避免每帧重组整棵工作台。
+                            val child = measurable.measure(Constraints.fixed(width.roundToPx().coerceAtLeast(0), height.roundToPx().coerceAtLeast(0)))
+                            layout(child.width, child.height) { child.place(0, 0) }
+                        }.zIndex(if (moving) 2f else 0f).graphicsLayer {
                             alpha = enter.value * if (moving) .74f else 1f
                             scaleX = if (moving) .96f else .98f + .02f * enter.value
                             scaleY = scaleX

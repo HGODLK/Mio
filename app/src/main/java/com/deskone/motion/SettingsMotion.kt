@@ -11,7 +11,7 @@ import androidx.compose.ui.unit.sp
  * 所有时长单位为毫秒，位移单位为 dp。
  */
 object SettingsMotion {
-    /** 与 [DeskEase] 同一条曲线：CubicBezierEasing(0.22f, 1f, 0.36f, 1f)。 */
+    /** 与 [DeskEase] 同一条曲线：CubicBezierEasing(0.2f, 0f, 0f, 1f)。 */
     val Easing: CubicBezierEasing get() = DeskEase
 
     // 左侧导航：项高 44dp、间距 4dp、内边距 12dp、选中背景圆角 12dp、图标 18dp、图标文字间距 12dp、字号 14sp。
@@ -68,12 +68,13 @@ data class PageMotionPlan(
     val exitingAlpha: Float,
     val exitingDurationMillis: Int,
     val exitingDelayMillis: Int,
+    val horizontal: Boolean = false,
 )
 
 /** 设置页切换规则：主分类之间上下切换，同一主分类内主页面与二级页之间左右切换。 */
 object SettingsTransitions {
     /**
-     * 主分类按 通用(0) / 模型与 Agent(1) / 关于(2) 排列。
+     * 主分类按导航顺序排列。
      * 跨主分类一律按上下方向切换（即使旧页正停在二级页，主分类导航仍切换主分类）；
      * 同一主分类内主页面与二级页之间按左右方向切换。
      */
@@ -106,6 +107,7 @@ object SettingsTransitions {
         val distance = SettingsMotion.DetailDistance.value
         val sign = if (forward) 1f else -1f
         return PageMotionPlan(
+            horizontal = true,
             enteringOffsetDp = sign * distance,
             enteringAlpha = 0f,
             enteringDurationMillis = SettingsMotion.DETAIL_MILLIS,

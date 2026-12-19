@@ -8,7 +8,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.ui.MotionDurationScale
 
 /** 设置页导航、页面切换与常规界面转场统一使用的唯一缓动曲线。 */
-val DeskEase: CubicBezierEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+val DeskEase: CubicBezierEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 
 /** 常规界面转场。 */
 fun <T> deskTween(responseMillis: Int = 320, delayMillis: Int = 0): FiniteAnimationSpec<T> =

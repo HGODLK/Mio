@@ -8,6 +8,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
 import com.deskone.motion.DeskMotionDurationScale
+import com.deskone.motion.deskFrameClock
 import com.deskone.ui.DeskOneApp
 
 class MainActivity : ComponentActivity() {
@@ -21,10 +22,23 @@ class MainActivity : ComponentActivity() {
             window.isNavigationBarContrastEnforced = false
         }
         container.browserController.attach(this)
-        val composition = window.decorView.createLifecycleAwareWindowRecomposer(DeskMotionDurationScale, lifecycle)
+        val composition = window.decorView.createLifecycleAwareWindowRecomposer(DeskMotionDurationScale + deskFrameClock(), lifecycle)
         setContent(parent = composition) {
             DeskOneApp(container)
         }
+    }
+
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        // 复用当前页面的返回栈，根页面没有可退层级时不退出应用。
+        if (event.keyCode == android.view.KeyEvent.KEYCODE_ESCAPE && event.hasNoModifiers() &&
+            onBackPressedDispatcher.hasEnabledCallbacks()
+        ) {
+            if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                onBackPressedDispatcher.onBackPressed()
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onKeyShortcut(keyCode: Int, event: android.view.KeyEvent): Boolean =

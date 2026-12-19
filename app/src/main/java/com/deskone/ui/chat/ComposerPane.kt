@@ -475,7 +475,7 @@ private fun SendActionButton(streaming: Boolean, enabled: Boolean, onStop: () ->
     val palette = LocalDeskPalette.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed && enabled) 0.88f else 1f, deskTween(if (pressed) 90 else 150), label = "发送按压")
+    val scale by animateFloatAsState(if (pressed && enabled) 0.95f else 1f, deskTween(if (pressed) 90 else 150), label = "发送按压")
     val background by animateColorAsState(if (!streaming && enabled) palette.sendBg else palette.high, deskTween(140), label = "发送背景")
     Box(
         modifier = Modifier.size(34.dp).graphicsLayer { scaleX = scale; scaleY = scale }.clip(CircleShape)

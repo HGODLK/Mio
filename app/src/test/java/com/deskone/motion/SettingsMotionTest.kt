@@ -8,6 +8,12 @@ import org.junit.Test
 
 /** 第十一章：设置左侧导航参数、统一缓动、主分类上下切换与二级页左右切换的纯逻辑计划。 */
 class SettingsMotionTest {
+    @Test fun onlyDetailTransitionsMoveHorizontally() {
+        assertEquals(false, SettingsTransitions.vertical(VerticalPageDirection.UP).horizontal)
+        assertEquals(true, SettingsTransitions.horizontal(true).horizontal)
+        assertEquals(true, SettingsTransitions.horizontal(false).horizontal)
+    }
+
     @Test fun navMetricsMatchSpec() {
         assertEquals(44f, SettingsMotion.NavItemHeight.value, 0f)
         assertEquals(4f, SettingsMotion.NavItemSpacing.value, 0f)
@@ -31,7 +37,7 @@ class SettingsMotionTest {
     }
 
     @Test fun singleEasingCurveIsSharedAcrossApp() {
-        val expected = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+        val expected = CubicBezierEasing(0.2f, 0f, 0f, 1f)
         assertSame(DeskEase, SettingsMotion.Easing)
         for (step in 0..20) {
             val t = step / 20f

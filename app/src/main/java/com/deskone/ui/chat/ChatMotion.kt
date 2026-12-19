@@ -1,7 +1,7 @@
 package com.deskone.ui.chat
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
+import com.deskone.motion.DeskEase
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
@@ -21,7 +21,7 @@ import kotlin.math.roundToInt
  */
 
 /** 对话入场与状态过渡统一使用的缓动：起步快、落位稳，不回弹。 */
-internal val ChatMotionEase = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+internal val ChatMotionEase = DeskEase
 
 /** 新阶段 / 新块首次入场时长（毫秒），落在 220–280ms 区间。 */
 internal const val ChatEntranceMillis: Int = 260

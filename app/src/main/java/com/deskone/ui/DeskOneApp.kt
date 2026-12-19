@@ -210,7 +210,10 @@ private fun DeskOneReady(graph: AppGraph, lightTheme: Boolean, mode: DeskLayoutM
         }
     }
 
-    Box(Modifier.fillMaxSize().background(palette.lowest).onPreviewKeyEvent { graph.handleShortcut(it.nativeKeyEvent) }) {
+    val drawer = androidx.compose.runtime.remember { com.deskone.motion.DrawerMotion(shell.sidebarOpen) }
+    drawer.Follow(shell.sidebarOpen)
+    Box(Modifier.fillMaxSize().background(palette.lowest)
+        .then(drawer.gestures(shell.sidebarOpen, graph.shell::setSidebar)).onPreviewKeyEvent { graph.handleShortcut(it.nativeKeyEvent) }) {
         LaunchedEffect(mode.ratio) { graph.shell.onLayoutMode(mode) }
 
         val overlayOpen = shell.sidebarOpen
@@ -227,7 +230,7 @@ private fun DeskOneReady(graph: AppGraph, lightTheme: Boolean, mode: DeskLayoutM
             if (mode.workbenchDocked) com.deskone.ui.workbench.PaneGrid(graph, mode)
             else PhoneContent(graph, mode, workbenchOpen = shell.workbenchOpen)
         }) {
-            SidebarOverlay(graph, onDismiss = { graph.shell.setSidebar(false) })
+            SidebarOverlay(graph, progress = drawer, onDismiss = { graph.shell.setSidebar(false) })
             shell.toast?.let { toast ->
                 Box(Modifier.fillMaxSize().padding(bottom = 24.dp), contentAlignment = Alignment.BottomCenter) {
                     com.deskone.ui.components.WindowGlass(shape = RoundedCornerShape(14.dp)) {

@@ -1,7 +1,8 @@
 package com.deskone.motion
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateTo
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,7 +30,7 @@ import kotlinx.coroutines.launch
 /** 单页的位移 / 透明度动画状态；页面成为退出页时继续复用，保留内容组合状态。 */
 @Stable
 private class PageVisual<T>(val page: T) {
-    val offsetDp = Animatable(0f)
+    val offsetDp = Animatable(Offset.Zero, Offset.VectorConverter)
     val alpha = Animatable(1f)
 }
 
@@ -47,11 +48,12 @@ private class PageHostState<T>(initial: T) {
         val exiting = current
         if (exiting.page == target) return null
         val motion = plan(exiting.page, target) ?: return null
-        val entering = PageVisual(target)
         val nextLayer = 1 - currentLayer
+        val returning = (if (nextLayer == 0) layer0 else layer1)?.takeIf { it.page == target }
+        val entering = returning ?: PageVisual(target)
         if (nextLayer == 0) layer0 = entering else layer1 = entering
         currentLayer = nextLayer
-        return PageMove(exiting = exiting, entering = entering, plan = motion)
+        return PageMove(exiting = exiting, entering = entering, plan = motion, returning = returning != null)
     }
 
     /** 只清除刚完成退出的那一层；该层已被后续切换复用时不处理。 */
@@ -62,7 +64,7 @@ private class PageHostState<T>(initial: T) {
     }
 }
 
-private class PageMove<T>(val exiting: PageVisual<T>, val entering: PageVisual<T>, val plan: PageMotionPlan)
+private class PageMove<T>(val exiting: PageVisual<T>, val entering: PageVisual<T>, val plan: PageMotionPlan, val returning: Boolean)
 
 /**
  * 可打断的页面切换宿主：最多只保留当前页（唯一可交互）和一个退出页（禁用指针与无障碍语义）。
@@ -81,21 +83,25 @@ internal fun <T> DeskPageHost(
     LaunchedEffect(target) {
         val move = state.beginSwitch(target, plan) ?: return@LaunchedEffect
         focusManager.clearFocus(force = true)
-        move.entering.offsetDp.snapTo(move.plan.enteringOffsetDp)
-        move.entering.alpha.snapTo(move.plan.enteringAlpha)
-        val enterSpec = tween<Float>(move.plan.enteringDurationMillis, move.plan.enteringDelayMillis, DeskEase)
+        fun offset(value: Float) = if (move.plan.horizontal) Offset(value, 0f) else Offset(0f, value)
+        if (!move.returning) {
+            move.entering.offsetDp.snapTo(offset(move.plan.enteringOffsetDp))
+            move.entering.alpha.snapTo(move.plan.enteringAlpha)
+        }
+        val delay = if (move.returning) 0 else move.plan.enteringDelayMillis
+        val enterSpec = tween<Float>(move.plan.enteringDurationMillis, delay, DeskEase)
         val exitSpec = tween<Float>(move.plan.exitingDurationMillis, move.plan.exitingDelayMillis, DeskEase)
         coroutineScope {
             launch {
                 coroutineScope {
-                    launch { move.exiting.offsetDp.animateTo(move.plan.exitingOffsetDp, exitSpec) }
+                    launch { move.exiting.offsetDp.animateTo(offset(move.plan.exitingOffsetDp), deskTween(move.plan.exitingDurationMillis, move.plan.exitingDelayMillis)) }
                     launch { move.exiting.alpha.animateTo(move.plan.exitingAlpha, exitSpec) }
                 }
                 state.finishExit(move.exiting)
             }
             launch {
                 coroutineScope {
-                    launch { move.entering.offsetDp.animateTo(0f, enterSpec) }
+                    launch { move.entering.offsetDp.animateTo(Offset.Zero, deskTween(move.plan.enteringDurationMillis, delay)) }
                     launch { move.entering.alpha.animateTo(1f, enterSpec) }
                 }
             }
@@ -119,7 +125,9 @@ private fun <T> PageLayer(
             .fillMaxSize()
             .zIndex(if (current) 1f else 0f)
             .graphicsLayer {
-                translationY = visual.offsetDp.value.dp.toPx()
+                val distance = (size.width / 480.dp.toPx()).coerceIn(0.7f, 1.25f)
+                translationX = visual.offsetDp.value.x.dp.toPx() * distance
+                translationY = visual.offsetDp.value.y.dp.toPx() * distance
                 alpha = visual.alpha.value
             }
         val layerModifier = if (current) {

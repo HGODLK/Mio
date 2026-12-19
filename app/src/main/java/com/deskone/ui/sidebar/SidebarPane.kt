@@ -150,18 +150,16 @@ fun SidebarDocked(graph: AppGraph, modifier: Modifier = Modifier) {
 
 /**
  * 悬浮侧栏：从左边浮出，点空白处收起；打开会话或新建后自动收起。
- * 展开 280ms、收起 220ms；X 位移 -24dp→0、透明度 0→1、缩放 0.985→1；背景遮罩最大黑色 6%。
+ * 边缘拖动时跟随指针，松手后按临界阻尼归位。
  * 侧栏浮层不参与工作台的宽度布局，切换期间主工作台宽度保持不变。
  */
 @Composable
-fun SidebarOverlay(graph: AppGraph, onDismiss: () -> Unit) {
+fun SidebarOverlay(graph: AppGraph, progress: com.deskone.motion.DrawerMotion, onDismiss: () -> Unit) {
     val shellState by graph.shell.state.collectAsState()
     val open = shellState.sidebarOpen
-    val progress = remember { Animatable(if (open) 1f else 0f) }
-    LaunchedEffect(open) { progress.animateTo(if (open) 1f else 0f, deskTween(if (open) 280 else 220)) }
-    if (!open && progress.value == 0f) return
+    val mounted by remember(progress) { androidx.compose.runtime.derivedStateOf { progress.value > 0f } }
+    if (!open && !mounted) return
     val drawerWidth = 304.dp
-    val slidePx = with(LocalDensity.current) { 24.dp.toPx() }
     Box(Modifier.fillMaxSize()) {
         // 背景遮罩最大黑色 6%，随展开进度渐入；不做全屏模糊，避免占用同屏两层模糊预算。
         Box(
@@ -181,7 +179,7 @@ fun SidebarOverlay(graph: AppGraph, onDismiss: () -> Unit) {
                 .fillMaxHeight()
                 .graphicsLayer {
                     val p = progress.value.coerceIn(0f, 1f)
-                    translationX = -(1f - p) * slidePx
+                    translationX = -(1f - p) * (size.width + 8.dp.toPx())
                     alpha = p
                     val scale = 0.985f + 0.015f * p
                     scaleX = scale

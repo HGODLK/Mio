@@ -9,6 +9,7 @@ internal enum class DesktopCommand(val title: String, val key: Int, val shortcut
     QUICK_OPEN("快速打开文件", KeyEvent.KEYCODE_P, "Ctrl P"),
     REVIEW("审查 Git 变更", KeyEvent.KEYCODE_G, "Ctrl G"),
     TASKS("Agent 任务", KeyEvent.KEYCODE_J, "Ctrl J"),
+    NEXT("切换对话", KeyEvent.KEYCODE_TAB, "Ctrl Tab"),
     NEW("新建对话", KeyEvent.KEYCODE_N, "Ctrl N"),
     INPUT("聚焦输入框", KeyEvent.KEYCODE_L, "Ctrl L"),
     SIDE("切换侧栏", KeyEvent.KEYCODE_B, "Ctrl B"),
@@ -24,7 +25,21 @@ internal enum class DesktopCommand(val title: String, val key: Int, val shortcut
             PALETTE -> shell.setCommands(true)
             QUICK_OPEN -> shell.setFiles(true)
             REVIEW -> shell.setReview(true)
-            TASKS -> shell.setTasks(true)
+            TASKS -> if (graph.agent.runningThreads.value.isNotEmpty()) {
+                shell.setSidebar(true)
+                shell.setTasks(true)
+            }
+            NEXT -> {
+                val repo = graph.threads
+                val current = repo.selectedThreadId.value
+                val ids = repo.threads.value.filter {
+                    !it.archived && (!it.isDraft || it.id == current) && it.projectId == repo.selectedProjectId.value
+                }.map { it.id }
+                if (ids.isNotEmpty()) {
+                    repo.selectThread(ids[(ids.indexOf(current) + 1) % ids.size])
+                    shell.revealChat()
+                }
+            }
             NEW -> {
                 graph.threads.newThread()
                 shell.revealChat()
@@ -48,7 +63,7 @@ internal fun AppGraph.handleShortcut(event: KeyEvent): Boolean {
     if (!event.hasModifiers(KeyEvent.META_CTRL_ON) || shell.state.value.settingsOpen || shell.state.value.commandsOpen || shell.state.value.filesOpen || shell.state.value.tasksOpen || shell.state.value.reviewOpen) return false
     val shellState = shell.state.value
     if (WorkbenchTab.CODE in shellState.panes &&
-        event.keyCode in listOf(KeyEvent.KEYCODE_S, KeyEvent.KEYCODE_W, KeyEvent.KEYCODE_TAB)
+        event.keyCode in listOf(KeyEvent.KEYCODE_S, KeyEvent.KEYCODE_W, KeyEvent.KEYCODE_PAGE_DOWN)
     ) {
         val editor = workspace.state.value
         val path = editor.selectedPath ?: return false
@@ -56,7 +71,7 @@ internal fun AppGraph.handleShortcut(event: KeyEvent): Boolean {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_S -> workspace.saveEditor()
                 KeyEvent.KEYCODE_W -> workspace.closeFile(path)
-                KeyEvent.KEYCODE_TAB -> if (editor.openPaths.size > 1) {
+                KeyEvent.KEYCODE_PAGE_DOWN -> if (editor.openPaths.size > 1) {
                     workspace.openFile(editor.openPaths[(editor.openPaths.indexOf(path) + 1) % editor.openPaths.size])
                 }
             }
