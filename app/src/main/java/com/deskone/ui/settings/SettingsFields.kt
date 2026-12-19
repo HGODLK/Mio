@@ -70,7 +70,7 @@ internal fun SettingsField(
  * 选中态使用高对比实底：accent 背景 + onAccent 文字 + SemiBold，未选中为 high 灰底 + textSecondary；
  * 这样协议选择、绑定 Agent、来源分段等所有调用点的选中项都能一眼分辨。
  * 部分调用点把 selected=true 当作主按钮样式（如“保存”“登录”），实底 accent 同样合适。
- * 禁用且选中（如“已选”）保留强调色但降低不透明度，既看得出已选又不会像可点击。
+ * 禁用且选中保留强调色但降低不透明度，既看得出选中又不会像可点击。
  */
 @Composable
 internal fun SettingsChoice(

@@ -64,7 +64,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.deskone.AppGraph
 import com.deskone.BuildConfig
-import com.deskone.core.model.AgentBackend
 import com.deskone.motion.DeskPageHost
 import com.deskone.motion.SettingsMotion
 import com.deskone.motion.SettingsPageRef
@@ -84,10 +83,6 @@ import java.util.Locale
 private sealed interface SettingsDetail {
     /** 二级页的稳定标识，只用于页面切换动画的 key 比较。 */
     val key: String
-
-    data class Agent(val backend: AgentBackend) : SettingsDetail {
-        override val key: String get() = "agent:${backend.wire}"
-    }
 
     data object Runtime : SettingsDetail {
         override val key: String = "runtime"
@@ -308,7 +303,6 @@ private fun SettingsContent(
 
 private fun detailTitle(detail: SettingsDetail?): String? = when (detail) {
     null -> null
-    is SettingsDetail.Agent -> detail.backend.label
     SettingsDetail.Runtime -> "运行引擎"
     SettingsDetail.Providers -> "服务商"
 }
@@ -334,12 +328,11 @@ private fun SettingsPageFrame(
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (detail) {
-                is SettingsDetail.Agent -> AgentSettingsSection(graph, onlyBackend = detail.backend.wire)
                 SettingsDetail.Runtime -> RuntimeSettingsSection(graph)
                 SettingsDetail.Providers -> ProviderSettingsSection(graph)
                 null -> when (section) {
                     SettingsSection.GENERAL -> GeneralSettingsSection(graph, scrollMemory.stateFor(section.ordinal))
-                    SettingsSection.MODELS -> ModelsOverviewSection(graph, onDetail, scrollMemory.stateFor(section.ordinal))
+                    SettingsSection.MODELS -> ModelsOverviewSection(graph, scrollMemory.stateFor(section.ordinal))
                     SettingsSection.ABOUT -> AboutSettingsSection(onDiagnostics = { onDetail(SettingsDetail.Runtime) }, scrollState = scrollMemory.stateFor(section.ordinal))
                 }
             }
@@ -377,17 +370,9 @@ private fun GeneralSettingsSection(graph: AppGraph, scrollState: ScrollState) {
 }
 
 @Composable
-private fun ModelsOverviewSection(graph: AppGraph, onDetail: (SettingsDetail?) -> Unit, scrollState: ScrollState) {
+private fun ModelsOverviewSection(graph: AppGraph, scrollState: ScrollState) {
     SettingsPage(scrollState) {
-        SettingsGroupTitle("服务商", Modifier.padding(top = 12.dp))
-        SettingsCard {
-            SettingsRow(
-                title = "服务商管理",
-                subtitle = "添加、编辑 API 服务商并绑定到 Agent",
-                onClick = { graph.shell.openProviders() },
-                trailing = { ChevronMark() },
-            )
-        }
+        // 服务商入口只保留在各工具卡内（聊天模型选择器的快捷入口不在此页）；顶部不再单列“服务商管理”卡片。
         AgentRows(graph)
         ToolchainRows(graph)
     }
