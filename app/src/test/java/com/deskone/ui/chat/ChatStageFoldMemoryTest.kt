@@ -78,4 +78,53 @@ class ChatStageFoldMemoryTest {
         assertTrue(ChatStageFoldMemory.everLive("clear-b", "turn-1", "stage:r:1:0"))
         assertEquals(false, ChatStageFoldMemory.override("clear-ab", "turn-1", "stage:r:1:0"))
     }
+
+    @Test fun userToggleRevisionOnlyCountsRealUserFoldChanges() {
+        val threadId = "toggle-rev-thread"
+        val messageId = "rev-turn-1"
+        val messageOther = "rev-turn-2"
+        val stageId = "stage:r:1:0"
+        val stageOther = "stage:r:1:2"
+        ChatStageFoldMemory.clearThread(threadId)
+        val start = ChatStageFoldMemory.userToggleRevision.value
+
+        // 运行中自动登记 everLive 不是用户手动折叠：不递增 userToggleRevision（不触发折叠保护窗口）
+        ChatStageFoldMemory.markLive(threadId, messageId, stageId)
+        assertEquals(start, ChatStageFoldMemory.userToggleRevision.value)
+
+        // 用户手动收起：userToggleRevision +1（同时 revision 递增以重建 item）
+        val revisionBeforeToggle = ChatStageFoldMemory.revision.value
+        ChatStageFoldMemory.setOverride(threadId, messageId, stageId, false)
+        assertEquals(start + 1, ChatStageFoldMemory.userToggleRevision.value)
+        assertEquals(revisionBeforeToggle + 1, ChatStageFoldMemory.revision.value)
+
+        // 重复设置同一个值：选择没有变化，两个计数都不再递增（不会重放保护窗口）
+        ChatStageFoldMemory.setOverride(threadId, messageId, stageId, false)
+        assertEquals(start + 1, ChatStageFoldMemory.userToggleRevision.value)
+        assertEquals(revisionBeforeToggle + 1, ChatStageFoldMemory.revision.value)
+
+        // 用户手动展开：+1
+        ChatStageFoldMemory.setOverride(threadId, messageId, stageId, true)
+        assertEquals(start + 2, ChatStageFoldMemory.userToggleRevision.value)
+
+        // 其它阶段 / 其它消息的折叠也各自计数
+        ChatStageFoldMemory.setOverride(threadId, messageId, stageOther, true)
+        ChatStageFoldMemory.setOverride(threadId, messageOther, stageId, false)
+        assertEquals(start + 4, ChatStageFoldMemory.userToggleRevision.value)
+
+        // 清理记忆只重建 item，不算用户折叠：不递增 userToggleRevision
+        ChatStageFoldMemory.clearThread(threadId)
+        assertEquals(start + 4, ChatStageFoldMemory.userToggleRevision.value)
+
+        // 清理后重新登记 everLive：只影响 revision（item 重建），不影响 userToggleRevision
+        val revisionBeforeLive = ChatStageFoldMemory.revision.value
+        ChatStageFoldMemory.markLive(threadId, messageId, stageId)
+        assertEquals(revisionBeforeLive + 1, ChatStageFoldMemory.revision.value)
+        assertEquals(start + 4, ChatStageFoldMemory.userToggleRevision.value)
+        // 重复登记不递增
+        ChatStageFoldMemory.markLive(threadId, messageId, stageId)
+        assertEquals(revisionBeforeLive + 1, ChatStageFoldMemory.revision.value)
+        assertEquals(start + 4, ChatStageFoldMemory.userToggleRevision.value)
+        ChatStageFoldMemory.clearThread(threadId)
+    }
 }

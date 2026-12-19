@@ -104,11 +104,17 @@ internal fun AgentModelPicker(
     }
 
     val effort = caps?.effort?.let(::effortTitle)
-    val summary = listOfNotNull(
-        displayModel.takeIf { it.isNotBlank() },
-        effort?.takeIf { displayModel.isNotBlank() && !legacy },
-    ).joinToString("  ")
-    val modelLoading = busy || (caps == null && setupHint == null)
+    val summary = when {
+        legacy -> "旧会话"
+        caps == null && setupHint == null && !busy -> "模型未加载"
+        else -> listOfNotNull(
+            displayModel.takeIf { it.isNotBlank() },
+            effort?.takeIf { displayModel.isNotBlank() && !legacy },
+        ).joinToString("  ")
+    }
+    // 只有确实有请求在途（preparing / 模型切换 / 回退）且还没有能力时才显示加载圆；
+    // 自动 attach 失败后显示“模型未加载”，点开弹窗即可手动重试，不再假装一直在读取。
+    val modelLoading = busy && summary.isBlank() && setupHint == null && !legacy
 
     Box(Modifier.onGloballyPositioned { anchor = it.boundsInWindow() }) {
         Row(
@@ -150,7 +156,7 @@ internal fun AgentModelPicker(
                         }
                     } else {
                         ChoiceRow("模型", displayModel.ifBlank { "—" }) { page = 1 }
-                        if (!caps?.efforts.isNullOrEmpty()) ChoiceRow("推理等级", effort ?: caps?.effort.orEmpty()) { page = 2 }
+                        if (!caps?.efforts.isNullOrEmpty()) ChoiceRow("推理等级", effort ?: caps.effort.orEmpty()) { page = 2 }
                     }
                 }
                 2 -> {
@@ -180,54 +186,77 @@ internal fun AgentModelPicker(
                     val query = search.trim()
                     var count = 0
                     if (providerMode) {
-                        providerChoices.forEach { provider ->
-                            val items = provider.models.filter { model ->
-                                query.isEmpty() || listOf(provider.name, model.modelId, model.displayName).any { it.contains(query, ignoreCase = true) }
+                        if (caps == null) {
+                            if (busy) {
+                                PopupOption("正在读取当前来源的模型…", null, false, enabled = false) {}
+                            } else {
+                                PopupHeading("尚未读取到模型列表")
+                                PopupOption("重新读取模型列表", null, false) {
+                                    graph.agent.loadModels(thread.id, graph.shell::showToast)
+                                }
                             }
-                            if (items.isNotEmpty()) PopupHeading(if (provider.id == currentProviderId) "${provider.name} · 当前" else provider.name)
-                            items.forEach { model ->
-                                count++
-                                val selected = provider.id == currentProviderId && (model.requestModelId == currentRequest || model.displayName == displayModel)
-                                PopupOption(model.displayName, null, selected) {
-                                    expanded = false
-                                    if (provider.id != currentProviderId) {
-                                        confirm = provider to model
-                                    } else {
-                                        graph.agent.setModel(thread.id, model.requestModelId, graph.shell::showToast)
+                        } else {
+                            providerChoices.forEach { provider ->
+                                val items = provider.models.filter { model ->
+                                    query.isEmpty() || listOf(provider.name, model.modelId, model.displayName).any { it.contains(query, ignoreCase = true) }
+                                }
+                                if (items.isNotEmpty()) PopupHeading(if (provider.id == currentProviderId) "${provider.name} · 当前" else provider.name)
+                                items.forEach { model ->
+                                    count++
+                                    val selected = provider.id == currentProviderId && (model.requestModelId == currentRequest || model.displayName == displayModel)
+                                    PopupOption(model.displayName, null, selected) {
+                                        expanded = false
+                                        if (provider.id != currentProviderId) {
+                                            confirm = provider to model
+                                        } else {
+                                            graph.agent.setModel(thread.id, model.requestModelId, graph.shell::showToast)
+                                        }
                                     }
                                 }
                             }
-                        }
-                        if (count == 0) {
-                            if (busy || caps == null) PopupOption("正在读取当前来源的模型…", null, false, enabled = false) {}
-                            else PopupHeading(if (providerChoices.isEmpty()) "当前没有兼容且可用的服务商" else "没有匹配的模型")
-                            if (providerChoices.isEmpty() && !busy) {
-                                PopupOption("打开服务商设置", null, false) {
-                                    expanded = false
-                                    graph.shell.openProviders()
+                            if (count == 0) {
+                                PopupHeading(if (providerChoices.isEmpty()) "当前没有兼容且可用的服务商" else "没有匹配的模型")
+                                if (providerChoices.isEmpty() && !busy) {
+                                    PopupOption("打开服务商设置", null, false) {
+                                        expanded = false
+                                        graph.shell.openProviders()
+                                    }
+                                }
+                                if (!busy) PopupOption("重新读取模型列表", null, false) {
+                                    graph.agent.loadModels(thread.id, graph.shell::showToast)
                                 }
                             }
                         }
                     } else {
-                        val options = caps?.models.orEmpty().distinctBy { it.id }.filter { option ->
-                            query.isEmpty() || ModelLabels.extractModelId(option.id).contains(query, ignoreCase = true) ||
-                                option.label.contains(query, ignoreCase = true) || officialOptionDisplay(option).contains(query, ignoreCase = true)
-                        }
-                        if (options.isNotEmpty()) PopupHeading(if (source == ModelSource.OFFICIAL_LOGIN) "${thread.backend.label} · 官方登录" else thread.backend.label)
-                        options.forEach { option ->
-                            count++
-                            val shown = officialOptionDisplay(option)
-                            val selected = option.id == currentRequest || option.id == caps?.model || shown == displayModel
-                            PopupOption(shown, null, selected) {
-                                expanded = false
-                                graph.agent.setModel(thread.id, option.id, graph.shell::showToast)
+                        if (caps == null) {
+                            if (busy) {
+                                PopupOption("正在读取账号可用模型…", null, false, enabled = false) {}
+                            } else {
+                                PopupHeading("尚未读取到模型列表")
+                                PopupOption("重新读取模型列表", null, false) {
+                                    graph.agent.loadModels(thread.id, graph.shell::showToast)
+                                }
                             }
-                        }
-                        if (count == 0) {
-                            if (busy || caps == null) PopupOption("正在读取账号可用模型…", null, false, enabled = false) {}
-                            else PopupHeading(if (source == ModelSource.OFFICIAL_LOGIN) "当前账号没有报告可用模型" else "没有匹配的模型")
-                            if (caps != null && !busy) PopupOption("重新读取模型列表", null, false) {
-                                graph.agent.loadModels(thread.id, graph.shell::showToast)
+                        } else {
+                            val options = caps.models.distinctBy { it.id }.filter { option ->
+                                query.isEmpty() || ModelLabels.extractModelId(option.id).contains(query, ignoreCase = true) ||
+                                    option.label.contains(query, ignoreCase = true) || officialOptionDisplay(option).contains(query, ignoreCase = true)
+                            }
+                            if (options.isNotEmpty()) PopupHeading(if (source == ModelSource.OFFICIAL_LOGIN) "${thread.backend.label} · 官方登录" else thread.backend.label)
+                            options.forEach { option ->
+                                count++
+                                val shown = officialOptionDisplay(option)
+                                val selected = option.id == currentRequest || option.id == caps.model || shown == displayModel
+                                PopupOption(shown, null, selected) {
+                                    expanded = false
+                                    graph.agent.setModel(thread.id, option.id, graph.shell::showToast)
+                                }
+                            }
+                            if (count == 0) {
+                                PopupHeading(if (source == ModelSource.OFFICIAL_LOGIN) "当前账号没有报告可用模型" else "没有匹配的模型")
+                                if (!busy) PopupOption("重新读取模型列表", null, false) {
+                                    graph.agent.loadModels(thread.id, graph.shell::showToast)
+                                }
                             }
                         }
                     }

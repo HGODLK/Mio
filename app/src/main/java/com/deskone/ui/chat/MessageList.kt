@@ -45,22 +45,16 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.deskone.AppGraph
-import com.deskone.core.model.ApprovalBlock
 import com.deskone.core.model.ChatMessage
 import com.deskone.core.model.ChatThread
-import com.deskone.core.model.ErrorBlock
-import com.deskone.core.model.MessageContentBlock
 import com.deskone.core.model.MessageRole
-import com.deskone.core.model.QuestionBlock
-import com.deskone.core.model.ReasoningBlock
 import com.deskone.core.model.SendState
-import com.deskone.core.model.TextBlock
-import com.deskone.core.model.ToolCallBlock
 import com.deskone.motion.deskTween
 import com.deskone.state.visibleMessagesForWindow
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
@@ -110,6 +104,8 @@ fun ChatMessageList(
     // 逐阶段折叠记忆：订阅 revision，手动展开/收起或登记“运行中曾展开”后重建 item 列表。
     // 状态本身是普通并发 Map（不依赖 Compose 运行时，便于纯 JVM 单测），按 线程 + 消息 + 稳定阶段 id 隔离。
     val foldRevision by ChatStageFoldMemory.revision.collectAsState()
+    // 用户手动展开/收起计数：折叠让位动画期间暂缓程序化追底，避免打断 animateItem 留下 ghost item。
+    val foldToggleRevision by ChatStageFoldMemory.userToggleRevision.collectAsState()
     val lastThreadMessageId = thread.messages.lastOrNull()?.id
     val built = remember(threadId, messages, lastThreadMessageId, project, captures, historyBar, foldRevision) {
         buildChatListItems(
@@ -160,6 +156,12 @@ fun ChatMessageList(
     val latestItems by rememberUpdatedState(listItems)
     val autoScrolling = remember(threadId) { mutableStateOf(false) }
     val followJob = remember(threadId) { arrayOfNulls<Job>(1) }
+    // 用户折叠/展开后的动画保护窗口：期间“真实内容增长”触发的追底先记账，等 animateItem 让位/淡出动画结束再补一次；
+    // 纯折叠/展开不会把 pending 置位，所以保护窗口结束也不滚动（折叠后内容变短自然贴底、展开后停在原锚点不自动贴底）。
+    var foldGuardActive by remember(threadId) { mutableStateOf(false) }
+    var pendingFollowDuringFold by remember(threadId) { mutableStateOf(false) }
+    // 每个会话进入组合时以当前计数为基线：切回旧会话不会被别的会话此前的折叠误触发保护窗口。
+    val observedFoldToggle = remember(threadId) { mutableStateOf(foldToggleRevision) }
     // 一次“加载更早”的锚点请求：记录发起时的首可见消息锚点与列表形态，加载成功后据此恢复不跳。
     var pendingAnchor by remember(threadId) { mutableStateOf<PendingAnchorRequest?>(null) }
     // 首次进入线程时先不武装自动加载：等初始定位（默认追底/恢复位置）落定后，只有离开顶部再回到顶部才自动翻页，
@@ -183,6 +185,13 @@ fun ChatMessageList(
             }
         }
     }
+    /**
+     * 程序化跟随底部（非用户点按）：折叠/展开动画保护窗口内先记账，窗口结束由保护计时器决定是否补追一次，
+     * 避免在 animateItem 移除/位移动画进行中调用 scrollToItem（会打断动画留下 ghost item）。
+     */
+    fun followToBottom() {
+        if (foldGuardActive) pendingFollowDuringFold = true else scrollToBottom(animated = false)
+    }
     DisposableEffect(threadId, listState) {
         onDispose {
             cancelScroll()
@@ -204,6 +213,21 @@ fun ChatMessageList(
                 manualScroll = false
                 follow = !listState.canScrollForward
             }
+        }
+    }
+    // 用户手动展开/收起：animateItem 的移除淡出（180ms）/ 让位（240ms）期间暂缓程序化追底。
+    // 这里本身不调用 scrollToBottom；窗口结束时只有期间确有真实内容增长（pending）才补追一次。
+    LaunchedEffect(foldToggleRevision, threadId) {
+        if (foldToggleRevision == observedFoldToggle.value) return@LaunchedEffect
+        observedFoldToggle.value = foldToggleRevision
+        foldGuardActive = true
+        delay(FollowScrollFoldGuardMillis)
+        foldGuardActive = false
+        val catchUp = pendingFollowDuringFold
+        pendingFollowDuringFold = false
+        if (catchUp && follow && !listState.isScrollInProgress && listState.canScrollForward) {
+            withFrameNanos { }
+            if (follow && !listState.isScrollInProgress) scrollToBottom(animated = false)
         }
     }
 
@@ -243,7 +267,8 @@ fun ChatMessageList(
         }.distinctUntilChanged().collect { atTop ->
             if (!atTop) {
                 autoLoadArmed.value = true
-            } else if (autoLoadArmed.value && target == null) {
+            } else if (autoLoadArmed.value && target == null && !foldGuardActive) {
+                // 折叠/展开让位动画期间不因“内容变短被夹回顶部”误触发翻页；纯折叠不产生任何程序化滚动/加载。
                 requestOlderHistory()
             }
         }
@@ -279,31 +304,38 @@ fun ChatMessageList(
 
     // ── 跟随底部 ────────────────────────────────────────────────────────────────
     val last = messages.lastOrNull()
-    val contentSignal = listOf(
-        last?.id, last?.content?.length, last?.thinking?.length, last?.blocks?.size,
-        last?.blocks?.lastOrNull()?.let(::blockFingerprint), last?.toolCalls?.lastOrNull()?.result?.length,
-        last?.sendState, last?.streaming,
-        // 尾栏 / 交付 / 截图等 item 的增删也要触发追底（例如流式结束尾栏淡入、新截图到达）。
-        listItems.size, listItems.lastOrNull()?.key,
-    ).joinToString("|")
-    LaunchedEffect(contentSignal, messages.size, threadId) {
+    // 追底信号只看“真实尾部变化”（最后消息内容/思考/块增量/工具结果/发送与流式状态/新消息/新截图），
+    // 不含 listItems 数量或末尾 key：折叠/展开等纯 item 增删信号完全不变 → LaunchedEffect 不重启 → 不调用 scrollToBottom，
+    // 从而不会在 animateItem 移除/位移动画期间滚动列表留下 ghost item（折叠/展开时保持当前锚点不动）。
+    val followSignal = chatFollowSignal(messages, captures)
+    LaunchedEffect(followSignal, threadId) {
         // 从搜索结果继续发言时恢复跟随，异步排版暂时填不满屏幕时则保留定位。
         if (last?.sendState == SendState.SENDING && target == null) follow = true
         if (follow && listItems.isNotEmpty()) {
             withFrameNanos { }
-            if (follow) scrollToBottom(animated = false)
+            if (follow) followToBottom()
         }
     }
-    // 异步排版和分栏缩放会改变尾条高度（含阶段展开、首入动效、完成后的操作栏），用户上翻时停止追底。
+    // 异步排版 / 分栏缩放改变尾条高度或视口时补追底（含首入动效、完成后的操作栏）。只认“同一条尾部 item 自身尺寸变化 /
+    // 视口或底部内边距变化”；尾 item 换身份（折叠收起最后过程项、新 item 插入/删除等结构变化）不触发，避免打断 animateItem。
+    // 用户上翻（follow=false）或列表正在滚动时不追底。
     LaunchedEffect(listState, threadId) {
+        var previous: TailLayoutSnapshot? = null
         snapshotFlow {
             val layout = listState.layoutInfo
             val tail = layout.visibleItemsInfo.lastOrNull()
-            Triple(layout.viewportSize.height, layout.afterContentPadding, tail?.size)
-        }.collect {
-            if (follow && !listState.isScrollInProgress && listState.canScrollForward) {
+            TailLayoutSnapshot(
+                viewportHeight = layout.viewportSize.height,
+                afterContentPadding = layout.afterContentPadding,
+                tailKey = tail?.key,
+                tailSize = tail?.size,
+            )
+        }.collect { current ->
+            val needed = tailCatchUpNeeded(previous, current)
+            previous = current
+            if (needed && follow && !listState.isScrollInProgress && listState.canScrollForward) {
                 withFrameNanos { }
-                if (follow && !listState.isScrollInProgress) scrollToBottom(animated = false)
+                if (follow && !listState.isScrollInProgress) followToBottom()
             }
         }
     }
@@ -415,13 +447,4 @@ fun ChatMessageList(
             }
         }
     }
-}
-
-private fun blockFingerprint(block: MessageContentBlock): String = when (block) {
-    is ReasoningBlock -> "r:${block.id}:${block.text.length}:${block.running}:${block.durationMs}"
-    is TextBlock -> "t:${block.id}:${block.text.length}"
-    is ToolCallBlock -> "c:${block.tool.id}:${block.tool.status}:${block.tool.result.length}:${block.tool.argumentsJson.length}:${block.tool.durationMs}"
-    is ApprovalBlock -> "a:${block.gate.status}"
-    is QuestionBlock -> "q:${block.gate.eventId}"
-    is ErrorBlock -> "e:${block.message.length}"
 }
