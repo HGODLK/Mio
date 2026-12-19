@@ -1,5 +1,7 @@
 package com.deskone.ui.sidebar
 
+import androidx.compose.animation.animateContentSize
+import com.deskone.motion.retainedSwitch
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -54,6 +56,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.deskone.AppGraph
+import com.deskone.motion.deskTween
 import com.deskone.core.model.ChatThread
 import com.deskone.core.model.Project
 import com.deskone.state.WorkspacePresentation
@@ -131,8 +134,16 @@ internal fun SidebarHomePage(
     var threadRenameValue by remember { mutableStateOf("") }
     var dragThreadId by remember { mutableStateOf<String?>(null) }
     var dragPoint by remember { mutableStateOf(Offset.Zero) }
+    var flashKey by remember { mutableStateOf<String?>(null) }
+    var flashNonce by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val workspaceBounds = remember { mutableStateMapOf<String, Rect>() }
     val dropTargetId = dragThreadId?.let { findWorkspaceDropTarget(dragPoint, workspaceBounds) }
+
+    // 创建/置顶迁移/拖拽落位后定位一次高亮脉冲，不重复播放。
+    fun flash(key: String) {
+        flashKey = key
+        flashNonce += 1
+    }
 
     fun openThread(thread: ChatThread) {
         graph.threads.selectThread(thread.id)
@@ -150,6 +161,7 @@ internal fun SidebarHomePage(
                 presentation.setCollapsed(project.id, false)
                 renamingWorkspaceId = project.id
                 workspaceRenameValue = project.name
+                flash("project:${project.id}")
             }
             .onFailure { graph.shell.showToast(it.message ?: "无法创建工作区") }
     }
@@ -170,6 +182,7 @@ internal fun SidebarHomePage(
         val target = projects.firstOrNull { it.id == targetId } ?: return
         if (bindThreadToWorkspace(graph, thread, target)) {
             presentation.setCollapsed(targetId, false)
+            flash(thread.id)
         }
     }
 
@@ -177,7 +190,8 @@ internal fun SidebarHomePage(
         Row(Modifier.fillMaxWidth().padding(top = 6.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
                 SidebarAction(Icons.Rounded.EditNote, "新聊天") {
-                    graph.threads.newThread()
+                    val created = graph.threads.newThread()
+                    flash(created.id)
                     onNavigate()
                 }
             }
@@ -203,11 +217,20 @@ internal fun SidebarHomePage(
             )
         }
 
+        val membership = remember(live) { live.map { it.id }.toSet() }
         Column(
             Modifier.weight(1f).fillMaxWidth()
-                .verticalScroll(uiState.scrollMemory.stateFor(SidebarPage.Home))
-                .padding(horizontal = 8.dp, vertical = 4.dp),
+                .retainedSwitch(membership, opaque = false)
+                .verticalScroll(uiState.scrollMemory.stateFor(SidebarPage.Home)),
         ) {
+          SidebarSelectionSurface(
+              selectedKey = selectedThreadId,
+              flashKey = flashKey,
+              scroll = uiState.scrollMemory.stateFor(SidebarPage.Home),
+              flashNonce = flashNonce,
+              modifier = Modifier.fillMaxWidth(),
+          ) {
+           Column(Modifier.fillMaxWidth().animateContentSize(deskTween(240)).padding(horizontal = 8.dp, vertical = 4.dp)) {
             val pinned = live.filter { it.id in pinnedIds }.sortedByDescending { it.updatedAt }
             if (pinned.isNotEmpty()) {
                 SidebarSectionHeading("置顶")
@@ -236,6 +259,11 @@ internal fun SidebarHomePage(
                             },
                             onDrag = { point -> dragPoint = point },
                             onDragEnd = { finishThreadDrag(thread.id) },
+                            dragging = dragThreadId == thread.id,
+                            onTogglePin = {
+                                graph.threads.togglePin(thread.id)
+                                flash(thread.id)
+                            },
                         )
                     }
                 }
@@ -327,6 +355,7 @@ internal fun SidebarHomePage(
                     ProjectGroup(
                         selected = isCurrent,
                         dropTarget = dragThreadId != null && dropTargetId == project.id,
+                        motionKey = "project:${project.id}",
                         modifier = Modifier.onGloballyPositioned { workspaceBounds[project.id] = it.boundsInWindow() },
                     ) {
                         Row(
@@ -382,7 +411,8 @@ internal fun SidebarHomePage(
                                 "在${project.name}中新建对话",
                                 {
                                     presentation.setCollapsed(project.id, false)
-                                    graph.threads.newInProject(project.id)
+                                    val created = graph.threads.newInProject(project.id)
+                                    flash(created.id)
                                     onNavigate()
                                 },
                                 size = 28.dp,
@@ -447,6 +477,11 @@ internal fun SidebarHomePage(
                                         },
                                         onDrag = { point -> dragPoint = point },
                                         onDragEnd = { finishThreadDrag(thread.id) },
+                                        dragging = dragThreadId == thread.id,
+                                        onTogglePin = {
+                                            graph.threads.togglePin(thread.id)
+                                            flash(thread.id)
+                                        },
                                     )
                                 }
                             }
@@ -471,6 +506,8 @@ internal fun SidebarHomePage(
                     }
                 }
             }
+           }
+          }
         }
 
         workspaceMenuTarget?.let { target ->
@@ -517,6 +554,7 @@ internal fun SidebarHomePage(
                 onDismiss = { threadMenuTarget = null },
                 onTogglePin = {
                     graph.threads.togglePin(target.id)
+                    flash(target.id)
                     threadMenuTarget = null
                 },
                 onRename = {
@@ -556,6 +594,8 @@ private fun HomeThreadEntry(
     onDragStart: (ChatThread, Offset) -> Unit,
     onDrag: (Offset) -> Unit,
     onDragEnd: () -> Unit,
+    dragging: Boolean,
+    onTogglePin: () -> Unit,
 ) {
     SidebarThreadSlot(
         graph = graph,
@@ -572,6 +612,8 @@ private fun HomeThreadEntry(
         onRenameSkip = onRenameSkip,
         onOpen = onOpen,
         onMenu = { rect -> onMenu(thread, rect) },
+        onQuickPin = onTogglePin,
+        dragging = dragging,
         onDragStart = { point -> onDragStart(thread, point) },
         onDrag = onDrag,
         onDragEnd = onDragEnd,

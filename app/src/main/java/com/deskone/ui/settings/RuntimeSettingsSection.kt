@@ -25,7 +25,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,8 +57,25 @@ internal fun RuntimeSettingsSection(
     val progress by graph.settings.installProgress.collectAsState()
     val memory by graph.settings.memoryStatus.collectAsState()
     val message by graph.settings.statusMessage.collectAsState()
-    val logs = remember(status.phase, status.error, status.recentLogs) {
+    // 主机状态每轮会带上最新日志；用结构化相等避免相同内容重复刷新，日志增长时增量追加。
+    val sourceLogs = remember(status.phase, status.error, status.recentLogs) {
         graph.settings.recentLogs(200).ifEmpty { status.recentLogs }
+    }
+    var logs by remember { mutableStateOf(sourceLogs) }
+    LaunchedEffect(sourceLogs) {
+        if (logs != sourceLogs) logs = sourceLogs
+    }
+    val logScroll = rememberScrollState()
+    var stickLogBottom by remember { mutableStateOf(true) }
+    LaunchedEffect(logScroll) {
+        snapshotFlow { logScroll.value to logScroll.maxValue }.collect { (value, max) ->
+            stickLogBottom = max <= 0 || value >= max - 24
+        }
+    }
+    LaunchedEffect(logs.size, logsExpanded) {
+        if (!logsExpanded) return@LaunchedEffect
+        withFrameNanos { }
+        if (stickLogBottom && logScroll.maxValue > 0) logScroll.animateScrollTo(logScroll.maxValue)
     }
     LaunchedEffect(Unit) { graph.settings.refreshMemory() }
     SettingsPage(scrollState) {
@@ -138,7 +159,7 @@ internal fun RuntimeSettingsSection(
         SettingsCard {
             SettingsRow(
                 title = "技术日志",
-                subtitle = if (logsExpanded) "最后 20 行 · 点按收起" else "默认折叠 · 点按展开查看最后 20 行",
+                subtitle = if (logsExpanded) "实时更新 · 共 ${logs.size} 行 · 点按收起" else "默认折叠 · 点按展开查看最近日志",
                 onClick = { onLogsExpandedChange(!logsExpanded) },
                 trailing = {
                     Icon(
@@ -149,7 +170,7 @@ internal fun RuntimeSettingsSection(
                     )
                 },
             )
-            if (logsExpanded) {
+            SettingsReveal(visible = logsExpanded) {
                 SettingsCardBody {
                     if (logs.isEmpty()) {
                         SettingsDescription("暂无日志")
@@ -158,7 +179,7 @@ internal fun RuntimeSettingsSection(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(max = 260.dp)
-                                .verticalScroll(rememberScrollState()),
+                                .verticalScroll(logScroll),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             logs.takeLast(20).forEach { line ->

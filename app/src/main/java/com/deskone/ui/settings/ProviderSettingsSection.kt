@@ -1,5 +1,6 @@
 package com.deskone.ui.settings
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -12,21 +13,30 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.deskone.AppGraph
+import com.deskone.motion.deskTween
 import com.deskone.state.ProviderCatalog
 import com.deskone.state.ProviderRecord
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.theme.MonoFamily
+import com.deskone.ui.components.DeskIconButton
 
 /**
  * “模型服务”分类主页：始终展示全部服务商列表。
@@ -42,6 +52,26 @@ internal fun ProviderSettingsPage(
     val palette = LocalDeskPalette.current
     val providers by graph.providers.providers.collectAsState()
     val notice by graph.providers.notice.collectAsState()
+    val context = LocalContext.current
+    val orderStore = remember(context) { ProviderOrderStore(context) }
+    var displayOrder by remember { mutableStateOf(orderStore.load()) }
+    // 主机返回顺序优先，再按本机展示顺序偏好排；未知的新服务商排在已知项之后。
+    val orderedProviders = remember(providers, displayOrder) {
+        if (displayOrder.isEmpty()) providers else {
+            val ranks = displayOrder.withIndex().associate { it.value to it.index }
+            providers.sortedBy { ranks[it.id] ?: Int.MAX_VALUE }
+        }
+    }
+    fun moveProvider(id: String, delta: Int) {
+        val ids = orderedProviders.map { it.id }.toMutableList()
+        val index = ids.indexOf(id)
+        val target = index + delta
+        if (index < 0 || target !in ids.indices) return
+        val moved = ids.removeAt(index)
+        ids.add(target, moved)
+        displayOrder = ids
+        orderStore.save(ids)
+    }
     SettingsPage(scrollState) {
         Row(
             modifier = Modifier.fillMaxWidth().searchTarget("providers"),
@@ -73,10 +103,17 @@ internal fun ProviderSettingsPage(
                 }
             }
         }
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            providers.forEach { record ->
+        Column(
+            modifier = Modifier.fillMaxWidth().animateContentSize(deskTween(220)),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            orderedProviders.forEachIndexed { index, record ->
                 ProviderCard(
                     record = record,
+                    canMoveUp = index > 0,
+                    canMoveDown = index < orderedProviders.lastIndex,
+                    onMoveUp = { moveProvider(record.id, -1) },
+                    onMoveDown = { moveProvider(record.id, 1) },
                     onEdit = { onEdit(record) },
                     onDelete = { graph.providers.delete(record) },
                 )
@@ -97,6 +134,10 @@ internal fun ProviderSettingsPage(
 @Composable
 private fun ProviderCard(
     record: ProviderRecord,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -158,6 +199,22 @@ private fun ProviderCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                DeskIconButton(
+                    icon = Icons.Rounded.KeyboardArrowUp,
+                    contentDescription = "上移 ${record.name}",
+                    onClick = onMoveUp,
+                    enabled = canMoveUp,
+                    size = 30.dp,
+                    iconSize = 17.dp,
+                )
+                DeskIconButton(
+                    icon = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = "下移 ${record.name}",
+                    onClick = onMoveDown,
+                    enabled = canMoveDown,
+                    size = 30.dp,
+                    iconSize = 17.dp,
+                )
                 SettingsChoice("编辑", false, onEdit)
                 SettingsChoice("删除", false, onDelete)
             }

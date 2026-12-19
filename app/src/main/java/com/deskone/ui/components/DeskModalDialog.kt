@@ -1,5 +1,6 @@
 package com.deskone.ui.components
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -60,7 +61,7 @@ fun DeskModalDialog(
                 com.deskone.ui.components.WindowGlass(
                     modifier = modifier.graphicsLayer { val p = progress.value.coerceIn(0f, 1f); alpha = p; scaleX = 0.97f + 0.03f * p; scaleY = scaleX }.clickable { },
                 ) {
-                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = { content(requestClose) })
+                    Column(Modifier.animateContentSize(deskTween(230)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = { content(requestClose) })
                 }
             }
         }

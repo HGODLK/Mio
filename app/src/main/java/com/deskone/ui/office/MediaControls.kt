@@ -1,6 +1,8 @@
 package com.deskone.ui.office
 
 import android.media.MediaPlayer
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -34,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.deskone.motion.deskTween
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import java.util.Locale
@@ -122,19 +125,32 @@ internal fun MediaTransportControls(
             ),
             modifier = Modifier.fillMaxWidth(),
         )
+        val buttonBackground by animateColorAsState(
+            if (playable) palette.accent else palette.high,
+            deskTween(140),
+            label = "播放按钮背景",
+        )
+        val buttonTint by animateColorAsState(
+            if (playable) palette.onAccent else palette.textMuted.copy(alpha = 0.55f),
+            deskTween(140),
+            label = "播放按钮图标",
+        )
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier.size(38.dp).clip(CircleShape)
-                    .background(if (playable) palette.accent else palette.high)
+                    .background(buttonBackground)
                     .clickable(enabled = playable, onClick = onPlayPause),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = if (playing) "暂停" else "播放",
-                    tint = if (playable) palette.onAccent else palette.textMuted.copy(alpha = 0.55f),
-                    modifier = Modifier.size(21.dp),
-                )
+                // 播放/暂停图标短交叉淡化，避免就绪或切换状态时突兀跳变。
+                Crossfade(targetState = playing, animationSpec = deskTween(120), label = "播放暂停图标") { isPlaying ->
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (isPlaying) "暂停" else "播放",
+                        tint = buttonTint,
+                        modifier = Modifier.size(21.dp),
+                    )
+                }
             }
             Spacer(Modifier.width(10.dp))
             Text(

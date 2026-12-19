@@ -2,6 +2,8 @@ package com.deskone.ui.settings
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -95,6 +97,34 @@ internal fun LoginDialog(graph: AppGraph) {
     LaunchedEffect(current.backend, current.loginId, current.url, terminal) {
         if (!terminal && graph.agent.claimLoginLink(current)) openBrowser()
     }
+    // 登录成功后立刻刷新官方账号状态，设置卡片无需等下次进入分类再更新。
+    LaunchedEffect(current.backend, state) {
+        if (state == "completed" && current.error.isNullOrBlank()) graph.agent.refreshOfficialAuth(current.backend)
+    }
+    val statusLabel = when {
+        !current.error.isNullOrBlank() -> "登录失败"
+        state == "completed" -> "登录成功"
+        state == "waiting" -> if (isCodex) "等待网页授权" else "等待登录码"
+        state == "starting" -> "正在启动登录流程"
+        terminal -> "已结束"
+        else -> "登录状态：${state ?: "准备中"}"
+    }
+    val statusColor by animateColorAsState(
+        targetValue = when {
+            !current.error.isNullOrBlank() -> palette.danger
+            state == "completed" -> palette.cdp
+            else -> palette.textSecondary
+        },
+        animationSpec = com.deskone.motion.deskTween(180),
+        label = "登录状态色",
+    )
+    val stageKey = when {
+        !current.error.isNullOrBlank() -> "error"
+        state == "completed" -> "completed"
+        isCodex && current.code != null -> "codex"
+        canSubmitCode -> "code"
+        else -> "waiting:${state.orEmpty()}"
+    }
 
     Dialog(onDismissRequest = requestClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         // Dialog 是独立窗口，自带 AndroidComposeView 会重置 LocalDensity；在内容最外层补回整体界面缩放。
@@ -104,37 +134,49 @@ internal fun LoginDialog(graph: AppGraph) {
         com.deskone.ui.components.WindowGlass(
             modifier = Modifier.widthIn(max = 480.dp).padding(20.dp).graphicsLayer { alpha = p; scaleX = 0.97f + 0.03f * p; scaleY = scaleX }.clickable { },
         ) {
-            Column(Modifier.fillMaxWidth().padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("登录 $backend", color = palette.textPrimary, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold)
-                when {
-                    state == "completed" -> Text("登录成功，可以关闭了。", color = palette.cdp, fontSize = DeskType.body)
-                    !current.error.isNullOrBlank() -> {
-                        Text("登录失败：${current.error}", color = palette.danger, fontSize = DeskType.body)
-                        current.tail.lastOrNull()?.takeIf { it.isNotBlank() }?.let { Text(it, color = palette.textMuted, fontSize = DeskType.caption, fontFamily = MonoFamily) }
+            Column(
+                Modifier.fillMaxWidth().animateContentSize(com.deskone.motion.deskTween(220)).padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("登录 $backend", color = palette.textPrimary, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Box(Modifier.clip(RoundedCornerShape(99.dp)).background(palette.high).padding(horizontal = 8.dp, vertical = 3.dp)) {
+                        Text(statusLabel, color = statusColor, fontSize = DeskType.caption, fontWeight = FontWeight.Medium)
                     }
-                    isCodex && current.code != null -> {
-                        Text("在网页里输入下面的设备码，主机检测到授权后会自动完成。", color = palette.textSecondary, fontSize = DeskType.body, lineHeight = 22.sp)
-                        SelectionContainer {
-                            Text(current.code, color = palette.textPrimary, fontSize = 28.sp, fontWeight = FontWeight.SemiBold, fontFamily = MonoFamily, letterSpacing = 3.sp, modifier = Modifier.clip(RoundedCornerShape(14.dp)).background(palette.high).padding(horizontal = 18.dp, vertical = 12.dp))
+                }
+                SettingsStateSwitch(target = stageKey, modifier = Modifier.fillMaxWidth(), label = "登录流程状态") { key ->
+                    when (key) {
+                        "completed" -> Text("登录成功，可以关闭了。", color = palette.cdp, fontSize = DeskType.body)
+                        "error" -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("登录失败：${current.error}", color = palette.danger, fontSize = DeskType.body)
+                            current.tail.lastOrNull()?.takeIf { it.isNotBlank() }?.let { Text(it, color = palette.textMuted, fontSize = DeskType.caption, fontFamily = MonoFamily) }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SettingsChoice("复制设备码", true, { clipboard.setText(AnnotatedString(current.code)); localStatus = "已复制设备码" }, Modifier.weight(1f))
-                            SettingsChoice("打开网页", false, { openBrowser() }, Modifier.weight(1f))
+                        "codex" -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("在网页里输入下面的设备码，主机检测到授权后会自动完成。", color = palette.textSecondary, fontSize = DeskType.body, lineHeight = 22.sp)
+                            SelectionContainer {
+                                Text(current.code.orEmpty(), color = palette.textPrimary, fontSize = 28.sp, fontWeight = FontWeight.SemiBold, fontFamily = MonoFamily, letterSpacing = 3.sp, modifier = Modifier.clip(RoundedCornerShape(14.dp)).background(palette.high).padding(horizontal = 18.dp, vertical = 12.dp))
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                SettingsChoice("复制设备码", true, { clipboard.setText(AnnotatedString(current.code.orEmpty())); localStatus = "已复制设备码" }, Modifier.weight(1f))
+                                SettingsChoice("打开网页", false, { openBrowser() }, Modifier.weight(1f))
+                            }
                         }
-                        Text(if (state == "waiting") "等待授权…" else "状态：$state", color = palette.textMuted, fontSize = DeskType.caption)
-                    }
-                    canSubmitCode -> {
-                        Text("用系统浏览器打开登录页，完成授权后把页面上的登录码粘贴到这里。", color = palette.textSecondary, fontSize = DeskType.body, lineHeight = 22.sp)
-                        SettingsChoice("打开网页", true, { openBrowser() }, Modifier.fillMaxWidth())
-                        SettingsField(label = current.prompt?.message ?: "粘贴登录码", value = code, onValueChange = { code = it }, modifier = Modifier.fillMaxWidth(), mono = true)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SettingsChoice("提交登录码", true, { graph.agent.submitLoginCode(current.backend, current.loginId.orEmpty(), code); code = "" }, Modifier.weight(1f), enabled = code.isNotBlank() && !busy)
-                            SettingsChoice("取消登录", false, { graph.agent.cancelLogin(current.backend, current.loginId.orEmpty()) }, Modifier.weight(1f))
+                        "code" -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("用系统浏览器打开登录页，完成授权后把页面上的登录码粘贴到这里。", color = palette.textSecondary, fontSize = DeskType.body, lineHeight = 22.sp)
+                            SettingsChoice("打开网页", true, { openBrowser() }, Modifier.fillMaxWidth())
+                            SettingsField(label = current.prompt?.message ?: "粘贴登录码", value = code, onValueChange = { code = it }, modifier = Modifier.fillMaxWidth(), mono = true)
+                            SettingsChoice(
+                                "提交登录码",
+                                true,
+                                { graph.agent.submitLoginCode(current.backend, current.loginId.orEmpty(), code); code = "" },
+                                Modifier.fillMaxWidth(),
+                                enabled = code.isNotBlank() && !busy,
+                            )
                         }
-                    }
-                    else -> {
-                        Text(if (state == "starting") "正在启动登录流程，请稍候…" else "登录状态：${state ?: "准备中"}", color = palette.textSecondary, fontSize = DeskType.body)
-                        if (current.url != null) SettingsChoice("打开网页", true, { openBrowser() }, Modifier.fillMaxWidth())
+                        else -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(if (state == "starting") "正在启动登录流程，请稍候…" else "登录状态：${state ?: "准备中"}", color = palette.textSecondary, fontSize = DeskType.body)
+                            if (current.url != null) SettingsChoice("打开网页", true, { openBrowser() }, Modifier.fillMaxWidth())
+                        }
                     }
                 }
                 current.url?.takeIf { !terminal && it.startsWith("https://") }?.let { link ->

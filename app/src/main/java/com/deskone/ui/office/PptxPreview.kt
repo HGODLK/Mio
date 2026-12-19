@@ -1,6 +1,7 @@
 package com.deskone.ui.office
 
 import android.graphics.BitmapFactory
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Image as ComposeImage
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -59,16 +60,14 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.deskone.core.model.PptxAlign
 import com.deskone.core.model.PptxElement
 import com.deskone.core.model.PptxParagraph
 import com.deskone.core.model.PptxPresentation
 import com.deskone.core.model.PptxSlide
+import com.deskone.motion.deskTween
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
-import com.deskone.ui.ProvideUiScaleDensity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -90,10 +89,11 @@ fun PptxPreview(presentation: PptxPresentation, modifier: Modifier = Modifier) {
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             itemsIndexed(presentation.slides, key = { _, slide -> slide.index }) { index, slide ->
+                val thumbEdge by animateColorAsState(if (index == page) palette.accent else palette.subtle, deskTween(140), label = "幻灯片缩略图选中")
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { page = index }) {
                     Box(
                         Modifier.fillMaxWidth().aspectRatio(aspect).clip(RoundedCornerShape(4.dp))
-                            .border(if (index == page) 2.dp else 1.dp, if (index == page) palette.accent else palette.subtle, RoundedCornerShape(4.dp)),
+                            .border(if (index == page) 2.dp else 1.dp, thumbEdge, RoundedCornerShape(4.dp)),
                     ) {
                         PptxSlideView(slide, aspect, slideWidthPt, Modifier.fillMaxSize())
                     }
@@ -117,29 +117,28 @@ fun PptxPreview(presentation: PptxPresentation, modifier: Modifier = Modifier) {
                 val availableAspect = maxWidth / maxHeight.coerceAtLeast(1.dp)
                 val width = if (availableAspect > aspect) maxHeight * aspect else maxWidth
                 val height = if (availableAspect > aspect) maxHeight else maxWidth / aspect
-                Box(Modifier.width(width).height(height).border(1.dp, palette.subtle).background(Color.White)) {
+                Box(Modifier.width(width).height(height).border(1.dp, palette.subtle).background(Color.White).officePageFlip(page)) {
                     PptxSlideView(draft, aspect, slideWidthPt, Modifier.fillMaxSize())
                 }
             }
         }
     }
     if (fullscreen) {
-        Dialog(onDismissRequest = { fullscreen = false }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-            // Dialog 是独立窗口，自带 AndroidComposeView 会重置 LocalDensity；在内容最外层补回整体界面缩放。
-            ProvideUiScaleDensity {
-                BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
-                    val availableAspect = maxWidth / maxHeight.coerceAtLeast(1.dp)
-                    val width = if (availableAspect > aspect) maxHeight * aspect else maxWidth
-                    val height = if (availableAspect > aspect) maxHeight else maxWidth / aspect
-                    Box(Modifier.width(width).height(height).align(Alignment.Center)) { PptxSlideView(draft, aspect, slideWidthPt, Modifier.fillMaxSize()) }
-                    Row(Modifier.align(Alignment.TopEnd).padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("${page + 1}/${presentation.slides.size}", color = Color.White, fontSize = DeskType.detail, modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.45f)).padding(horizontal = 10.dp, vertical = 7.dp))
-                        Icon(Icons.Rounded.Close, contentDescription = "退出全屏", tint = Color.White, modifier = Modifier.size(34.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)).clickable { fullscreen = false }.padding(6.dp))
-                    }
-                    Row(Modifier.align(Alignment.BottomCenter).padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("上一页", color = Color.White, modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.45f)).clickable(enabled = page > 0) { go(-1) }.padding(horizontal = 14.dp, vertical = 8.dp))
-                        Text("下一页", color = Color.White, modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.45f)).clickable(enabled = page < presentation.slides.lastIndex) { go(1) }.padding(horizontal = 14.dp, vertical = 8.dp))
-                    }
+        OfficeFullscreenGate(onExited = { fullscreen = false }) { close ->
+            BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
+                val availableAspect = maxWidth / maxHeight.coerceAtLeast(1.dp)
+                val width = if (availableAspect > aspect) maxHeight * aspect else maxWidth
+                val height = if (availableAspect > aspect) maxHeight else maxWidth / aspect
+                Box(Modifier.width(width).height(height).align(Alignment.Center).officePageFlip(page)) {
+                    PptxSlideView(draft, aspect, slideWidthPt, Modifier.fillMaxSize())
+                }
+                Row(Modifier.align(Alignment.TopEnd).padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("${page + 1}/${presentation.slides.size}", color = Color.White, fontSize = DeskType.detail, modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.45f)).padding(horizontal = 10.dp, vertical = 7.dp))
+                    Icon(Icons.Rounded.Close, contentDescription = "退出全屏", tint = Color.White, modifier = Modifier.size(34.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)).clickable { close() }.padding(6.dp))
+                }
+                Row(Modifier.align(Alignment.BottomCenter).padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("上一页", color = Color.White, modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.45f)).clickable(enabled = page > 0) { go(-1) }.padding(horizontal = 14.dp, vertical = 8.dp))
+                    Text("下一页", color = Color.White, modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.45f)).clickable(enabled = page < presentation.slides.lastIndex) { go(1) }.padding(horizontal = 14.dp, vertical = 8.dp))
                 }
             }
         }

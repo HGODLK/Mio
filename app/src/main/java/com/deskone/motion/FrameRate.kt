@@ -37,6 +37,7 @@ private var selected by mutableIntStateOf(0)
 private fun Context.motionPrefs() = getSharedPreferences("desk_motion", Context.MODE_PRIVATE)
 
 internal fun Context.deskFrameClock(): MonotonicFrameClock {
+    DeskMotionDurationScale.reduceMotion = motionPrefs().getBoolean("reduce", false)
     selected = motionPrefs().getInt("fps", 0).takeIf { it in rates } ?: 0
     val system = checkNotNull(AndroidUiDispatcher.CurrentThread[MonotonicFrameClock])
     return object : MonotonicFrameClock {
@@ -60,6 +61,11 @@ internal fun FrameRateSetting() {
     var expanded by remember { mutableStateOf(false) }
     fun label(rate: Int) = if (rate == 0) "跟随屏幕刷新率" else "$rate 帧/秒"
     SettingsCard {
+        val reduced = DeskMotionDurationScale.reduceMotion
+        SettingsRow("减少动态效果", if (reduced) "已开启" else "已关闭", onClick = {
+            DeskMotionDurationScale.reduceMotion = !reduced
+            context.motionPrefs().edit().putBoolean("reduce", !reduced).apply()
+        })
         SettingsRow("界面动画帧率", label(selected), onClick = { expanded = !expanded })
         SpringReveal(visible = expanded) {
             Column {

@@ -1,6 +1,7 @@
 package com.deskone.ui.storage
 
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.animation.animateColorAsState
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -79,6 +80,8 @@ import com.deskone.data.storage.DeviceGrantRoute
 import com.deskone.data.storage.DeviceLocation
 import com.deskone.data.storage.DevicePathPolicy
 import com.deskone.data.storage.DeviceRootKind
+import com.deskone.motion.deskTween
+import com.deskone.motion.retainedSwitch
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.ui.components.DeskIconButton
@@ -254,6 +257,8 @@ internal fun DeviceFolderPicker(
     var creating by remember { mutableStateOf(false) }
     var binding by remember { mutableStateOf(false) }
     var bindError by remember { mutableStateOf<String?>(null) }
+    // 进入子目录记 1、返回上级记 -1，仅用于目录切换时交叉淡化的方向，不参与业务状态。
+    var navDirection by remember { mutableStateOf(0) }
 
     // 入口探测：内部存储、下载、文档、图片、视频以及存在时的 SD 卡。
     LaunchedEffect(reloadToken) {
@@ -315,11 +320,18 @@ internal fun DeviceFolderPicker(
     fun enter(path: String, root: String, label: String) {
         val normalizedPath = DevicePathPolicy.normalize(path)
         val normalizedRoot = DevicePathPolicy.normalize(root)
+        val from = currentPath
+        navDirection = when {
+            from == null -> 1
+            else -> if (normalizedPath.count { it == '/' } >= from.count { it == '/' }) 1 else -1
+        }
         currentPath = normalizedPath
         volumeRoot = normalizedRoot
         rootLabel = label
         crumbs = DevicePathPolicy.breadcrumbs(label, normalizedRoot, normalizedPath)
         parentPath = DevicePathPolicy.parentOf(normalizedPath, normalizedRoot)
+        // 先进入读取态，切换过渡期间保留旧目录画面，读完再交叉淡化到新目录。
+        loading = true
         entries = emptyList()
         selectedPath = null
         loadError = null
@@ -333,11 +345,14 @@ internal fun DeviceFolderPicker(
 
     fun goUp() {
         val parent = parentPath ?: return
+        navDirection = -1
         enter(parent, volumeRoot, rootLabel)
     }
 
     fun backToLocations() {
+        navDirection = -1
         currentPath = null
+        loading = false
         entries = emptyList()
         selectedPath = null
         loadError = null
@@ -364,6 +379,7 @@ internal fun DeviceFolderPicker(
                     newFolderName = ""
                     selectedPath = created
                     reloadToken++
+                    graph.shell.showToast("已新建文件夹 ${created.substringAfterLast('/')}")
                 }
                 .onFailure { error -> folderError = error.message ?: "新建文件夹失败" }
             creating = false
@@ -512,6 +528,12 @@ internal fun DeviceFolderPicker(
 
             Box(
                 Modifier.fillMaxWidth().weight(1f, fill = false)
+                    // 目录切换用旧画面交叉淡化，方向跟随进入/返回；同一目录内的加载与刷新不重播。
+                    .retainedSwitch(
+                        target = currentPath ?: "",
+                        ready = if (currentPath == null) !locating else !loading,
+                        direction = navDirection,
+                    )
                     .focusRequester(listFocus)
                     .onPreviewKeyEvent { event ->
                         if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -679,6 +701,7 @@ internal fun DeviceFolderPicker(
 @Composable
 private fun DeviceLocationRow(location: DeviceLocation, selected: Boolean, onClick: () -> Unit) {
     val palette = LocalDeskPalette.current
+    val background by animateColorAsState(if (selected) palette.accentSoft else Color.Transparent, deskTween(140), label = "设备位置选中")
     val icon = when (location.kind) {
         DeviceRootKind.INTERNAL -> Icons.Rounded.Smartphone
         DeviceRootKind.DOWNLOADS -> Icons.Rounded.Download
@@ -689,7 +712,7 @@ private fun DeviceLocationRow(location: DeviceLocation, selected: Boolean, onCli
     }
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-            .background(if (selected) palette.accentSoft else Color.Transparent)
+            .background(background)
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -715,9 +738,10 @@ private fun DeviceEntryRow(
     onEnter: () -> Unit,
 ) {
     val palette = LocalDeskPalette.current
+    val background by animateColorAsState(if (selected) palette.accentSoft else Color.Transparent, deskTween(140), label = "设备目录选中")
     Row(
         Modifier.fillMaxWidth().heightIn(min = 36.dp).clip(RoundedCornerShape(10.dp))
-            .background(if (selected) palette.accentSoft else Color.Transparent)
+            .background(background)
             .combinedClickable(onClick = onClick, onDoubleClick = onDoubleClick)
             .padding(horizontal = 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,

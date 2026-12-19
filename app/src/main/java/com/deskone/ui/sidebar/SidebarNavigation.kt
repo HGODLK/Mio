@@ -1,6 +1,7 @@
 package com.deskone.ui.sidebar
 
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,10 +74,14 @@ internal fun sidebarPageTransition(from: SidebarPage, to: SidebarPage): PageMoti
  */
 internal class SidebarScrollMemory {
     private val states = mutableMapOf<String, ScrollState>()
+    private val lazyStates = mutableMapOf<String, LazyListState>()
 
     fun stateFor(page: SidebarPage): ScrollState = stateFor(page.key)
 
     fun stateFor(key: String): ScrollState = states.getOrPut(key) { ScrollState(0) }
+
+    /** 搜索等动画列表页使用的懒加载滚动状态，与普通页滚动记忆并存。 */
+    fun lazyStateFor(page: SidebarPage): LazyListState = lazyStates.getOrPut(page.key) { LazyListState() }
 
     /** 当前各页面保存的滚动位置快照（像素）。 */
     fun snapshot(): Map<String, Int> = states.mapValues { it.value.value }

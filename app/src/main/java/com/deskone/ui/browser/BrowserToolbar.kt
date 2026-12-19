@@ -1,15 +1,18 @@
 package com.deskone.ui.browser
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -18,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
@@ -27,6 +31,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.deskone.data.browser.DesktopViewport
+import com.deskone.motion.deskSpring
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 
@@ -108,6 +113,7 @@ internal object BrowserToolbarPolicy {
  * 地址栏工具条上常驻的页面缩放控件：`−` / 当前百分比 / `+`。
  * - `−` / `+` 调用 [onStep]（由调用方先停止 Agent 接管，再按 [DesktopViewport.stepZoom] 档位调整）；
  * - 百分比自身可点击，通过 [onOpenMenu] 打开与分辨率入口相同的视口弹层（分辨率、显示方式、预设缩放、恢复默认都在弹层里）。
+ * 三个按钮都带轻量按压缩放；缩放值变化时百分比轻微弹一下，确认档位已切换。
  */
 @Composable
 internal fun BrowserZoomControl(
@@ -118,6 +124,12 @@ internal fun BrowserZoomControl(
 ) {
     val palette = LocalDeskPalette.current
     var percentBounds by remember { mutableStateOf(Rect.Zero) }
+    // 缩放变化时从 0.9 弹回 1：只动当前控件，不重挂任何内容。
+    val pulse = remember { Animatable(1f) }
+    LaunchedEffect(zoom) {
+        pulse.snapTo(0.9f)
+        pulse.animateTo(1f, deskSpring(420f, 0.001f))
+    }
     Row(
         modifier = modifier
             .height(30.dp)
@@ -131,24 +143,31 @@ internal fun BrowserZoomControl(
             enabled = zoom > DesktopViewport.MIN_ZOOM,
             onClick = { onStep(-1) },
         )
-        Box(
-            modifier = Modifier
-                .onGloballyPositioned { percentBounds = it.boundsInWindow() }
-                .height(30.dp)
-                .widthIn(min = 42.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .clickable(role = Role.Button, onClickLabel = "打开分辨率与缩放设置") { onOpenMenu(percentBounds) }
-                .semantics { contentDescription = "当前页面缩放 $zoom%" },
-            contentAlignment = Alignment.Center,
+        BrowserPressBox(
+            onClick = { onOpenMenu(percentBounds) },
+            modifier = Modifier.height(30.dp).widthIn(min = 42.dp).clip(RoundedCornerShape(6.dp)),
         ) {
-            Text(
-                "$zoom%",
-                color = palette.textSecondary,
-                fontSize = DeskType.caption,
-                fontWeight = FontWeight.Medium,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-            )
+            Box(
+                modifier = Modifier
+                    .onGloballyPositioned { percentBounds = it.boundsInWindow() }
+                    .height(30.dp)
+                    .widthIn(min = 42.dp)
+                    .semantics { contentDescription = "当前页面缩放 $zoom%" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "$zoom%",
+                    color = palette.textSecondary,
+                    fontSize = DeskType.caption,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = pulse.value
+                        scaleY = pulse.value
+                    },
+                )
+            }
         }
         ToolbarZoomStepButton(
             label = "+",
@@ -162,19 +181,21 @@ internal fun BrowserZoomControl(
 @Composable
 private fun ToolbarZoomStepButton(label: String, description: String, enabled: Boolean, onClick: () -> Unit) {
     val palette = LocalDeskPalette.current
-    Box(
+    BrowserPressBox(
+        onClick = onClick,
+        enabled = enabled,
         modifier = Modifier
             .size(width = 28.dp, height = 30.dp)
             .semantics { contentDescription = description }
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center,
+            .clip(RoundedCornerShape(8.dp)),
     ) {
-        Text(
-            label,
-            color = if (enabled) palette.textPrimary else palette.textMuted.copy(alpha = 0.45f),
-            fontSize = DeskType.title,
-            fontWeight = FontWeight.Medium,
-        )
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(
+                label,
+                color = if (enabled) palette.textPrimary else palette.textMuted.copy(alpha = 0.45f),
+                fontSize = DeskType.title,
+                fontWeight = FontWeight.Medium,
+            )
+        }
     }
 }

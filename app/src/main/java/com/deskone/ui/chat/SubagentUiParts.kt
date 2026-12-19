@@ -44,7 +44,7 @@ internal fun subagentToneColor(tone: SubagentTone, palette: DeskPalette): Color 
 @Composable
 internal fun SubagentStatusDot(tone: SubagentTone, size: Dp = 8.dp, modifier: Modifier = Modifier) {
     val palette = LocalDeskPalette.current
-    val pulse = if (tone == SubagentTone.BUSY || tone == SubagentTone.APPROVAL) {
+    val pulse = if (!com.deskone.motion.DeskMotionDurationScale.reduceMotion && (tone == SubagentTone.BUSY || tone == SubagentTone.APPROVAL)) {
         rememberInfiniteTransition(label = "任务状态").animateFloat(
             initialValue = 1f, targetValue = 0.5f,
             animationSpec = infiniteRepeatable(tween(880, easing = FastOutSlowInEasing), RepeatMode.Reverse),

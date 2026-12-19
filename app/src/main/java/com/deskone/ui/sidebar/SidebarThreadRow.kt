@@ -26,6 +26,12 @@ import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -39,6 +45,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.isSecondaryPressed
@@ -48,6 +55,7 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.deskone.AppGraph
 import com.deskone.core.model.AgentBackend
 import com.deskone.core.model.AgentTask
@@ -59,6 +67,7 @@ import com.deskone.ui.PhaseLabel
 import com.deskone.ui.chat.PopupOption
 import com.deskone.ui.components.DeskGlassDefaults
 import com.deskone.ui.components.DeskIconButton
+import com.deskone.motion.deskTween
 
 /** 侧栏会话行：单击打开；长按/右键出菜单；悬停显示置顶与更多快捷；鼠标悬停时可拖到其他工作区。 */
 @OptIn(ExperimentalFoundationApi::class)
@@ -73,21 +82,27 @@ internal fun SidebarThreadRow(
     onOpen: () -> Unit,
     onMenu: (Rect) -> Unit,
     onQuickPin: () -> Unit,
+    dragging: Boolean = false,
     onDragStart: ((Offset) -> Unit)? = null,
     onDrag: ((Offset) -> Unit)? = null,
     onDragEnd: (() -> Unit)? = null,
 ) {
     val palette = LocalDeskPalette.current
+    val selectionHost = LocalSidebarSelection.current
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     var bounds by remember { mutableStateOf(Rect.Zero) }
     var dragOrigin by remember { mutableStateOf(Offset.Zero) }
     var dragDelta by remember { mutableFloatStateOf(0f) }
+    var dragVisualX by remember { mutableFloatStateOf(0f) }
+    var dragVisualY by remember { mutableFloatStateOf(0f) }
     val dragStartRef = rememberUpdatedState(onDragStart)
     val dragRef = rememberUpdatedState(onDrag)
     val dragEndRef = rememberUpdatedState(onDragEnd)
     val dragState = rememberDraggableState { delta ->
         dragDelta += delta
+        dragVisualX = 0f
+        dragVisualY = dragDelta
         dragRef.value?.invoke(bounds.topLeft + dragOrigin + Offset(0f, dragDelta))
     }
     val dragEnabled = hovered && onDragStart != null
@@ -97,12 +112,26 @@ internal fun SidebarThreadRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .zIndex(if (dragging) 1f else 0f)
+            // 拖动行整体跟手抬起，松手后由父级迁移/落位；只在图层阶段读帧。
+            .graphicsLayer {
+                if (dragging) {
+                    translationX = dragVisualX
+                    translationY = dragVisualY
+                    scaleX = 1.015f
+                    scaleY = 1.015f
+                    alpha = 0.94f
+                }
+            }
             .padding(start = if (indent) 24.dp else 0.dp, top = 1.dp, bottom = 1.dp)
+            .sidebarSelectionItem(thread.id)
             .onGloballyPositioned { bounds = it.boundsInWindow() }
             .clip(RoundedCornerShape(DeskGlassDefaults.ThreadSelectedCornerRadius))
             .background(
                 when {
-                    selected -> palette.accent.copy(alpha = 0.12f)
+                    // 有共享选中外壳时背景由外壳连续移动，行内只保留悬停反馈。
+                    selected && selectionHost == null -> palette.accent.copy(alpha = 0.12f)
+                    selected -> Color.Transparent
                     hovered -> palette.hover
                     else -> Color.Transparent
                 },
@@ -118,6 +147,8 @@ internal fun SidebarThreadRow(
                     onDragStart = {
                         origin = bounds.topLeft + it
                         delta = Offset.Zero
+                        dragVisualX = 0f
+                        dragVisualY = 0f
                         moving = false
                     },
                     onDrag = { change, amount ->
@@ -128,13 +159,19 @@ internal fun SidebarThreadRow(
                         }
                         if (moving) {
                             change.consume()
+                            dragVisualX = delta.x
+                            dragVisualY = delta.y
                             dragRef.value?.invoke(origin + delta)
                         }
                     },
                     onDragEnd = {
+                        dragVisualX = 0f
+                        dragVisualY = 0f
                         if (moving) dragEndRef.value?.invoke() else menu.value(bounds)
                     },
                     onDragCancel = {
+                        dragVisualX = 0f
+                        dragVisualY = 0f
                         if (moving) {
                             dragRef.value?.invoke(Offset(-1f, -1f))
                             dragEndRef.value?.invoke()
@@ -164,9 +201,15 @@ internal fun SidebarThreadRow(
                 onDragStarted = { local ->
                     dragOrigin = local
                     dragDelta = 0f
+                    dragVisualX = 0f
+                    dragVisualY = 0f
                     dragStartRef.value?.invoke(bounds.topLeft + local)
                 },
-                onDragStopped = { dragEndRef.value?.invoke() },
+                onDragStopped = {
+                    dragVisualX = 0f
+                    dragVisualY = 0f
+                    dragEndRef.value?.invoke()
+                },
             )
             .heightIn(min = 36.dp)
             .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -263,34 +306,50 @@ internal fun SidebarThreadSlot(
     onRenameSkip: () -> Unit,
     onOpen: () -> Unit,
     onMenu: (Rect) -> Unit,
+    onQuickPin: (() -> Unit)? = null,
+    dragging: Boolean = false,
     onDragStart: ((Offset) -> Unit)? = null,
     onDrag: ((Offset) -> Unit)? = null,
     onDragEnd: (() -> Unit)? = null,
 ) {
-    if (renaming) {
-        SidebarInlineRename(
-            value = renameValue,
-            onValueChange = onRenameValue,
-            onSave = onRenameSave,
-            onSkip = onRenameSkip,
-            label = "会话名称",
-            modifier = Modifier.padding(start = if (indent) 20.dp else 0.dp),
-        )
-    } else {
-        SidebarThreadRow(
-            thread = thread,
-            selected = selected,
-            active = active,
-            subtitle = subtitle,
-            indent = indent,
-            pinned = pinned,
-            onOpen = onOpen,
-            onMenu = onMenu,
-            onQuickPin = { graph.threads.togglePin(thread.id) },
-            onDragStart = onDragStart,
-            onDrag = onDrag,
-            onDragEnd = onDragEnd,
-        )
+    // 新建/迁移进入列表时一次淡入上移；改名时原位交叉淡入并平滑改高，不重播入场。
+    Box(Modifier.fillMaxWidth().sidebarEnterOnce(thread.id)) {
+        AnimatedContent(
+            targetState = renaming,
+            transitionSpec = {
+                (fadeIn(deskTween(180)) + slideInVertically(deskTween(220)) { -it / 10 })
+                    .togetherWith(fadeOut(deskTween(120)))
+                    .using(SizeTransform(clip = false) { _, _ -> deskTween(200) })
+            },
+            label = "会话行原地改名",
+        ) { isRenaming ->
+            if (isRenaming) {
+                SidebarInlineRename(
+                    value = renameValue,
+                    onValueChange = onRenameValue,
+                    onSave = onRenameSave,
+                    onSkip = onRenameSkip,
+                    label = "会话名称",
+                    modifier = Modifier.padding(start = if (indent) 20.dp else 0.dp),
+                )
+            } else {
+                SidebarThreadRow(
+                    thread = thread,
+                    selected = selected,
+                    active = active,
+                    subtitle = subtitle,
+                    indent = indent,
+                    pinned = pinned,
+                    onOpen = onOpen,
+                    onMenu = onMenu,
+                    onQuickPin = onQuickPin ?: { graph.threads.togglePin(thread.id) },
+                    dragging = dragging,
+                    onDragStart = onDragStart,
+                    onDrag = onDrag,
+                    onDragEnd = onDragEnd,
+                )
+            }
+        }
     }
 }
 

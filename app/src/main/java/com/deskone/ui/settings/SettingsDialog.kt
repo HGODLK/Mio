@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -177,8 +178,19 @@ fun SettingsDialog(graph: AppGraph, onDismiss: () -> Unit) {
                                 .graphicsLayer {
                                     val p = progress.value.coerceIn(0f, 1f)
                                     alpha = p
-                                    scaleX = 0.975f + 0.025f * p
-                                    scaleY = scaleX
+                                    if (wide) {
+                                        // 平板侧栏底部的“设置”入口在左下角：从入口方向展开，关闭时原路收回去。
+                                        transformOrigin = TransformOrigin(0f, 1f)
+                                        val s = 0.74f + 0.26f * p
+                                        scaleX = s
+                                        scaleY = s
+                                        translationX = -(1f - p) * size.width * 0.32f
+                                        translationY = (1f - p) * size.height * 0.24f
+                                    } else {
+                                        transformOrigin = TransformOrigin(0.5f, 0.5f)
+                                        scaleX = 0.975f + 0.025f * p
+                                        scaleY = scaleX
+                                    }
                                 }
                                 .clickable { },
                             // 设置主窗口圆角 24dp，采用设置页档位不透明度（浅 0.76 / 深 0.72）。

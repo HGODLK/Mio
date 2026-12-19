@@ -30,8 +30,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -74,6 +77,8 @@ internal fun BrowserCaptureGallery(captures: List<BrowserCapture>, modifier: Mod
     if (captures.isEmpty()) return
     val palette = LocalDeskPalette.current
     var selected by remember { mutableStateOf<BrowserCapture?>(null) }
+    // 缩略图在窗口中的位置：大图从这里展开，关闭时收回原处。
+    var origin by remember { mutableStateOf(Rect.Zero) }
     Column(modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(14.dp))
@@ -83,15 +88,15 @@ internal fun BrowserCaptureGallery(captures: List<BrowserCapture>, modifier: Mod
         Spacer(Modifier.height(6.dp))
         LazyRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(captures, key = { it.id }) { capture ->
-                CaptureTile(capture = capture, onClick = { selected = capture })
+                CaptureTile(capture = capture, onClick = { rect -> origin = rect; selected = capture })
             }
         }
     }
-    selected?.let { capture -> CaptureLightbox(capture = capture, onDismiss = { selected = null }) }
+    selected?.let { capture -> CaptureLightbox(capture = capture, origin = origin, onDismiss = { selected = null }) }
 }
 
 @Composable
-private fun CaptureTile(capture: BrowserCapture, onClick: () -> Unit) {
+private fun CaptureTile(capture: BrowserCapture, onClick: (Rect) -> Unit) {
     val palette = LocalDeskPalette.current
     val caption = remember(capture.id, capture.createdAt) { browserCaptureCaption(capture) }
     var loading by remember(capture.id) { mutableStateOf(true) }
@@ -99,11 +104,13 @@ private fun CaptureTile(capture: BrowserCapture, onClick: () -> Unit) {
         value = decodeImageBitmap(capture.png, CaptureThumbMaxPx)
         loading = false
     }
+    var bounds by remember(capture.id) { mutableStateOf(Rect.Zero) }
     Column(
         modifier = Modifier
             .width(CaptureTileWidth)
             .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick),
+            .onGloballyPositioned { bounds = it.boundsInWindow() }
+            .clickable { onClick(bounds) },
     ) {
         Box(
             modifier = Modifier.fillMaxWidth().height(CaptureTileHeight).background(palette.low),
@@ -135,7 +142,7 @@ private fun CaptureTile(capture: BrowserCapture, onClick: () -> Unit) {
 
 /** 全屏查看单张浏览器截图：复用共享的 ImageLightbox 样式，底部标注时间与区域。 */
 @Composable
-private fun CaptureLightbox(capture: BrowserCapture, onDismiss: () -> Unit) {
+private fun CaptureLightbox(capture: BrowserCapture, origin: Rect, onDismiss: () -> Unit) {
     val palette = LocalDeskPalette.current
     val caption = remember(capture.id, capture.createdAt) { browserCaptureCaption(capture) }
     var loading by remember(capture.id) { mutableStateOf(true) }
@@ -143,7 +150,7 @@ private fun CaptureLightbox(capture: BrowserCapture, onDismiss: () -> Unit) {
         value = decodeImageBitmap(capture.png, CaptureLargeMaxPx)
         loading = false
     }
-    ImageLightbox(onDismiss = onDismiss) {
+    ImageLightbox(onDismiss = onDismiss, origin = origin) {
         val loaded = bitmap
         if (loaded != null) {
             Image(

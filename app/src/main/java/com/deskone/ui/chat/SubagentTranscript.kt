@@ -50,7 +50,6 @@ import com.deskone.state.ThreadSubagentState
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.ui.components.MarkdownText
-import com.deskone.ui.components.WindowGlass
 
 /*
  * 子代理对话视图：只展示当前选中子代理自己的事件折叠结果（实时 lane 事件 + subagent-history 历史页），
@@ -97,7 +96,9 @@ internal fun SubagentConversation(
         }
     }
 
-    val messages = detail?.messages.orEmpty()
+    val mailboxes by graph.agent.childMessages.state.collectAsState()
+    val posts = mailboxes[com.deskone.state.ChildTarget(thread.id, item.agentId)]?.posts.orEmpty()
+    val messages = remember(detail?.messages, posts) { withChildPosts(detail?.messages.orEmpty(), posts) }
     val foldRevision by ChatStageFoldMemory.revision.collectAsState()
     val built = remember(foldKey, messages, foldRevision, item.running) {
         buildChatListItems(
@@ -154,6 +155,13 @@ internal fun SubagentConversation(
                 foldKey, first.key as? String, listState.firstVisibleItemIndex,
                 listState.firstVisibleItemScrollOffset, !listState.canScrollForward,
             )
+        }
+    }
+    val lastPost = posts.lastOrNull()?.id
+    val originalPost = remember(foldKey) { lastPost }
+    LaunchedEffect(foldKey, lastPost) {
+        if (lastPost != null && lastPost != originalPost && !hasPending) {
+            listState.animateScrollToItem(listItems.size + if (historyRow == null) 0 else 1)
         }
     }
     val emptyHint = when {
@@ -360,38 +368,6 @@ private fun SubagentUserBubble(message: ChatMessage) {
                     modifier = Modifier.widthIn(max = 560.dp).padding(horizontal = 15.dp, vertical = 10.dp),
                 )
             }
-        }
-    }
-}
-
-/** 子代理视图底部只读提示：说明这里不是主对话，并提供随手返回主对话的入口。 */
-@Composable
-internal fun SubagentReadOnlyBar(graph: AppGraph, threadId: String, modifier: Modifier = Modifier) {
-    val palette = LocalDeskPalette.current
-    WindowGlass(shape = RoundedCornerShape(18.dp), modifier = modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(
-                text = "正在查看子代理对话（只读）",
-                color = palette.textSecondary,
-                fontSize = DeskType.caption,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = "返回主对话",
-                color = palette.accent,
-                fontSize = DeskType.detail,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable { graph.agent.selectSubagent(threadId, null) }
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-            )
         }
     }
 }

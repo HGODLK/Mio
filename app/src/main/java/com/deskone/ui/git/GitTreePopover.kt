@@ -1,5 +1,10 @@
 package com.deskone.ui.git
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -9,16 +14,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -30,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.TextStyle
@@ -38,10 +46,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.deskone.AppGraph
+import com.deskone.core.model.DiffLineType
+import com.deskone.core.model.GitFileChange
+import com.deskone.motion.deskTween
 import com.deskone.state.WorkbenchTab
+import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.theme.MonoFamily
-import com.deskone.theme.DeskType
 
 @Composable
 fun GitTreePopover(graph: AppGraph, onDismiss: () -> Unit) {
@@ -112,31 +123,33 @@ fun GitTreePopover(graph: AppGraph, onDismiss: () -> Unit) {
         }
 
         if (!git.isClean) {
-            Column(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 210.dp).verticalScroll(rememberScrollState()),
+            val listState = rememberLazyListState()
+            val selectedPath = workspace.selectedPath
+            // 刷新或从编辑器切换文件后，把当前文件对应的更改行滚回可见范围。
+            LaunchedEffect(git.files, selectedPath) {
+                val index = git.files.indexOfFirst { it.path == selectedPath }
+                if (index >= 0 && listState.layoutInfo.visibleItemsInfo.none { it.index == index }) {
+                    listState.animateScrollToItem(index)
+                }
+            }
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 210.dp),
+                state = listState,
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                git.files.forEach { change ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable {
-                                graph.shell.selectTab(WorkbenchTab.CODE)
-                                graph.workspace.openFile(change.path)
-                                onDismiss()
-                            }
-                            .padding(horizontal = 8.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        val codeColor = when (change.status) { 'A' -> palette.cdp; 'D' -> palette.danger; 'M' -> palette.claudeAccent; else -> palette.approval }
-                        Text(change.status.toString(), color = codeColor, fontFamily = MonoFamily, fontSize = DeskType.caption, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.width(8.dp))
-                        Text(change.path, color = palette.textPrimary, fontSize = DeskType.detail, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        Text("+${change.added}", color = palette.cdp, fontSize = DeskType.caption, fontFamily = MonoFamily)
-                        Spacer(Modifier.width(5.dp))
-                        if (change.deleted > 0) Text("-${change.deleted}", color = palette.danger, fontSize = DeskType.caption, fontFamily = MonoFamily)
-                    }
+                items(git.files, key = { it.path }, contentType = { "git-change" }) { change ->
+                    GitChangeRow(
+                        change = change,
+                        selected = change.path == selectedPath,
+                        onLocate = {
+                            graph.shell.selectTab(WorkbenchTab.CODE)
+                            if (change.status == 'D') graph.shell.showToast("${change.path} 已删除，无法在编辑器中打开")
+                            else graph.workspace.openFile(change.path)
+                            onDismiss()
+                        },
+                        // 刷新后新增/移除的更改行淡入一次并让位，不重播未变化的行。
+                        modifier = Modifier.animateItem(fadeInSpec = deskTween(160), placementSpec = deskTween(210), fadeOutSpec = null),
+                    )
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -174,6 +187,87 @@ fun GitTreePopover(graph: AppGraph, onDismiss: () -> Unit) {
 
         workspace.statusMessage?.let { status ->
             Text(status, color = palette.textSecondary, fontSize = DeskType.caption, maxLines = 2)
+        }
+    }
+}
+
+/** 单条 Git 更改：状态、增删计数、按比例的比例条，以及选中时展开的紧凑差异块。 */
+@Composable
+private fun GitChangeRow(change: GitFileChange, selected: Boolean, onLocate: () -> Unit, modifier: Modifier = Modifier) {
+    val palette = LocalDeskPalette.current
+    val background by animateColorAsState(if (selected) palette.accentSoft else androidx.compose.ui.graphics.Color.Transparent, deskTween(140), label = "Git 文件选中")
+    val marker = animateFloatAsState(if (selected) 1f else 0f, deskTween(140), label = "Git 文件定位标记")
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(background)
+            .drawBehind {
+                if (marker.value > 0f) drawLine(palette.accent.copy(alpha = marker.value), Offset.Zero, Offset(0f, size.height), 3.dp.toPx())
+            }
+            .clickable(onClick = onLocate)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            val codeColor = when (change.status) { 'A' -> palette.cdp; 'D' -> palette.danger; 'M' -> palette.claudeAccent; else -> palette.approval }
+            Text(change.status.toString(), color = codeColor, fontFamily = MonoFamily, fontSize = DeskType.caption, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.width(8.dp))
+            Text(change.path, color = palette.textPrimary, fontSize = DeskType.detail, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text("+${change.added}", color = palette.cdp, fontSize = DeskType.caption, fontFamily = MonoFamily)
+            Spacer(Modifier.width(5.dp))
+            if (change.deleted > 0) Text("-${change.deleted}", color = palette.danger, fontSize = DeskType.caption, fontFamily = MonoFamily)
+        }
+        val added = change.added.coerceAtLeast(0)
+        val deleted = change.deleted.coerceAtLeast(0)
+        val total = added + deleted
+        if (total > 0) {
+            Row(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(palette.strong.copy(alpha = 0.35f))) {
+                if (added > 0) Box(Modifier.weight(added.toFloat()).fillMaxHeight().background(palette.cdp))
+                if (deleted > 0) Box(Modifier.weight(deleted.toFloat()).fillMaxHeight().background(palette.danger))
+            }
+        }
+        AnimatedVisibility(visible = selected, enter = fadeIn(deskTween(150)), exit = fadeOut(deskTween(110))) {
+            GitDiffChunk(change)
+        }
+    }
+}
+
+/** 紧凑差异块：最多列出几行增删片段，完整差异仍在代码编辑器里查看。 */
+@Composable
+private fun GitDiffChunk(change: GitFileChange) {
+    val palette = LocalDeskPalette.current
+    if (change.diff.isBinary) {
+        Text("二进制文件差异无法按行展开", color = palette.textMuted, fontSize = DeskType.micro)
+        return
+    }
+    val lines = change.diff.lines
+    val preview = remember(lines) {
+        lines.filter { it.type != DiffLineType.CONTEXT }.take(6).ifEmpty { lines.take(3) }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+        preview.forEach { line ->
+            val fg = when (line.type) {
+                DiffLineType.ADDED -> palette.cdp
+                DiffLineType.DELETED -> palette.danger
+                DiffLineType.CONTEXT -> palette.textMuted
+            }
+            Row(Modifier.fillMaxWidth().background(when (line.type) {
+                DiffLineType.ADDED -> palette.diffAddBg
+                DiffLineType.DELETED -> palette.diffDelBg
+                DiffLineType.CONTEXT -> androidx.compose.ui.graphics.Color.Transparent
+            }).padding(horizontal = 4.dp, vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    when (line.type) { DiffLineType.ADDED -> "+"; DiffLineType.DELETED -> "-"; else -> " " },
+                    color = fg, fontSize = DeskType.micro, fontFamily = MonoFamily, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.width(12.dp),
+                )
+                Text(line.text.ifBlank { " " }, color = palette.textSecondary, fontSize = DeskType.micro, fontFamily = MonoFamily,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            }
+        }
+        if (lines.size > preview.size) {
+            Text("共 ${lines.size} 行差异 · 点击在编辑器中查看", color = palette.textMuted, fontSize = DeskType.micro)
         }
     }
 }

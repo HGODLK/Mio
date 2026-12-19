@@ -72,8 +72,8 @@ internal object SettingsCatalog {
             id = "frame-rate",
             section = SettingsSection.APPEARANCE,
             title = "界面动画帧率",
-            description = "限制界面动画帧率以减少发热与掉帧",
-            keywords = listOf("外观", "刷新率", "高刷", "帧率", "fps", "frame", "refresh"),
+            description = "减少动态效果，调整界面动画帧率",
+            keywords = listOf("外观", "动效", "减少动画", "减少动态效果", "刷新率", "高刷", "帧率", "fps", "frame", "refresh"),
         ),
         SettingsSearchEntry(
             id = "providers",

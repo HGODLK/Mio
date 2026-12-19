@@ -133,8 +133,12 @@ internal fun SearchChooser(
             if (entries.isEmpty()) item { Text("没有匹配项", color = palette.textMuted) }
             items(entries.size) { index ->
                 val entry = entries[index]
+                val selection = androidx.compose.animation.animateColorAsState(
+                    if (index == selected) palette.accentSoft else Color.Transparent,
+                    com.deskone.motion.deskTween(140), label = "命令选中",
+                )
                 Row(Modifier.fillMaxWidth().pointerHoverIcon(PointerIcon.Hand).clip(RoundedCornerShape(10.dp))
-                    .background(if (index == selected) palette.accentSoft else Color.Transparent)
+                    .background(selection.value)
                     .clickable { choose(index) }.padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(entry.title, Modifier.weight(1f), color = palette.textPrimary, fontSize = DeskType.body, maxLines = 1, overflow = TextOverflow.Ellipsis)

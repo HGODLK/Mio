@@ -18,7 +18,11 @@ fun <T> deskTween(responseMillis: Int = 320, delayMillis: Int = 0): FiniteAnimat
 fun <T> deskSpring(stiffness: Float = 260f, visibilityThreshold: T? = null): SpringSpec<T> =
     spring(dampingRatio = 1f, stiffness = stiffness, visibilityThreshold = visibilityThreshold)
 
-/** 应用内动画固定 1x，不改系统动画设置。 */
+/** 应用内可单独关闭动画，不改系统动画设置。 */
 object DeskMotionDurationScale : MotionDurationScale {
-    override val scaleFactor: Float = 1f
+    private val reduced = androidx.compose.runtime.mutableStateOf(false)
+    var reduceMotion: Boolean
+        get() = reduced.value
+        internal set(value) { reduced.value = value }
+    override val scaleFactor: Float get() = if (reduceMotion) 0f else 1f
 }

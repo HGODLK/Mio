@@ -121,32 +121,33 @@ private fun FileAccessModeCard(graph: AppGraph) {
                     lineHeight = SettingsType.secondaryLine,
                 )
             } else {
-                if (mode == AgentFileAccessMode.FULL_DEVICE) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text("全盘读取权限", color = palette.textSecondary, fontSize = SettingsType.secondary, lineHeight = SettingsType.secondaryLine)
+                SettingsReveal(visible = mode == AgentFileAccessMode.FULL_DEVICE, durationMillis = 220) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("全盘读取权限", color = palette.textSecondary, fontSize = SettingsType.secondary, lineHeight = SettingsType.secondaryLine)
+                                Text(
+                                    text = if (fullAccessGranted) "已授权" else "未授权，全盘读取暂不生效",
+                                    color = if (fullAccessGranted) palette.cdp else palette.approval,
+                                    fontSize = SettingsType.body,
+                                    lineHeight = SettingsType.bodyLine,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                            if (!fullAccessGranted) {
+                                Spacer(Modifier.width(8.dp))
+                                SettingsChoice("去授权", true, { requestFullAccessSettings() })
+                            }
+                        }
+                        SettingsReveal(visible = !fullAccessGranted && openSettingsFailed, durationMillis = 190) {
                             Text(
-                                text = if (fullAccessGranted) "已授权" else "未授权，全盘读取暂不生效",
-                                color = if (fullAccessGranted) palette.cdp else palette.approval,
-                                fontSize = SettingsType.body,
-                                lineHeight = SettingsType.bodyLine,
-                                fontWeight = FontWeight.Medium,
+                                text = "请在系统应用信息里授予“所有文件访问权限”后返回重试",
+                                color = palette.approval,
+                                fontSize = SettingsType.secondary,
+                                lineHeight = SettingsType.secondaryLine,
                             )
                         }
-                        if (!fullAccessGranted) {
-                            Spacer(Modifier.width(8.dp))
-                            SettingsChoice("去授权", true, { requestFullAccessSettings() })
-                        }
                     }
-                    if (!fullAccessGranted && openSettingsFailed) {
-                        Text(
-                            text = "请在系统应用信息里授予“所有文件访问权限”后返回重试",
-                            color = palette.approval,
-                            fontSize = SettingsType.secondary,
-                            lineHeight = SettingsType.secondaryLine,
-                        )
-                    }
-                    Spacer(Modifier.height(4.dp))
                 }
                 Text(
                     text = FullAccessBoundaryNote,
@@ -155,7 +156,7 @@ private fun FileAccessModeCard(graph: AppGraph) {
                     lineHeight = SettingsType.secondaryLine,
                 )
                 // 全盘挂载只在主机启动时读取：已授权且控制器记有待重启改动时显示共用提示。
-                if (mode == AgentFileAccessMode.FULL_DEVICE && fullAccessGranted) {
+                SettingsReveal(visible = mode == AgentFileAccessMode.FULL_DEVICE && fullAccessGranted, durationMillis = 200) {
                     RuntimeRestartNotice(graph, Modifier.padding(top = 6.dp))
                 }
             }

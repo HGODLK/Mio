@@ -48,14 +48,17 @@ internal fun EditorTabStrip(graph: AppGraph, state: WorkspaceUiState) {
             items(state.openPaths, key = { it }) { path ->
                 val selected = state.selectedPath == path
                 val color by animateColorAsState(if (selected) palette.high else Color.Transparent, deskTween(160), label = "文件选中")
+                val label by animateColorAsState(if (selected) palette.textPrimary else palette.textSecondary, deskTween(140), label = "文件标签文字")
                 val dirty = path in state.dirtyPaths
-                Row(Modifier.animateItem().clip(RoundedCornerShape(9.dp)).background(color)
+                // 新打开的标签淡入一次；已有标签在切换选中或关闭相邻标签时只做让位。
+                Row(Modifier.animateItem(fadeInSpec = deskTween(180), placementSpec = deskTween(200), fadeOutSpec = null)
+                    .clip(RoundedCornerShape(9.dp)).background(color)
                     .pointerHoverIcon(PointerIcon.Hand).clickable(enabled = !selected) { graph.workspace.openFile(path) }
                     .padding(start = 9.dp, end = 2.dp).height(29.dp), verticalAlignment = Alignment.CenterVertically) {
                     val basename = path.substringAfterLast('/')
                     val name = if (state.openPaths.count { it.substringAfterLast('/') == basename } > 1) path else basename
                     Text(name, Modifier.widthIn(max = 180.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        fontSize = DeskType.caption, color = if (selected) palette.textPrimary else palette.textSecondary)
+                        fontSize = DeskType.caption, color = label)
                     if (dirty) Text("  ●  ", color = palette.approval, fontSize = DeskType.caption)
                     else DeskIconButton(Icons.Rounded.Close, "关闭 $path", { graph.workspace.closeFile(path) }, size = 24.dp, iconSize = 13.dp)
                 }

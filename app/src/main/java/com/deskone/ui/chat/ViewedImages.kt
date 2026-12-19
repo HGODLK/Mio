@@ -13,7 +13,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.dp
 import com.deskone.AppGraph
 import com.deskone.core.model.ToolCallState
@@ -50,6 +53,8 @@ private fun Gallery(graph: AppGraph, threadId: String, images: List<ViewedImage>
     val palette = LocalDeskPalette.current
     var open by remember { mutableStateOf(!viewed || images.any { it.path != null || it.id?.startsWith("local-") != true }) }
     var selected by remember { mutableStateOf<ViewedImage?>(null) }
+    // 缩略图在窗口中的位置：大图从这里放大展开，关闭时收回原处。
+    var origin by remember { mutableStateOf(Rect.Zero) }
     if (viewed) ProcessHeaderRow(
         title = "已查看 ${images.size} 张图片",
         leading = { Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(ProcessMetrics.IconSize)) },
@@ -67,12 +72,14 @@ private fun Gallery(graph: AppGraph, threadId: String, images: List<ViewedImage>
             items(images.size) { index ->
                 val image = images[index]
                 Preview(graph, threadId, image, false, Modifier.size(144.dp, 92.dp).clip(RoundedCornerShape(12.dp))
-                    .background(palette.low).clickable { selected = image })
+                    .background(palette.low)
+                    .onGloballyPositioned { origin = it.boundsInWindow() }
+                    .clickable { selected = image })
             }
         }
     }
     selected?.let { image ->
-        ImageLightbox(onDismiss = { selected = null }) {
+        ImageLightbox(onDismiss = { selected = null }, origin = origin) {
             Preview(graph, threadId, image, true, Modifier.fillMaxSize().padding(16.dp))
         }
     }

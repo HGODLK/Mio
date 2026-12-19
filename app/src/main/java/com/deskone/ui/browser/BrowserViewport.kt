@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -59,29 +60,32 @@ internal fun ViewportMenuButton(
 ) {
     val palette = LocalDeskPalette.current
     var bounds by remember { mutableStateOf(Rect.Zero) }
-    Row(
+    BrowserPressBox(
+        onClick = { onOpen(bounds) },
         modifier = Modifier
             .onGloballyPositioned { bounds = it.boundsInWindow() }
             .height(30.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(role = Role.Button, onClickLabel = "打开分辨率与缩放设置") { onOpen(bounds) }
-            .padding(horizontal = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+            .clip(RoundedCornerShape(10.dp)),
     ) {
-        Icon(
-            Icons.Rounded.AspectRatio,
-            contentDescription = "分辨率与缩放",
-            tint = palette.textSecondary,
-            modifier = Modifier.size(15.dp),
-        )
-        Text(
-            label,
-            color = palette.textSecondary,
-            fontSize = DeskType.caption,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Row(
+            modifier = Modifier.fillMaxHeight().padding(horizontal = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                Icons.Rounded.AspectRatio,
+                contentDescription = "分辨率与缩放",
+                tint = palette.textSecondary,
+                modifier = Modifier.size(15.dp),
+            )
+            Text(
+                label,
+                color = palette.textSecondary,
+                fontSize = DeskType.caption,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 

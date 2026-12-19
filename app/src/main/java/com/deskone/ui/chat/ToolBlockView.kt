@@ -54,6 +54,7 @@ import com.deskone.core.model.SafetyGateState
 import com.deskone.core.model.ToolCallState
 import com.deskone.core.model.ToolCallStatus
 import com.deskone.dsh.DshToolPresenter
+import com.deskone.motion.deskTween
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.theme.MonoFamily
@@ -196,10 +197,17 @@ fun ToolGroupRow(
         ProcessHeaderRow(
             title = summarizeToolGroup(tools),
             leading = {
-                if (running) {
-                    CircularProgressIndicator(color = palette.accent, strokeWidth = 1.5.dp, modifier = Modifier.size(13.dp))
-                } else {
-                    Icon(Icons.Rounded.DoneAll, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(ProcessMetrics.IconSize))
+                // 运行中的转圈与完成后的汇总图标交叉淡换，不改变行高与槽位。
+                Crossfade(
+                    targetState = running,
+                    animationSpec = deskTween(ChatStateFadeMillis),
+                    label = "工具组运行状态",
+                ) { isRunning ->
+                    if (isRunning) {
+                        CircularProgressIndicator(color = palette.accent, strokeWidth = 1.5.dp, modifier = Modifier.size(13.dp))
+                    } else {
+                        Icon(Icons.Rounded.DoneAll, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(ProcessMetrics.IconSize))
+                    }
                 }
             },
             duration = if (!running && totalMs >= 1000L) formatToolDuration(totalMs) else null,
@@ -272,10 +280,17 @@ private fun ToolRow(
         ProcessHeaderRow(
             title = if (presentation.verb.isNotBlank() && presentation.verb != "other") presentation.verb else toolLabel(kind),
             leading = {
-                if (running) {
-                    CircularProgressIndicator(color = palette.accent, strokeWidth = 1.5.dp, modifier = Modifier.size(13.dp))
-                } else {
-                    Icon(toolIcon(kind), contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(ProcessMetrics.IconSize))
+                // 运行中的转圈与静态工具图标交叉淡换，状态切换不闪跳。
+                Crossfade(
+                    targetState = running,
+                    animationSpec = deskTween(ChatStateFadeMillis),
+                    label = "工具运行状态",
+                ) { isRunning ->
+                    if (isRunning) {
+                        CircularProgressIndicator(color = palette.accent, strokeWidth = 1.5.dp, modifier = Modifier.size(13.dp))
+                    } else {
+                        Icon(toolIcon(kind), contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(ProcessMetrics.IconSize))
+                    }
                 }
             },
             indented = indented,

@@ -1,5 +1,6 @@
 package com.deskone.ui.code
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -170,9 +171,11 @@ internal fun Explorer(graph: AppGraph, state: WorkspaceUiState, onOperation: (Fi
             }
             true
         }.focusable(), state = list) {
-            items(rows, key = { it.path }) { row ->
+            items(rows, key = { it.path }, contentType = { if (it.folder) "dir" else "file" }) { row ->
                 ExplorerItem(row, row.path == cursor, row.path in open, status[row.path], row.path in state.dirtyPaths,
-                    { focus.requestFocus(); activate(row) }, { cursor = row.path; menu = it })
+                    { focus.requestFocus(); activate(row) }, { cursor = row.path; menu = it },
+                    // 展开/收起子项时新行淡入、其余行平滑让位；不使用退出淡出，避免消失项叠到让位中的行上。
+                    Modifier.animateItem(fadeInSpec = deskTween(150), placementSpec = deskTween(200), fadeOutSpec = null))
             }
         }
     }
@@ -185,7 +188,7 @@ internal fun Explorer(graph: AppGraph, state: WorkspaceUiState, onOperation: (Fi
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ExplorerItem(row: ExplorerRow, selected: Boolean, expanded: Boolean, status: String?, dirty: Boolean,
-                         activate: () -> Unit, menu: (Rect) -> Unit) {
+                         activate: () -> Unit, menu: (Rect) -> Unit, modifier: Modifier = Modifier) {
     val p = LocalDeskPalette.current
     val source = remember { MutableInteractionSource() }
     val hovered by source.collectIsHoveredAsState()
@@ -193,14 +196,19 @@ private fun ExplorerItem(row: ExplorerRow, selected: Boolean, expanded: Boolean,
     val latest by rememberUpdatedState(menu)
     val indent = (row.depth * 13).coerceAtMost(91)
     val angle by animateFloatAsState(if (expanded) 90f else 0f, deskTween(145), label = "目录箭头")
-    Row(Modifier.fillMaxWidth().height(27.dp).onGloballyPositioned { bounds = it.boundsInWindow() }
-        .background(when { selected -> p.accentSoft; hovered -> p.high; else -> Color.Transparent })
+    // 选中/悬停背景只在已有行上渐变，保持行高不变，避免打断连续展开操作。
+    val background by animateColorAsState(
+        when { selected -> p.accentSoft; hovered -> p.high; else -> Color.Transparent },
+        deskTween(130), label = "文件树选中背景")
+    val marker = animateFloatAsState(if (selected) 1f else 0f, deskTween(130), label = "文件树选中标记")
+    Row(modifier.fillMaxWidth().height(27.dp).onGloballyPositioned { bounds = it.boundsInWindow() }
+        .background(background)
         .drawBehind {
             for (i in 0 until minOf(row.depth, 7)) {
                 val x = (11 + i * 13).dp.toPx()
                 drawLine(p.strong.copy(alpha = 0.45f), Offset(x, 0f), Offset(x, size.height))
             }
-            if (selected) drawLine(p.accent, Offset.Zero, Offset(0f, size.height), 4.dp.toPx())
+            if (marker.value > 0f) drawLine(p.accent.copy(alpha = marker.value), Offset.Zero, Offset(0f, size.height), 4.dp.toPx())
         }.hoverable(source).pointerHoverIcon(PointerIcon.Hand)
         .pointerInput(row.path) {
             awaitPointerEventScope {

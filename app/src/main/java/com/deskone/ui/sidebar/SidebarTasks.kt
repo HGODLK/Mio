@@ -1,5 +1,6 @@
 package com.deskone.ui.sidebar
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -37,6 +38,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.deskone.AppGraph
+import com.deskone.motion.deskTween
 import com.deskone.core.model.AgentTask
 import com.deskone.core.model.ChatThread
 import com.deskone.core.model.Project
@@ -148,7 +150,11 @@ internal fun SidebarRunningTasksEntry(
     ) {
         if (shown.isNotEmpty()) {
             val taskCount = shown.sumOf { it.tasks.size }
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            // 任务增减时入口与下方侧栏项一起平滑让位，头部卡片保持轻量无重动画。
+            Column(
+                modifier = Modifier.animateContentSize(deskTween(240)),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 Row(
                     Modifier.fillMaxWidth().height(32.dp)
                         .clip(RoundedCornerShape(10.dp))
@@ -182,7 +188,9 @@ internal fun SidebarRunningTasksEntry(
                         )
                         group.tasks.forEach { task ->
                             key(task.thread.id) {
-                                SidebarTaskRow(graph = graph, task = task, onJump = { onOpenThread(task.thread) })
+                                Box(Modifier.fillMaxWidth().sidebarEnterOnce(task.thread.id)) {
+                                    SidebarTaskRow(graph = graph, task = task, onJump = { onOpenThread(task.thread) })
+                                }
                             }
                         }
                     }

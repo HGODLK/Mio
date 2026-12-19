@@ -152,9 +152,24 @@ internal fun ChatItemView(
     actions: ChatItemActions,
     onLoadOlder: () -> Unit,
     modifier: Modifier = Modifier,
+    highlight: ChatItemHighlight? = null,
 ) {
     Box(modifier) {
-        when (item) {
+        // 目录 / 搜索定位后只对目标消息画一次浅底高亮，不改变任何布局与滚动。
+        val highlightTarget = highlight?.messageId
+        ChatLocateHighlight(
+            active = highlightTarget != null && highlightTarget == item.messageId,
+            tick = highlight?.tick ?: 0,
+        ) {
+            ItemContent(item, actions, onLoadOlder)
+        }
+    }
+}
+
+/** 单个 item 的内容分支；由 [ChatItemView] 外层统一负责定位高亮。 */
+@Composable
+private fun ItemContent(item: ChatItem, actions: ChatItemActions, onLoadOlder: () -> Unit) {
+    when (item) {
             is ChatHistoryHeaderItem -> HistoryHeaderRow(ui = item.ui, onLoadOlder = onLoadOlder)
             is ChatUserItem -> UserMessageItemView(item = item, actions = actions)
             is ChatAssistantGalleryItem -> StageEntrance(actions.threadId, item.messageId, AssistantGalleryUnitKey) {
@@ -212,7 +227,6 @@ internal fun ChatItemView(
             is ChatBrowserCapturesItem -> BrowserCaptureGallery(item.captures)
             is ChatFooterItem -> FooterRow(item = item, actions = actions)
         }
-    }
 }
 
 /** 顶部分页条：加载更早（可点）/ 正在加载 / 没有更多 / 失败可重试。 */
@@ -382,7 +396,7 @@ private fun UserMessageRow(
         modifier = Modifier.fillMaxWidth().graphicsLayer {
             val p = progress.value.coerceIn(0f, 1f)
             alpha = p
-            translationY = (1f - p) * 10.dp.toPx()
+            translationY = (1f - p) * 28.dp.toPx()
             scaleX = 0.985f + 0.015f * p
             scaleY = scaleX
         },

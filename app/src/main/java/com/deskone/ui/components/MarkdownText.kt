@@ -1,6 +1,9 @@
 package com.deskone.ui.components
 
 import android.graphics.BitmapFactory
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.Crossfade
+import com.deskone.motion.deskTween
 import androidx.compose.foundation.Image as ComposeImage
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -371,14 +374,21 @@ private fun MarkdownCodeBlock(language: String, text: String, fontSize: Int) {
                 color = palette.textSecondary, fontSize = DeskType.caption,
                 modifier = Modifier.clip(RoundedCornerShape(7.dp)).clickable { wrap = !wrap }.padding(7.dp),
             )
-            Text(
-                if (copied) "已复制" else "复制",
-                color = if (copied) palette.cdp else palette.textSecondary,
-                fontSize = DeskType.caption,
-                modifier = Modifier.clip(RoundedCornerShape(7.dp)).clickable { clipboard.setText(AnnotatedString(text)); copied = true }.padding(horizontal = 7.dp, vertical = 3.dp),
-            )
+            Crossfade(copied, animationSpec = deskTween(150), label = "复制代码") { done ->
+                Text(
+                    if (done) "已复制" else "复制",
+                    color = if (done) palette.cdp else palette.textSecondary,
+                    fontSize = DeskType.caption,
+                    modifier = Modifier.clip(RoundedCornerShape(7.dp)).clickable {
+                        clipboard.setText(AnnotatedString(text))
+                        copied = true
+                    }.padding(horizontal = 7.dp, vertical = 3.dp),
+                )
+            }
         }
-        Box(Modifier.fillMaxWidth().then(if (wrap) Modifier else Modifier.horizontalScroll(rememberScrollState()))) {
+        Box(Modifier.fillMaxWidth()
+            .then(if (lines > 80) Modifier.animateContentSize(deskTween(220)) else Modifier)
+            .then(if (wrap) Modifier else Modifier.horizontalScroll(rememberScrollState()))) {
             SelectionContainer {
                 Text(
                     text = highlighted,

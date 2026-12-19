@@ -140,6 +140,8 @@ fun ComposerPane(
     backdropLayer: GraphicsLayer? = null,
     backdropBounds: () -> Rect = { Rect.Zero },
     onCancelEdit: () -> Unit = {},
+    child: com.deskone.state.SubagentItem? = null,
+    childSending: Boolean = false,
 ) {
     val palette = LocalDeskPalette.current
     val context = LocalContext.current
@@ -157,20 +159,21 @@ fun ComposerPane(
     val preparingThreads by graph.agent.preparingThreads.collectAsState()
     val switchState by graph.agent.modelSwitch.state.collectAsState()
     val editSession by graph.agent.editing.collectAsState()
-    val editingThis = editSession?.takeIf { it.threadId == thread.id }
+    val editingThis = editSession?.takeIf { child == null && it.threadId == thread.id }
     val info = snapshot.backends.firstOrNull { it.id == thread.backend.wire }
     val activeRecord = providers.firstOrNull { thread.backend.wire in it.bindings && it.available && !it.pending }
     val switching = switchState.switching && switchState.threadId == thread.id
     val preparing = thread.id in preparingThreads
     val rewinding = editingThis?.busy == true
     val busyOptions = switching || preparing || rewinding
-    val supportsImages = VisualPolicy.supportsImages(activeRecord, caps?.model, info?.authOk == true && info.activeChannel == null, caps?.images != null)
+    val supportsImages = child == null && VisualPolicy.supportsImages(activeRecord, caps?.model, info?.authOk == true && info.activeChannel == null, caps?.images != null)
     val maxImages = (caps?.images?.maxImagesPerMessage ?: 0).takeIf { it > 0 } ?: 4
     val targetBytes = minOf(5L * 1024 * 1024, (caps?.images?.maxImageBytes ?: 0L).takeIf { it > 0 } ?: (2L * 1024 * 1024))
-    val pendingImages = remember(thread.id) { mutableStateListOf<PendingImage>() }
+    val parentImages = remember(thread.id) { mutableStateListOf<PendingImage>() }
+    val pendingImages = if (child == null) parentImages else remember(child.agentId) { mutableStateListOf<PendingImage>() }
     var imageBusy by remember(thread.id) { mutableStateOf(false) }
     var imageMessage by remember(thread.id) { mutableStateOf<String?>(null) }
-    var addExpanded by remember { mutableStateOf(false) }
+    var addExpanded by remember(thread.id, child?.agentId) { mutableStateOf(false) }
     var plusAnchor by remember { mutableStateOf(Rect.Zero) }
     val dropHover = remember { mutableStateOf(false) }
 
@@ -233,13 +236,13 @@ fun ComposerPane(
         }
     }
 
-    var field by remember(thread.id) {
+    var field by remember(thread.id, child?.agentId) {
         mutableStateOf(TextFieldValue(draft, androidx.compose.ui.text.TextRange(draft.length)))
     }
     val displayField = if (field.text == draft) field else TextFieldValue(draft, androidx.compose.ui.text.TextRange(draft.length))
     androidx.compose.runtime.SideEffect { if (field != displayField) field = displayField }
     val inputFocus = remember { FocusRequester() }
-    var mention by remember(thread.id) { mutableStateOf<androidx.compose.ui.text.TextRange?>(null) }
+    var mention by remember(thread.id, child?.agentId) { mutableStateOf<androidx.compose.ui.text.TextRange?>(null) }
     mention?.let { range ->
         com.deskone.ui.FileChooser(graph, { mention = null; inputFocus.requestFocus() }) { path ->
             val reference = if (path.any { it.isWhitespace() }) "@\"$path\" " else "@$path "
@@ -257,7 +260,7 @@ fun ComposerPane(
         info != null && !info.stale && !info.installed -> "请在设置中下载所选后端"
         else -> null
     }
-    val canSend = setupHint == null && caps != null && !streaming && !busyOptions && !imageBusy &&
+    val canSend = if (child != null) draft.isNotBlank() && !childSending && !busyOptions else setupHint == null && caps != null && !streaming && !busyOptions && !imageBusy &&
         (draft.isNotBlank() || pendingImages.isNotEmpty() || editingThis?.imageIds?.isNotEmpty() == true) && supportsOrNoImages(pendingImages.size, supportsImages)
     fun submit() {
         if (!canSend) return
@@ -301,7 +304,7 @@ fun ComposerPane(
         DeskBackdropGlass(
             backdropLayer = backdropLayer,
             backdropBounds = backdropBounds,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().animateContentSize(deskTween(240), alignment = Alignment.BottomCenter),
             shape = RoundedCornerShape(DeskGlassDefaults.ComposerCornerRadius),
             blurRadius = DeskGlassDefaults.BlurRadius,
             containerColor = if (lightSurface) DeskGlassDefaults.LightBase.copy(alpha = DeskGlassDefaults.ComposerLightAlpha)
@@ -364,10 +367,10 @@ fun ComposerPane(
                         }
                     }
                 }
-                if (dropHover.value) Text("松开以添加图片", color = palette.accent, fontSize = DeskType.caption, modifier = Modifier.padding(bottom = 6.dp))
-                if (imageBusy) Text("正在压缩图片（长边 2048）…", color = palette.accent, fontSize = DeskType.caption, modifier = Modifier.padding(bottom = 6.dp))
+                if (child == null && dropHover.value) Text("松开以添加图片", color = palette.accent, fontSize = DeskType.caption, modifier = Modifier.padding(bottom = 6.dp))
+                if (child == null && imageBusy) Text("正在压缩图片（长边 2048）…", color = palette.accent, fontSize = DeskType.caption, modifier = Modifier.padding(bottom = 6.dp))
                 if (pendingImages.isNotEmpty() && !supportsImages) Text("当前模型不支持图片，已选图片不允许发送，请先移除。", color = palette.danger, fontSize = DeskType.caption, modifier = Modifier.padding(bottom = 6.dp))
-                imageMessage?.let { Text(it, color = palette.approval, fontSize = DeskType.caption, modifier = Modifier.padding(bottom = 6.dp)) }
+                if (child == null) imageMessage?.let { Text(it, color = palette.approval, fontSize = DeskType.caption, modifier = Modifier.padding(bottom = 6.dp)) }
 
                 BasicTextField(
                     value = displayField,
@@ -391,7 +394,7 @@ fun ComposerPane(
                         Box {
                             if (draft.isEmpty()) {
                                 Text(
-                                    setupHint ?: "继续说，或者让它改点什么",
+                                    if (child != null) "发给 ${child.displayName}" else setupHint ?: "继续说，或者让它改点什么",
                                     color = palette.textMuted, fontSize = DeskType.body,
                                 )
                             }
@@ -401,6 +404,10 @@ fun ComposerPane(
                 )
                 Spacer(Modifier.height(10.dp))
                 Row(Modifier.fillMaxWidth().height(34.dp).alpha(controlsAlpha), verticalAlignment = Alignment.CenterVertically) {
+                    if (child != null) {
+                        ChildComposerActions(graph, thread.id, child, childSending, canSend, ::submit)
+                        return@Row
+                    }
                     Box(Modifier.onGloballyPositioned { plusAnchor = it.boundsInWindow() }) {
                         ComposerIconButton(Icons.Rounded.Add, "添加图片或引用文件") { addExpanded = true }
                     }
@@ -471,7 +478,7 @@ private fun ComposerIconButton(icon: ImageVector, label: String, onClick: () -> 
 
 /** 发送/停止共用一个按钮：按下立即缩放与变色，状态切换短淡入，不改变输入框焦点。 */
 @Composable
-private fun SendActionButton(streaming: Boolean, enabled: Boolean, onStop: () -> Unit, onSend: () -> Unit) {
+internal fun SendActionButton(streaming: Boolean, enabled: Boolean, onStop: () -> Unit, onSend: () -> Unit) {
     val palette = LocalDeskPalette.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()

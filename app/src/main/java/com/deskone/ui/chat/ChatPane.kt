@@ -22,6 +22,8 @@ import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Language
@@ -77,6 +79,7 @@ fun ChatPane(
     mode: DeskLayoutMode,
     modifier: Modifier = Modifier,
     dragHandle: Modifier = Modifier,
+    showMaximize: Boolean = false,
 ) {
     val palette = LocalDeskPalette.current
     val shellState by graph.shell.state.collectAsState()
@@ -98,15 +101,24 @@ fun ChatPane(
     var composerHeightPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
     val light = palette.base.luminance() > 0.5f
+    val rewinding = editSession?.let { it.threadId == selectedThreadId && it.busy } == true
+    val revision = remember(selectedThreadId) { longArrayOf(0L) }
+    val emptyDuringRewind = rewinding && thread?.messages?.isEmpty() == true
+    val epoch = remember(selectedThreadId, emptyDuringRewind) {
+        revision[0] + if (emptyDuringRewind) 1L else 0L
+    }
+    androidx.compose.runtime.SideEffect { revision[0] = epoch }
     val topOverlayPadding = with(density) { headerHeightPx.toDp() }.coerceAtLeast(mode.topBarHeight) + 12.dp
-    // 子代理视图：不渲染输入框，因此底部只留提示条高度。
+    val mailboxes by graph.agent.childMessages.state.collectAsState()
     val subagentStates by graph.agent.subagents.states.collectAsState()
     val subagentState = subagentStates[selectedThreadId]
     val selectedSubagent = subagentState?.selectedItem
     androidx.activity.compose.BackHandler(enabled = selectedSubagent != null && !shellState.sidebarOpen && !shellState.settingsOpen) {
         graph.agent.selectSubagent(selectedThreadId, null)
     }
-    val bottomOverlayPadding = if (selectedSubagent != null) 92.dp else with(density) { composerHeightPx.toDp() }.coerceAtLeast(if (thread != null) 104.dp else 24.dp) + 16.dp
+    val childTarget = selectedSubagent?.let { com.deskone.state.ChildTarget(selectedThreadId, it.agentId) }
+    val mailbox = mailboxes[childTarget]
+    val bottomOverlayPadding = with(density) { composerHeightPx.toDp() }.coerceAtLeast(if (thread != null) 104.dp else 24.dp) + 16.dp
 
     LaunchedEffect(selectedThreadId) {
         val previous = graph.agent.editing.value
@@ -133,7 +145,11 @@ fun ChatPane(
                     backdrop.record { this@drawWithContent.drawContent() }
                     drawLayer(backdrop)
                 }
-                .conversationMotion(projectId, selectedThreadId, selectedSubagent?.agentId),
+                .conversationMotion(projectId, selectedThreadId, selectedSubagent?.agentId,
+                    revision = epoch, ready = !rewinding && thread != null && (selectedSubagent == null || subagentState.detail?.let {
+                        it.liveMessages.isNotEmpty() || it.historyLoaded || it.historyError != null
+                    } == true),
+                ),
         ) {
             if (thread == null) {
                 Text("正在准备对话线程…", color = palette.textMuted, fontSize = DeskType.detail, modifier = Modifier.align(Alignment.Center))
@@ -191,7 +207,7 @@ fun ChatPane(
             ) {
                 Column(Modifier.fillMaxWidth()) {
                     BoxWithConstraints(Modifier.fillMaxWidth()) {
-                        val compactTools = maxWidth < 520.dp && subagentState?.hasSubagents == true
+                        val compactTools = maxWidth < 520.dp
                         Row(
                             modifier = Modifier.fillMaxWidth().height(mode.topBarHeight).padding(horizontal = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -208,13 +224,6 @@ fun ChatPane(
                                 } else {
                                     Text("新对话", color = palette.textPrimary, fontSize = DeskType.body)
                                 }
-                                Text(
-                                    text = project.name,
-                                    color = palette.textMuted,
-                                    fontSize = DeskType.caption,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
                             }
                             DeskIconButton(Icons.Rounded.Search, "命令与会话 · Ctrl K", { graph.shell.setCommands(true) })
                             Box(
@@ -247,6 +256,11 @@ fun ChatPane(
                                 PanelButton(Icons.Rounded.Description, "文档", WorkbenchTab.OFFICE, WorkbenchTab.OFFICE in shellState.panes, WorkbenchTab.OFFICE) { graph.shell.togglePanel(it) }
                                 DeskIconButton(Icons.Rounded.Terminal, "终端", { graph.shell.toggleTerminalPanel() }, selected = shellState.terminalOpen)
                             }
+                            if (showMaximize) {
+                                val full = shellState.maximizedPane == WorkbenchTab.CHAT
+                                DeskIconButton(if (full) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                                    if (full) "还原窗口" else "最大化窗口", { graph.shell.toggleMaximized(WorkbenchTab.CHAT) })
+                            }
                             AnchoredPopup(
                                 expanded = gitExpanded,
                                 onDismiss = { gitExpanded = false },
@@ -262,7 +276,7 @@ fun ChatPane(
                     DeskDivider(color = palette.subtle.copy(alpha = 0.6f))
                 }
             }
-            if (!engine.ready) {
+            com.deskone.ui.components.SpringReveal(!engine.ready) {
                 val reason = engine.error ?: engine.failureReason ?: "Agent 主机尚未就绪"
                 Column(Modifier.fillMaxWidth().background(palette.diffDelBg).padding(horizontal = 18.dp, vertical = 10.dp)) {
                     Text("运行时没起来", color = palette.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = com.deskone.theme.DeskType.body)
@@ -275,8 +289,8 @@ fun ChatPane(
             }
         }
 
-        // 悬浮毛玻璃输入框：真正浮在消息列表上方，滚动经过的文字在底部实时模糊透出；子代理视图只读，不渲染输入框。
-        if (thread != null && selectedSubagent == null) {
+        // 主子对话共用同一输入框，切换时保持焦点与键盘。
+        if (thread != null) {
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -289,14 +303,20 @@ fun ChatPane(
                 ComposerPane(
                     graph = graph,
                     thread = thread,
-                    draft = draft,
-                    onDraftChange = { draft = it; ChatDraftMemory.put(thread.id, it) },
+                    draft = if (childTarget == null) draft else mailbox?.draft.orEmpty(),
+                    child = selectedSubagent,
+                    childSending = mailbox?.busy == true,
+                    onDraftChange = {
+                        if (childTarget != null) graph.agent.childMessages.edit(childTarget, it)
+                        else { draft = it; ChatDraftMemory.put(thread.id, it) }
+                    },
                     onCancelEdit = {
                         graph.agent.cancelEdit(thread.id)
                         draft = ""
                         ChatDraftMemory.put(thread.id, "")
                     },
                     onSend = { images ->
+                        if (childTarget != null) return@ComposerPane graph.agent.childMessages.send(childTarget)
                         val edit = editSession?.takeIf { it.threadId == thread.id }
                         if (edit != null) {
                             val text = draft.trim()
@@ -316,17 +336,6 @@ fun ChatPane(
                     backdropLayer = backdrop,
                     backdropBounds = { backdropBounds },
                 )
-            }
-        }
-        if (thread != null && selectedSubagent != null) {
-            Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .widthIn(max = 960.dp)
-                    .fillMaxWidth()
-                    .padding(start = 24.dp, end = 24.dp, bottom = 12.dp),
-            ) {
-                SubagentReadOnlyBar(graph = graph, threadId = thread.id)
             }
         }
     }

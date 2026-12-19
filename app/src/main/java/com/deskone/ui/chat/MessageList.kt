@@ -167,6 +167,8 @@ fun ChatMessageList(
             (saved?.offset ?: 0).coerceAtLeast(0),
         )
     }
+    // 目录 / 搜索定位后的目标高亮：记录目标消息 id 与触发计数，连续定位同一消息也能重新亮一次。
+    var locateHighlight by remember(threadId) { mutableStateOf(ChatItemHighlight(null, 0)) }
     val scope = rememberCoroutineScope()
     var follow by remember(threadId) { mutableStateOf(initialHit == null && (saved?.follow ?: true)) }
     val latestItems by rememberUpdatedState(listItems)
@@ -439,6 +441,8 @@ fun ChatMessageList(
             } finally {
                 autoScrollDepth.intValue = (autoScrollDepth.intValue - 1).coerceAtLeast(0)
             }
+            // 目录 / 搜索定位成功后短暂高亮目标消息，帮助用户在长对话里找到落点。
+            locateHighlight = ChatItemHighlight(hit.messageId, locateHighlight.tick + 1)
             graph.shell.clearTarget(hit)
             return@LaunchedEffect
         }
@@ -505,7 +509,17 @@ fun ChatMessageList(
                     actions = actions,
                     onLoadOlder = stableLoadOlder,
                     modifier = itemModifier,
+                    highlight = locateHighlight,
                 )
+                if (item is ChatUserItem) {
+                    ChatReveal(threadRunning && item.messageId == lastThreadMessageId) {
+                        Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SubagentStatusDot(com.deskone.state.SubagentTone.BUSY, 6.dp)
+                            Text("等待回复", color = palette.textMuted, fontSize = com.deskone.theme.DeskType.caption)
+                        }
+                    }
+                }
             }
         }
     }) {

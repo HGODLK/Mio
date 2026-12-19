@@ -1,7 +1,9 @@
 package com.deskone.ui.office
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,7 +19,10 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -25,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.deskone.motion.deskTween
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.theme.MonoFamily
@@ -100,8 +106,29 @@ fun SpreadsheetPreview(
     }
     val rowHeaderWidth: Dp = 44.dp
     val totalWidth = widths.fold(rowHeaderWidth) { acc, width -> acc + width }
-    Box(modifier) {
-        Box(Modifier.fillMaxSize().horizontalScroll(rememberScrollState())) {
+    // 单元格选中状态：点击切换选中/取消，选中框与底色用短时缓动过渡，重选中不重建网格。
+    var selected by remember(rows) { mutableStateOf<Pair<Int, Int>?>(null) }
+    val selectedRef = selected
+    val selectedText by animateColorAsState(if (selectedRef != null) palette.textPrimary else palette.textMuted, deskTween(140), label = "表格选中提示")
+    Column(modifier) {
+        Row(
+            Modifier.fillMaxWidth().height(26.dp).background(palette.low).padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = if (selectedRef != null) {
+                    val (row, col) = selectedRef
+                    val value = rows.getOrNull(row)?.getOrNull(col).orEmpty().ifBlank { "（空）" }
+                    "已选 ${columnName(col)}$row · $value"
+                } else "点击单元格可选中并查看内容",
+                color = selectedText,
+                fontSize = DeskType.caption,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            Box(Modifier.fillMaxSize().horizontalScroll(rememberScrollState())) {
             Column(Modifier.width(totalWidth).fillMaxHeight()) {
                 Row(Modifier.fillMaxWidth().height(28.dp).background(palette.low)) {
                     Box(Modifier.width(rowHeaderWidth).fillMaxHeight().border(0.5.dp, palette.subtle))
@@ -127,18 +154,25 @@ fun SpreadsheetPreview(
                                 val colSpan = (span?.colSpan ?: 1).coerceAtMost(columnCount - col)
                                 val width = widths.subList(col, col + colSpan).fold(0.dp) { acc, w -> acc + w }
                                 val isHeader = (headerRow && rowIndex == 0) || (rowIndex == 0 && columnWidths.isNotEmpty())
+                                val cellRef = rowIndex to col
+                                val isSelected = selectedRef == cellRef
+                                val baseBackground = if (isHeader) palette.high else if (rowIndex % 2 == 1) palette.low.copy(alpha = 0.42f) else Color.Transparent
+                                val cellBackground by animateColorAsState(if (isSelected) palette.accentSoft else baseBackground, deskTween(140), label = "单元格选中背景")
+                                val cellEdge by animateColorAsState(if (isSelected) palette.accent else palette.subtle, deskTween(140), label = "单元格选中边框")
+                                val cellText by animateColorAsState(if (isSelected) palette.accent else palette.textPrimary, deskTween(140), label = "单元格选中文字")
                                 Box(
                                     Modifier.width(width).height(34.dp)
-                                        .background(if (isHeader) palette.high else if (rowIndex % 2 == 1) palette.low.copy(alpha = 0.42f) else Color.Transparent)
-                                        .border(0.5.dp, palette.subtle)
+                                        .background(cellBackground)
+                                        .border(if (isSelected) 1.5.dp else 0.5.dp, cellEdge)
+                                        .clickable { selected = if (selectedRef == cellRef) null else cellRef }
                                         .padding(horizontal = 8.dp),
                                     contentAlignment = Alignment.CenterStart,
                                 ) {
                                     Text(
                                         text = row.getOrNull(col).orEmpty(),
-                                        color = palette.textPrimary,
+                                        color = cellText,
                                         fontSize = DeskType.detail,
-                                        fontWeight = if (isHeader) FontWeight.SemiBold else FontWeight.Normal,
+                                        fontWeight = if (isHeader || isSelected) FontWeight.SemiBold else FontWeight.Normal,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -150,5 +184,6 @@ fun SpreadsheetPreview(
                 }
             }
         }
+    }
     }
 }

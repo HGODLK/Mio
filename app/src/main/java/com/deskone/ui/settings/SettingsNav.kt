@@ -91,19 +91,29 @@ internal fun SettingsSideNav(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         )
         Spacer(Modifier.height(12.dp))
-        if (query.isNotBlank()) {
-            SettingsSearchResults(
-                query = query,
-                onOpenEntry = onOpenEntry,
-                modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-            )
-        } else {
-            SettingsNavList(
-                sections = sections,
-                selected = selected,
-                onSelectSection = onSelectSection,
-                modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 10.dp),
-            )
+        // 两个列表各自记住滚动位置，搜索与分类来回切换时不会被重置。
+        val navScroll = rememberScrollState()
+        val resultScroll = rememberScrollState()
+        SettingsSearchSwitch(
+            searching = query.isNotBlank(),
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) { searching ->
+            if (searching) {
+                SettingsSearchResults(
+                    query = query,
+                    onOpenEntry = onOpenEntry,
+                    modifier = Modifier.fillMaxWidth().fillMaxHeight()
+                        .verticalScroll(resultScroll).padding(horizontal = 12.dp),
+                )
+            } else {
+                SettingsNavList(
+                    sections = sections,
+                    selected = selected,
+                    onSelectSection = onSelectSection,
+                    modifier = Modifier.fillMaxWidth().fillMaxHeight()
+                        .verticalScroll(navScroll).padding(horizontal = 10.dp),
+                )
+            }
         }
         Spacer(Modifier.height(12.dp))
     }
@@ -224,15 +234,17 @@ internal fun SettingsPhoneRoot(
             onValueChange = onQueryChange,
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
         )
-        if (query.isBlank()) {
-            SettingsGroupTitle("设置分类")
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SettingsCatalog.visibleSections.forEach { section ->
-                    SettingsCategoryRow(section = section, onClick = { onSelectSection(section) })
+        SettingsSearchSwitch(searching = query.isNotBlank()) { searching ->
+            if (!searching) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SettingsGroupTitle("设置分类")
+                    SettingsCatalog.visibleSections.forEach { section ->
+                        SettingsCategoryRow(section = section, onClick = { onSelectSection(section) })
+                    }
                 }
+            } else {
+                SettingsSearchResults(query = query, onOpenEntry = onOpenEntry)
             }
-        } else {
-            SettingsSearchResults(query = query, onOpenEntry = onOpenEntry)
         }
     }
 }

@@ -1,5 +1,11 @@
 package com.deskone.ui.code
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -32,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -43,6 +50,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -65,6 +73,8 @@ import com.deskone.core.model.DiffLineType
 import com.deskone.core.model.FileDiff
 import com.deskone.core.model.WorkspaceFile
 import com.deskone.data.workspace.LineDiff
+import com.deskone.motion.deskTween
+import com.deskone.motion.retainedSwitch
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.theme.MonoFamily
 import com.deskone.ui.components.DeskDivider
@@ -89,6 +99,14 @@ fun CodeTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
     val palette = LocalDeskPalette.current
     val context = LocalContext.current
     val state by graph.workspace.state.collectAsState()
+    var notified by remember { mutableStateOf<String?>(null) }
+    // 新建、删除、改名、移动、保存与冲突结果同时给一条轻量提示，不必只盯顶部状态文字。
+    LaunchedEffect(state.statusMessage) {
+        val message = state.statusMessage ?: return@LaunchedEffect
+        if (message == notified) return@LaunchedEffect
+        notified = message
+        if (shouldToastWorkspaceResult(message)) graph.shell.showToast(message)
+    }
     var op by remember(state.projectId) { mutableStateOf<FileOp?>(null) }
     var opInput by remember { mutableStateOf("") }
     var deleteTarget by remember(state.projectId) { mutableStateOf<String?>(null) }
@@ -123,22 +141,18 @@ fun CodeTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
                     modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(palette.claudeAccent.copy(alpha = 0.15f)).padding(horizontal = 7.dp, vertical = 3.dp),
                 )
             }
-            if (state.editorExternalConflict) {
-                Box(
-                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(palette.approval.copy(alpha = 0.18f))
-                        .clickable { graph.workspace.reloadSelected() }.padding(horizontal = 8.dp, vertical = 5.dp),
-                ) { Text("重新加载", color = palette.approval, fontSize = DeskType.caption, fontWeight = FontWeight.SemiBold) }
-            }
             DeskIconButton(Icons.Rounded.Refresh, "刷新工作区", { graph.workspace.refresh(true) }, size = 28.dp, iconSize = 15.dp)
             if (state.editorEditable && state.selectedPath != null) {
+                val saveBackground by animateColorAsState(if (state.editorDirty) palette.accent else palette.high, deskTween(150), label = "保存按钮背景")
+                val saveForeground by animateColorAsState(if (state.editorDirty) palette.onAccent else palette.textMuted, deskTween(150), label = "保存按钮文字")
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .background(if (state.editorDirty) palette.accent else palette.high)
+                        .background(saveBackground)
                         .clickable(enabled = state.editorDirty) { graph.workspace.saveEditor() }
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                 ) {
-                    Text("保存", color = if (state.editorDirty) palette.onAccent else palette.textMuted, fontSize = DeskType.caption, fontWeight = FontWeight.SemiBold)
+                    Text("保存", color = saveForeground, fontSize = DeskType.caption, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -204,13 +218,20 @@ private fun EditorPane(graph: AppGraph, modifier: Modifier = Modifier) {
     val state by graph.workspace.state.collectAsState()
     val path = state.selectedPath
     var mode by remember(path) { mutableStateOf(EditorMode.EDIT) }
-    var expanded by remember(path) { mutableStateOf(false) }
+    // 有改动时默认只展示更改附近行，可在“仅看更改”和“完整编辑”间双向切换，内容始终来自同一份编辑草稿。
+    var compact by remember(path) { mutableStateOf(true) }
+    var modeDir by remember(path) { mutableIntStateOf(0) }
 
     if (path == null) {
         EmptyHint("选择文件或按 Ctrl P 快速打开", modifier.fillMaxSize())
         return
     }
 
+    val diff = state.selectedDiff
+    val changed = remember(diff) { diff?.let(LineDiff::changedNewLineNumbers).orEmpty() }
+    val showFold = mode == EditorMode.EDIT && diff != null && changed.isNotEmpty() && compact
+    // 文件或视图切换由 retainedSwitch 做旧画面交叉淡化，不并排挂两套编辑器。
+    val contentKey = Triple(path, mode, showFold)
     Column(modifier) {
         Row(
             modifier = Modifier.fillMaxWidth().height(34.dp).padding(horizontal = 10.dp),
@@ -222,24 +243,39 @@ private fun EditorPane(graph: AppGraph, modifier: Modifier = Modifier) {
                 Text("+${diff.added}", color = palette.cdp, fontSize = DeskType.caption, fontFamily = MonoFamily)
                 Text("-${diff.deleted}", color = palette.danger, fontSize = DeskType.caption, fontFamily = MonoFamily)
                 if (!diff.isBinary) {
-                    ModeButton("编辑", mode == EditorMode.EDIT) { mode = EditorMode.EDIT }
-                    ModeButton("差异", mode == EditorMode.DIFF) { mode = EditorMode.DIFF }
+                    ModeButton("编辑", mode == EditorMode.EDIT) { if (mode != EditorMode.EDIT) { modeDir = -1; mode = EditorMode.EDIT } }
+                    ModeButton("差异", mode == EditorMode.DIFF) { if (mode != EditorMode.DIFF) { modeDir = 1; mode = EditorMode.DIFF } }
+                }
+                if (mode == EditorMode.EDIT && changed.isNotEmpty()) {
+                    ModeButton(if (compact) "完整编辑" else "仅看更改", false) { modeDir = 0; compact = !compact }
                 }
             }
         }
         DeskDivider()
-        if (!state.editorEditable) {
-            EmptyHint("二进制文件，请在 Office Tab 预览或分屏精修", Modifier.fillMaxSize())
-        } else when (mode) {
-            EditorMode.DIFF -> DiffFullList(state.selectedDiff, Modifier.fillMaxSize())
-            EditorMode.EDIT -> {
-                val diff = state.selectedDiff
-                val changed = remember(diff) { diff?.let(LineDiff::changedNewLineNumbers).orEmpty() }
-                if (diff != null && changed.isNotEmpty() && !expanded) {
+        AnimatedVisibility(
+            visible = state.editorExternalConflict,
+            enter = fadeIn(deskTween(150)) + slideInVertically(deskTween(190)) { -it / 2 },
+            exit = fadeOut(deskTween(120)) + slideOutVertically(deskTween(140)) { -it / 2 },
+        ) {
+            EditorConflictBanner(graph, state.editorText, graph.workspace::reloadSelected)
+        }
+        Box(
+            Modifier.fillMaxSize().retainedSwitch(
+                target = contentKey,
+                // 编辑器读取完成（差异模式等差异数据）再交叉淡化，超时由 retainedSwitch 自行兜底。
+                ready = mode == EditorMode.DIFF || state.editorEditable,
+                direction = modeDir,
+            )
+        ) {
+            if (!state.editorEditable) {
+                EmptyHint("二进制文件，请在 Office Tab 预览或分屏精修", Modifier.fillMaxSize())
+            } else when (mode) {
+                EditorMode.DIFF -> DiffFullList(diff, Modifier.fillMaxSize())
+                EditorMode.EDIT -> if (showFold) {
                     FoldedCodePreview(
                         text = state.editorText,
                         changedLines = changed,
-                        onExpand = { expanded = true },
+                        onExpand = { modeDir = 0; compact = false },
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
@@ -255,17 +291,50 @@ private fun EditorPane(graph: AppGraph, modifier: Modifier = Modifier) {
     }
 }
 
+/** 保存冲突横幅：说明草稿与磁盘的关系，提供重新加载或复制草稿，不自动覆盖任何一方。 */
+@Composable
+private fun EditorConflictBanner(graph: AppGraph, draft: String, onReload: () -> Unit) {
+    val palette = LocalDeskPalette.current
+    val clipboard = LocalClipboardManager.current
+    Row(
+        modifier = Modifier.fillMaxWidth().background(palette.approval.copy(alpha = 0.16f)).padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("保存冲突：磁盘文件已被外部修改", color = palette.approval, fontSize = DeskType.caption, fontWeight = FontWeight.SemiBold)
+            Text("编辑器里的草稿仍保留，未覆盖磁盘；重新加载会丢弃当前草稿。", color = palette.textSecondary, fontSize = DeskType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text("复制草稿", color = palette.accent, fontSize = DeskType.caption, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
+                clipboard.setText(AnnotatedString(draft))
+                graph.shell.showToast("已复制编辑草稿")
+            }.padding(horizontal = 8.dp, vertical = 4.dp))
+        Text("重新加载", color = palette.approval, fontSize = DeskType.caption, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(palette.approval.copy(alpha = 0.18f)).clickable(onClick = onReload).padding(horizontal = 8.dp, vertical = 4.dp))
+    }
+}
+
 @Composable
 private fun ModeButton(label: String, selected: Boolean, onClick: () -> Unit) {
     val palette = LocalDeskPalette.current
+    val background by animateColorAsState(if (selected) palette.accentSoft else Color.Transparent, deskTween(140), label = "编辑模式背景")
+    val color by animateColorAsState(if (selected) palette.accent else palette.textMuted, deskTween(140), label = "编辑模式文字")
     Text(
         label,
-        color = if (selected) palette.accent else palette.textMuted,
+        color = color,
         fontSize = DeskType.caption,
         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-        modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(if (selected) palette.accentSoft else Color.Transparent).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 4.dp),
+        modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(background).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 4.dp),
     )
 }
+
+/** 只有文件管理、保存冲突等结果才弹轻量提示；日常刷新、保存成功保持安静。 */
+private fun shouldToastWorkspaceResult(message: String): Boolean =
+    message.startsWith("已新建") || message.startsWith("已重命名") || message.startsWith("已复制") ||
+        message.startsWith("已删除") || message.startsWith("已导入") || message.startsWith("操作失败") ||
+        message.startsWith("导入失败") || message.startsWith("保存失败") || message.startsWith("请先保存") ||
+        message.startsWith("文件已被") || message.startsWith("检测到外部修改")
 
 @Composable
 private fun FoldedCodePreview(

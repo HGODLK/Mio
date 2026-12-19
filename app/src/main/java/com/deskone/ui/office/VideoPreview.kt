@@ -44,8 +44,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -53,7 +51,6 @@ import com.deskone.core.model.OfficeDocument
 import com.deskone.theme.DarkPalette
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
-import com.deskone.ui.ProvideUiScaleDensity
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import java.io.File
@@ -91,25 +88,20 @@ private fun VideoPreviewContent(document: OfficeDocument.Video, modifier: Modifi
         attempt++
     }
     if (fullscreen) {
-        Dialog(
-            onDismissRequest = { fullscreen = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-        ) {
-            // Dialog 是独立窗口，自带 AndroidComposeView 会重置 LocalDensity；在内容最外层补回整体界面缩放。
-            ProvideUiScaleDensity {
-                // 全屏画面固定黑底：强制使用深色设计令牌，保证亮色主题下控件和文字依然清晰。
-                CompositionLocalProvider(LocalDeskPalette provides DarkPalette) {
-                    key(attempt) {
-                        VideoStage(
-                            document = document,
-                            fullscreen = true,
-                            handoff = handoff,
-                            onEnterFullscreen = {},
-                            onExitFullscreen = { fullscreen = false },
-                            onRetry = retry,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
+        // 全屏浮层：进退用统一缩放淡入淡出，退场结束前只保留全屏这一份播放器，避免双挂。
+        OfficeFullscreenGate(onExited = { fullscreen = false }) { close ->
+            // 全屏画面固定黑底：强制使用深色设计令牌，保证亮色主题下控件和文字依然清晰。
+            CompositionLocalProvider(LocalDeskPalette provides DarkPalette) {
+                key(attempt) {
+                    VideoStage(
+                        document = document,
+                        fullscreen = true,
+                        handoff = handoff,
+                        onEnterFullscreen = {},
+                        onExitFullscreen = { close() },
+                        onRetry = retry,
+                        modifier = Modifier.fillMaxSize(),
+                    )
                 }
             }
         }

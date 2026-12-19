@@ -167,21 +167,14 @@ internal val LightScheme = lightColorScheme(
     surfaceTint = Color.Transparent,
 )
 
-/** 与 MusicOne 一致：不画水波纹，点击、长按与拖动事件照常产生。 */
-private object NoRippleIndication : IndicationNodeFactory {
-    override fun create(interactionSource: InteractionSource): DelegatableNode = object : Modifier.Node() {}
-    override fun equals(other: Any?): Boolean = other === this
-    override fun hashCode(): Int = 0
-}
-
 @Composable
 fun DeskOneTheme(forceLight: Boolean?, content: @Composable () -> Unit) {
     val light = forceLight ?: !isSystemInDarkTheme()
-    val palette = if (light) LightPalette else DarkPalette
+    val palette = animatedDeskPalette(light)
     CompositionLocalProvider(LocalDeskPalette provides palette) {
         MaterialTheme(colorScheme = if (light) LightScheme else DarkScheme, typography = DeskTypography) {
             CompositionLocalProvider(
-                LocalIndication provides NoRippleIndication,
+                LocalIndication provides DeskIndication(light),
                 LocalTextStyle provides MaterialTheme.typography.bodyMedium,
                 content = content,
             )

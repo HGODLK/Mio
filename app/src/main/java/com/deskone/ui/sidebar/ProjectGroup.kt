@@ -24,6 +24,7 @@ import com.deskone.ui.components.DeskGlassDefaults
 internal fun ProjectGroup(
     selected: Boolean,
     dropTarget: Boolean = false,
+    motionKey: String? = null,
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -41,10 +42,17 @@ internal fun ProjectGroup(
         if (dropTarget) palette.accent else palette.textPrimary.copy(alpha = 0.08f),
         deskTween(180), label = "工作区描边",
     )
+    // 拖拽悬停到卡片时轻微抬起，与强调描边一起给出可落位反馈。
+    val lift by animateFloatAsState(if (dropTarget) 1.012f else 1f, deskTween(160), label = "工作区落位抬起")
     Column(
-        modifier.fillMaxWidth().padding(vertical = 4.dp).clip(shape)
+        modifier.fillMaxWidth().sidebarSelectionItem(motionKey).animateContentSize(deskTween(220))
+            .padding(vertical = 4.dp).clip(shape)
             .background(fill)
             .border(if (dropTarget) 1.5.dp else 1.dp, edge, shape)
+            .graphicsLayer {
+                scaleX = lift
+                scaleY = lift
+            }
             .padding(5.dp),
         content = content,
     )

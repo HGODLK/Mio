@@ -1,6 +1,9 @@
 package com.deskone.ui.office
 
 import android.graphics.BitmapFactory
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -34,6 +37,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -44,6 +48,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.deskone.motion.retainedSwitch
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.BlendMode
@@ -53,11 +58,14 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.deskone.motion.deskTween
 import com.deskone.AppGraph
 import com.deskone.core.model.DocxBlock
 import com.deskone.core.model.OfficeDocument
@@ -110,7 +118,7 @@ fun OfficeTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
                 state.files.forEach { file -> OfficeFileRow(file, file.relativePath == state.selectedPath) { graph.office.selectFile(file.relativePath) } }
             }
             Box(Modifier.width(1.dp).fillMaxHeight().background(palette.subtle))
-            Box(Modifier.weight(1f).fillMaxHeight()) {
+            Box(Modifier.weight(1f).fillMaxHeight().retainedSwitch(state.selectedPath, !state.loading)) {
                 when {
                     state.loading -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                         CircularProgressIndicator(color = palette.accent, strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
@@ -123,7 +131,9 @@ fun OfficeTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
                         if (state.files.isEmpty()) "当前工作区没有可预览的文档" else "选择文件开始预览",
                         Modifier.fillMaxSize(),
                     )
-                    else -> DocumentPreview(graph, state.document!!, state.selectedPath.orEmpty(), Modifier.fillMaxSize())
+                    else -> Box(Modifier.fillMaxSize()) {
+                        DocumentPreview(graph, state.document!!, state.selectedPath.orEmpty(), Modifier.fillMaxSize())
+                    }
                 }
             }
         }
@@ -134,20 +144,30 @@ fun OfficeTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
 private fun OfficeFileRow(file: WorkspaceFile, selected: Boolean, onClick: () -> Unit) {
     val palette = LocalDeskPalette.current
     val ext = file.relativePath.substringAfterLast('.', "").uppercase()
-    Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(if (selected) palette.high else Color.Transparent)
-            .clickable(onClick = onClick).padding(horizontal = 7.dp, vertical = 6.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.clip(RoundedCornerShape(5.dp)).background(palette.container).padding(horizontal = 4.dp, vertical = 1.dp)) {
-                Text(ext.take(4).ifBlank { "FILE" }, color = palette.textSecondary, fontSize = DeskType.micro, fontWeight = FontWeight.Medium)
+    val background by animateColorAsState(if (selected) palette.high else Color.Transparent, deskTween(160), label = "文档选中背景")
+    val nameColor by animateColorAsState(if (selected) palette.textPrimary else palette.textSecondary, deskTween(160), label = "文档选中文字")
+    val mark by animateFloatAsState(if (selected) 1f else 0f, deskTween(160), label = "文档选中标记")
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(background).clickable(onClick = onClick)) {
+        Column(Modifier.padding(horizontal = 7.dp, vertical = 6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.clip(RoundedCornerShape(5.dp)).background(palette.container).padding(horizontal = 4.dp, vertical = 1.dp)) {
+                    Text(ext.take(4).ifBlank { "FILE" }, color = palette.textSecondary, fontSize = DeskType.micro, fontWeight = FontWeight.Medium)
+                }
+                Spacer(Modifier.width(6.dp))
+                Text(file.relativePath.substringAfterLast('/'), color = nameColor, fontSize = DeskType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             }
-            Spacer(Modifier.width(6.dp))
-            Text(file.relativePath.substringAfterLast('/'), color = if (selected) palette.textPrimary else palette.textSecondary, fontSize = DeskType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            val meta = listOf(formatFileSize(file.sizeBytes), SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(file.lastModifiedMs)))
+                .joinToString(" · ")
+            Text(meta, color = palette.textMuted, fontSize = DeskType.micro, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 2.dp, top = 2.dp))
         }
-        val meta = listOf(formatFileSize(file.sizeBytes), SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(file.lastModifiedMs)))
-            .joinToString(" · ")
-        Text(meta, color = palette.textMuted, fontSize = DeskType.micro, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 2.dp, top = 2.dp))
+        // 左侧选中标记用 graphicsLayer 读帧，选中切换时轻量展开，不参与列表重组。
+        Box(Modifier.matchParentSize()) {
+            Box(
+                Modifier.align(Alignment.CenterStart).padding(vertical = 5.dp).width(3.dp).fillMaxHeight()
+                    .graphicsLayer { alpha = mark; scaleY = mark; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f) }
+                    .clip(RoundedCornerShape(99.dp)).background(palette.accent),
+            )
+        }
     }
 }
 
@@ -215,17 +235,21 @@ private fun SpreadsheetDocument(sheets: List<SheetPreview>, modifier: Modifier) 
         if (sheets.size > 1) {
             Row(Modifier.fillMaxWidth().background(palette.low).horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 sheets.forEachIndexed { i, item ->
+                    val tabBackground by animateColorAsState(if (i == index) palette.accentSoft else Color.Transparent, deskTween(140), label = "工作表页签背景")
+                    val tabColor by animateColorAsState(if (i == index) palette.accent else palette.textMuted, deskTween(140), label = "工作表页签文字")
                     Text(
-                        item.name, color = if (i == index) palette.accent else palette.textMuted, fontSize = DeskType.caption,
+                        item.name, color = tabColor, fontSize = DeskType.caption,
                         fontWeight = if (i == index) FontWeight.SemiBold else FontWeight.Normal,
-                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(if (i == index) palette.accentSoft else Color.Transparent).clickable { index = i }.padding(horizontal = 9.dp, vertical = 5.dp),
+                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(tabBackground).clickable { index = i }.padding(horizontal = 9.dp, vertical = 5.dp),
                     )
                 }
             }
             DeskDivider()
         }
         if (sheet != null) {
-            SpreadsheetPreview(sheet.rows, sheet.columnWidths, sheet.mergedCells, Modifier.weight(1f).fillMaxWidth())
+            Box(Modifier.weight(1f).fillMaxWidth().officePageFlip(index)) {
+                SpreadsheetPreview(sheet.rows, sheet.columnWidths, sheet.mergedCells, Modifier.fillMaxSize())
+            }
         } else EmptyHint("空工作表", Modifier.weight(1f).fillMaxWidth())
     }
 }
@@ -288,28 +312,78 @@ private fun ImageDocumentPreview(document: OfficeDocument.Image, modifier: Modif
             runCatching { BitmapFactory.decodeByteArray(document.bytes, 0, document.bytes.size)?.asImageBitmap() }.getOrNull()
         }
     }
-    var zoom by remember(document.fileName) { mutableFloatStateOf(1f) }
-    var offsetX by remember(document.fileName) { mutableFloatStateOf(0f) }
-    var offsetY by remember(document.fileName) { mutableFloatStateOf(0f) }
+    // 默认显示缩略图，点击后在原位等比放大铺满预览区，收回时沿同一条路径缩回缩略图位置。
+    var expanded by remember(document.bytes) { mutableStateOf(false) }
+    var zoom by remember(document.bytes) { mutableFloatStateOf(1f) }
+    var offsetX by remember(document.bytes) { mutableFloatStateOf(0f) }
+    var offsetY by remember(document.bytes) { mutableFloatStateOf(0f) }
+    var container by remember { mutableStateOf(IntSize.Zero) }
+    val progress = remember(document.bytes) { Animatable(0f) }
+    LaunchedEffect(expanded) {
+        progress.animateTo(if (expanded) 1f else 0f, deskTween(if (expanded) 260 else 200))
+    }
     val transform = rememberTransformableState { scale, pan, _ ->
         zoom = (zoom * scale).coerceIn(0.5f, 5f)
         offsetX += pan.x; offsetY += pan.y
     }
-    Box(modifier.fillMaxSize().background(palette.lowest), contentAlignment = Alignment.Center) {
-        val current = bitmap
+    val current = bitmap
+    val aspect = if (current != null && current.height > 0) current.width.toFloat() / current.height else 1f
+    val thumbMaxWidth = 260.dp
+    val thumbMaxHeight = 200.dp
+    val thumbWidth = if (aspect >= 1f) thumbMaxWidth else thumbMaxHeight * aspect
+    val thumbHeight = if (aspect >= 1f) thumbMaxWidth / aspect else thumbMaxHeight
+    Box(
+        modifier.fillMaxSize().background(palette.lowest).onSizeChanged { container = it }.clipToBounds()
+            .then(if (expanded) Modifier.transformable(transform) else Modifier.clickable(enabled = current != null) { expanded = true }),
+        contentAlignment = Alignment.Center,
+    ) {
         if (current != null) {
-            Image(
-                bitmap = current, contentDescription = document.fileName, contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize().clipToBounds().transformable(transform)
-                    .graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = offsetX; translationY = offsetY }.padding(12.dp),
-            )
+            Box(
+                Modifier.size(thumbWidth, thumbHeight)
+                    .then(if (!expanded) Modifier.clip(RoundedCornerShape(10.dp)) else Modifier)
+                    .graphicsLayer {
+                        val p = progress.value
+                        // 按缩放比例整体放大缩略图，使展开过程与缩略图保持同一宽高比与中心点。
+                        val margin = 0.94f
+                        val fullScale = if (size.width > 0 && size.height > 0 && container.width > 0 && container.height > 0) {
+                            minOf(container.width * margin / size.width, container.height * margin / size.height).coerceAtLeast(1f)
+                        } else 1f
+                        val scale = (1f + (fullScale - 1f) * p) * if (expanded) zoom else 1f
+                        scaleX = scale; scaleY = scale
+                        translationX = if (expanded) offsetX else 0f
+                        translationY = if (expanded) offsetY else 0f
+                    },
+            ) {
+                Image(bitmap = current, contentDescription = document.fileName, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+            }
         } else Text("正在解码图片…", color = palette.textMuted, fontSize = DeskType.detail)
-        if (zoom != 1f) {
+        Text(
+            "点击图片原位展开", color = palette.textMuted, fontSize = DeskType.caption,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp)
+                .graphicsLayer { alpha = 1f - progress.value }.clip(RoundedCornerShape(99.dp)).background(palette.container.copy(alpha = 0.92f))
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+        )
+        Row(
+            Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp)
+                .graphicsLayer { alpha = progress.value }
+                .clip(RoundedCornerShape(99.dp)).background(palette.container.copy(alpha = 0.92f)).padding(horizontal = 6.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             Text(
-                "重置缩放", color = Color.White, fontSize = DeskType.caption,
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp).clip(RoundedCornerShape(99.dp)).background(Color.Black.copy(alpha = 0.55f))
-                    .clickable { zoom = 1f; offsetX = 0f; offsetY = 0f }.padding(horizontal = 12.dp, vertical = 6.dp),
+                "收起", color = palette.textSecondary, fontSize = DeskType.caption,
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = expanded) {
+                    zoom = 1f; offsetX = 0f; offsetY = 0f; expanded = false
+                }.padding(horizontal = 10.dp, vertical = 5.dp),
             )
+            if (zoom != 1f) {
+                Text(
+                    "重置缩放", color = palette.textSecondary, fontSize = DeskType.caption,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = expanded) {
+                        zoom = 1f; offsetX = 0f; offsetY = 0f
+                    }.padding(horizontal = 10.dp, vertical = 5.dp),
+                )
+            }
         }
     }
 }

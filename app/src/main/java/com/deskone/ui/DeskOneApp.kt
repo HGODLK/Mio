@@ -35,6 +35,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.deskone.ui.components.DeskToast
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -78,7 +80,7 @@ internal fun scaledDeskDensity(baseDensity: Density, percent: Int): Density =
     Density(baseDensity.density * UiScalePolicy.scale(percent), baseDensity.fontScale)
 
 /**
- * 在 Compose 内容外层套用整体界面缩放（dp/sp/控件一起按百分比变化；不用 graphicsLayer，不影响触摸坐标）。
+ * 在 Compose 内容外层套用整体界面缩放（dp/sp/控件一起按百分比变化；按目标密度一次排版，缩放只作短时视觉衔接）。
  *
  * 必须在“尚未缩放”的父级读取 LocalDensity，所以每个窗口的内容最外层只调用一次；嵌套调用会叠加缩放。
  * - Activity 主树：由 [DeskOneApp] 在最外层统一调用。
@@ -97,8 +99,15 @@ internal fun ProvideUiScaleDensity(
     CompositionLocalProvider(
         LocalDensity provides scaledDensity,
         LocalUiScalePercent provides clampedPercent,
-        content = content,
-    )
+    ) {
+        val scale = androidx.compose.animation.core.animateFloatAsState(
+            clampedPercent.toFloat(), deskTween(220), label = "界面缩放",
+        )
+        Box(Modifier.graphicsLayer {
+            scaleX = scale.value / clampedPercent
+            scaleY = scaleX
+        }, propagateMinConstraints = true) { content() }
+    }
 }
 
 @Composable
@@ -196,6 +205,7 @@ private fun StartupPlaceholder(error: String?, light: Boolean, onRetry: () -> Un
 @Composable
 private fun DeskOneReady(graph: AppGraph, lightTheme: Boolean, mode: DeskLayoutMode) {
     com.deskone.ui.browser.BrowserRequestListener(graph)
+    com.deskone.ui.components.NetworkFeedback(graph)
     val palette = LocalDeskPalette.current
     val view = LocalView.current
     val shell by graph.shell.state.collectAsStateWithLifecycle()
@@ -231,13 +241,7 @@ private fun DeskOneReady(graph: AppGraph, lightTheme: Boolean, mode: DeskLayoutM
             else PhoneContent(graph, mode, workbenchOpen = shell.workbenchOpen)
         }) {
             SidebarOverlay(graph, progress = drawer, onDismiss = { graph.shell.setSidebar(false) })
-            shell.toast?.let { toast ->
-                Box(Modifier.fillMaxSize().padding(bottom = 24.dp), contentAlignment = Alignment.BottomCenter) {
-                    com.deskone.ui.components.WindowGlass(shape = RoundedCornerShape(14.dp)) {
-                        Text(toast.text, color = palette.textPrimary, fontSize = DeskType.detail, modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp))
-                    }
-                }
-            }
+            DeskToast(shell.toast)
             if (shell.reviewOpen) com.deskone.ui.git.ChangeReviewDialog(graph)
             if (shell.filesOpen) FileChooser(graph, { graph.shell.setFiles(false) })
             if (shell.commandsOpen) CommandPalette(graph)

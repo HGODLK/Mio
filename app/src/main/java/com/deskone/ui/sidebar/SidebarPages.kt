@@ -1,14 +1,16 @@
 package com.deskone.ui.sidebar
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -16,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.dp
 import com.deskone.AppGraph
+import com.deskone.motion.deskTween
 import com.deskone.core.model.ChatThread
 import com.deskone.core.model.ThreadSearch
 import com.deskone.ui.settings.WorkspaceBindingPanel
@@ -59,17 +62,28 @@ internal fun SidebarSearchPage(
                 else uiState.back()
             },
         )
-        Column(
-            Modifier.weight(1f).fillMaxWidth()
-                .verticalScroll(uiState.scrollMemory.stateFor(uiState.page))
-                .padding(horizontal = 8.dp, vertical = 4.dp),
+        // 搜索结果使用轻量 LazyColumn：新结果一次淡入，查询更新时其余行平滑让位，已有行不重播。
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            state = uiState.scrollMemory.lazyStateFor(uiState.page),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
         ) {
             when {
-                needle.isEmpty() -> SidebarSectionHint("输入标题或消息内容搜索所有工作区会话")
-                results.isEmpty() -> SidebarSectionHint("没有找到相关会话或消息")
-                else -> results.forEach { hit ->
+                needle.isEmpty() -> item(key = "hint-empty") {
+                    SidebarSectionHint("输入标题或消息内容搜索所有工作区会话")
+                }
+                results.isEmpty() -> item(key = "hint-none") {
+                    SidebarSectionHint("没有找到相关会话或消息")
+                }
+                else -> itemsIndexed(results, key = { _, hit -> "search:${hit.thread.id}" }) { _, hit ->
                     val thread = hit.thread
-                    key(thread.id) {
+                    Box(
+                        Modifier.fillMaxWidth().animateItem(
+                            fadeInSpec = deskTween(220),
+                            placementSpec = deskTween(240),
+                            fadeOutSpec = null,
+                        ),
+                    ) {
                         SidebarThreadSlot(
                             graph = graph,
                             thread = thread,

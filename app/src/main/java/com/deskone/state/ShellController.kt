@@ -35,6 +35,8 @@ data class ShellUiState(
     val panes: List<WorkbenchTab> = listOf(WorkbenchTab.CHAT),
     val workbenchOpen: Boolean = false,
     val activeTab: WorkbenchTab = WorkbenchTab.CODE,
+    /** 平板上临时最大化的窗口；不写进工作区布局记忆，切换布局/关闭/换位即还原。 */
+    val maximizedPane: WorkbenchTab? = null,
     val terminalOpen: Boolean = false,
     val settingsOpen: Boolean = false,
     val settingsSection: SettingsSection = SettingsSection.GENERAL,
@@ -72,7 +74,7 @@ class ShellController(
     fun onLayoutMode(mode: DeskLayoutMode) {
         if (_state.value.layoutRatio == mode.ratio) return
         _state.update {
-            val updated = it.copy(layoutRatio = mode.ratio, sidebarOpen = false)
+            val updated = it.copy(layoutRatio = mode.ratio, sidebarOpen = false, maximizedPane = null)
             if (mode.ratio == DeskRatio.PHONE && it.workbenchOpen)
                 updated.withPanes(listOf(WorkbenchTab.CHAT,it.activeTab))
             else updated
@@ -107,7 +109,7 @@ class ShellController(
     fun setWorkbench(open: Boolean) {
         if (open) selectTab(state.value.activeTab)
         else {
-            _state.update { it.withPanes(listOf(WorkbenchTab.CHAT)) }
+            _state.update { it.withPanes(listOf(WorkbenchTab.CHAT)).copy(maximizedPane = null) }
             persistLayout()
         }
     }
@@ -115,18 +117,25 @@ class ShellController(
     fun selectTab(tab: WorkbenchTab) {
         val current = state.value
         if (tab !in current.panes && current.panes.size == 4) showToast("最多四个窗口，已替换最近打开的工具窗口")
-        _state.update { it.openPane(tab) }
+        _state.update { it.openPane(tab).copy(maximizedPane = null) }
         persistLayout()
     }
     fun closePane(tab: WorkbenchTab) {
-        _state.update { it.withPanes(it.panes - tab) }
+        _state.update { it.withPanes(it.panes - tab).let { next -> next.copy(maximizedPane = next.maximizedPane?.takeIf { it in next.panes && next.panes.size > 1 }) } }
         persistLayout()
+    }
+    /** 平板窗口最大化/还原切换；单窗时无需最大化。 */
+    fun toggleMaximized(tab: WorkbenchTab) {
+        _state.update {
+            val next = if (it.maximizedPane == tab) null else tab.takeIf { pane -> pane in it.panes && it.panes.size > 1 }
+            it.copy(maximizedPane = next)
+        }
     }
     fun togglePanel(tab: WorkbenchTab) {
         if (tab in state.value.panes) closePane(tab) else selectTab(tab)
     }
     internal fun movePane(tab: WorkbenchTab, drop: PaneDrop) {
-        _state.update { it.moveTo(tab, drop.index).copy(stacked = drop.stacked, splitLeft = drop.splitLeft) }
+        _state.update { it.moveTo(tab, drop.index).copy(stacked = drop.stacked, splitLeft = drop.splitLeft, maximizedPane = null) }
         persistLayout()
     }
     fun setTerminal(open: Boolean) {
@@ -172,7 +181,7 @@ class ShellController(
         workspaceId = id
         val saved = workbench.stateOf(id).layout
         if (saved != null) {
-            _state.value = _state.value.applyWorkspaceLayout(saved)
+            _state.value = _state.value.applyWorkspaceLayout(saved).copy(maximizedPane = null)
         } else {
             workbench.rememberLayout(id, _state.value.toWorkspaceLayoutMemory())
         }

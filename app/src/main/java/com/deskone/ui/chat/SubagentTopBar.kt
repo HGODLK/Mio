@@ -20,13 +20,15 @@ import com.deskone.state.formatSubagentDuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDropDown
@@ -95,56 +97,53 @@ internal fun SubagentTopBar(
         if (items.isEmpty()) expanded = false
     }
 
-    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(
-            text = mainName,
-            color = if (viewingSubagent) palette.textMuted else palette.textPrimary,
-            fontSize = if (viewingSubagent) DeskType.detail else DeskType.body,
-            fontWeight = if (viewingSubagent) FontWeight.Normal else FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .weight(1f, fill = false)
-                .clip(RoundedCornerShape(8.dp))
-                .then(if (viewingSubagent) Modifier.clickable { graph.agent.selectSubagent(thread.id, null) } else Modifier)
-                .padding(horizontal = 6.dp, vertical = 4.dp),
-        )
-        if (items.isNotEmpty()) {
-            Text("/", color = palette.strong, fontSize = DeskType.caption)
-            Box(Modifier.weight(1.2f, fill = false).onGloballyPositioned { anchor = it.boundsInWindow() }) {
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val density = LocalDensity.current
+    BoxWithConstraints(modifier) {
+        val childWidth = remember(measurer, density, selected?.displayName, pending, running) {
+            val measured = measurer.measure(
+                selected?.displayName.orEmpty(),
+                style = androidx.compose.ui.text.TextStyle(fontSize = DeskType.reading, fontWeight = FontWeight.Medium),
+                maxLines = 1,
+            )
+            with(density) { measured.size.width.toDp() } + if (pending > 0 || running > 0) 126.dp else 68.dp
+        }
+        val mainLimit = maxOf(maxWidth * 0.42f, maxWidth - childWidth)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (viewingSubagent) {
+                Text(
+                    mainName, color = palette.textSecondary, fontSize = DeskType.body,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = mainLimit).clip(RoundedCornerShape(8.dp))
+                        .clickable { graph.agent.selectSubagent(thread.id, null) }
+                        .padding(horizontal = 4.dp, vertical = 9.dp),
+                )
+                Text("/", color = palette.textMuted, fontSize = DeskType.body)
+            }
+            Box(Modifier.weight(1f, fill = false).onGloballyPositioned { anchor = it.boundsInWindow() }) {
                 Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { expanded = true }
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                        .then(if (items.isNotEmpty()) Modifier.clickable { expanded = true } else Modifier)
+                        .defaultMinSize(minHeight = 38.dp).padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    val triggerTone = when {
-                        pending > 0 -> SubagentTone.APPROVAL
-                        selected != null -> subagentTone(selected)
-                        items.any { it.running } -> SubagentTone.BUSY
-                        else -> SubagentTone.MUTED
-                    }
-                    SubagentStatusDot(triggerTone, size = 7.dp)
                     AnimatedContent(
-                        targetState = selected?.displayName ?: when {
-                            pending > 0 -> "待处理 $pending"
-                            running > 0 -> "运行中 $running"
-                            else -> "子代理 ${items.size}"
-                        },
+                        targetState = selected?.displayName ?: mainName,
                         transitionSpec = {
-                            (fadeIn(deskTween(220)) + slideInVertically(deskTween(260)) { it / 2 })
-                                .togetherWith(fadeOut(deskTween(140)) + slideOutVertically(deskTween(180)) { -it / 2 })
-                                .using(SizeTransform { _, _ -> deskTween(260) })
+                            fadeIn(deskTween(210)).togetherWith(fadeOut(deskTween(160)))
+                                .using(SizeTransform { _, _ -> deskTween(240) })
                         },
-                        modifier = Modifier.weight(1f, fill = false),
-                        label = "子代理标题",
+                        modifier = Modifier.weight(1f, fill = false), label = "当前代理",
                     ) { name ->
-                        Text(name, color = palette.textPrimary, fontSize = DeskType.body,
+                        Text(name, color = palette.textPrimary, fontSize = DeskType.reading,
                             fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    Icon(
+                    if (pending > 0 || running > 0) {
+                        SubagentStatusDot(if (pending > 0) SubagentTone.APPROVAL else SubagentTone.BUSY, size = 6.dp)
+                        Text(if (pending > 0) "待处理 $pending" else "$running", color = palette.textSecondary, fontSize = DeskType.caption)
+                    }
+                    if (items.isNotEmpty()) Icon(
                         Icons.Rounded.ArrowDropDown,
                         contentDescription = "切换子代理",
                         tint = palette.textMuted,
@@ -152,6 +151,8 @@ internal fun SubagentTopBar(
                     )
                 }
             }
+        }
+        if (items.isNotEmpty()) {
             AnchoredPopup(expanded = expanded, onDismiss = { expanded = false }, anchorBounds = anchor, alignEnd = false) {
                 WindowGlass(shape = RoundedCornerShape(18.dp)) {
                     SubagentDropdown(

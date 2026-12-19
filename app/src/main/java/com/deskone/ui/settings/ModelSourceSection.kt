@@ -316,6 +316,15 @@ private fun OfficialAccountBlock(
     val account = if (state == OfficialLoginState.LOGGED_IN) accountLabel(auth?.message, info?.oauth, info?.auth) else null
     val installed = info?.installed == true
     val actions = officialAuthActions(state, allowLogout = officialLogoutSupported(backend))
+    val statusColor by animateColorAsState(
+        targetValue = when (state) {
+            OfficialLoginState.LOGGED_IN -> palette.cdp
+            OfficialLoginState.LOGGED_OUT -> palette.textSecondary
+            else -> palette.textMuted
+        },
+        animationSpec = deskTween(180),
+        label = "官方账号登录状态色",
+    )
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -323,20 +332,25 @@ private fun OfficialAccountBlock(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    officialLoginLabel(state),
-                    color = when (state) {
-                        OfficialLoginState.LOGGED_IN -> palette.cdp
-                        OfficialLoginState.LOGGED_OUT -> palette.textSecondary
-                        else -> palette.textMuted
-                    },
-                    fontSize = SettingsType.secondary,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                account?.let {
-                    Text("账号：$it", color = palette.textSecondary, fontSize = SettingsType.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                SettingsStateSwitch(
+                    target = state,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = "官方账号登录状态",
+                ) { value ->
+                    val currentState = value as? OfficialLoginState ?: state
+                    Text(
+                        officialLoginLabel(currentState),
+                        color = statusColor,
+                        fontSize = SettingsType.secondary,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                SettingsReveal(visible = account != null, durationMillis = 190) {
+                    account?.let {
+                        Text("账号：$it", color = palette.textSecondary, fontSize = SettingsType.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
             statusTrailing?.invoke()

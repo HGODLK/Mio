@@ -223,18 +223,24 @@ internal fun ProviderEditor(
                 )
             }
 
-            discovered?.let { ids ->
-                ModelSelectionPanel(
-                    ids = ids,
-                    current = models,
-                    onDismiss = { discovered = null },
-                    onConfirm = { selected ->
-                        models = ProviderValidator.selectedModels(models, selected)
-                        expanded = null
-                        discovered = null
-                        formError = null
-                    },
-                )
+            val discoveredIds = discovered
+            var lastDiscoveredIds by remember { mutableStateOf<List<String>?>(null) }
+            LaunchedEffect(discoveredIds) { if (discoveredIds != null) lastDiscoveredIds = discoveredIds }
+            val shownDiscovery = discoveredIds ?: lastDiscoveredIds
+            SettingsReveal(visible = discoveredIds != null, durationMillis = 230) {
+                if (shownDiscovery != null) {
+                    ModelSelectionPanel(
+                        ids = shownDiscovery,
+                        current = models,
+                        onDismiss = { discovered = null },
+                        onConfirm = { selected ->
+                            models = ProviderValidator.selectedModels(models, selected)
+                            expanded = null
+                            discovered = null
+                            formError = null
+                        },
+                    )
+                }
             }
             models.forEachIndexed { index, model ->
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(palette.low).padding(14.dp)) {
@@ -263,11 +269,7 @@ internal fun ProviderEditor(
                         }
                         Text(if (expanded == index) "收起" else "编辑", color = palette.accent, fontSize = SettingsType.body)
                     }
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = expanded == index,
-                        enter = androidx.compose.animation.expandVertically(com.deskone.motion.deskTween(210)),
-                        exit = androidx.compose.animation.shrinkVertically(com.deskone.motion.deskTween(160)),
-                    ) {
+                    SettingsReveal(visible = expanded == index, durationMillis = 220) {
                         Column(Modifier.padding(top = 10.dp)) {
                             ProviderModelFields(model) { change -> updateModel(index, change) }
                             Row(
@@ -281,8 +283,14 @@ internal fun ProviderEditor(
                                     })
                                 }
                                 SettingsChoice("删除模型", false, {
+                                    val currentExpanded = expanded
                                     models = models.filterIndexed { i, _ -> i != index }
-                                    expanded = null
+                                    expanded = when {
+                                        currentExpanded == null -> null
+                                        currentExpanded == index -> null
+                                        currentExpanded > index -> currentExpanded - 1
+                                        else -> currentExpanded
+                                    }
                                     formError = null
                                 })
                             }
