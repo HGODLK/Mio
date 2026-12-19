@@ -37,6 +37,40 @@ internal object ConversationCodec {
         }.getOrDefault(emptyList())
     }
 
+    /**
+     * 宽松解码旧 threads.json：单条记录损坏只跳过该条，其它线程照常恢复。
+     * 仅用于旧格式迁移与损坏隔离，不改变严格 [decodeThreads] 的语义。
+     */
+    fun decodeThreadsLenient(raw: String?): List<ChatThread> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val array = JSONArray(raw)
+            val out = ArrayList<ChatThread>(array.length())
+            for (index in 0 until array.length()) {
+                val thread = runCatching { threadFromJson(array.getJSONObject(index)) }.getOrNull() ?: continue
+                out += thread
+            }
+            out
+        }.getOrDefault(emptyList())
+    }
+
+    /** 单线程分片的编码：元素结构与旧 threads.json 数组里的对象完全同构，方便旧数据互读。 */
+    fun encodeThread(thread: ChatThread): String = threadToJson(thread).toString()
+
+    /** 解码单个线程分片；兼容误存成旧数组格式的分片（取第一个元素），无法解析时返回 null 由调用方隔离。 */
+    fun decodeThread(raw: String?): ChatThread? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching {
+            val trimmed = raw.trim()
+            if (trimmed.startsWith("[")) {
+                val array = JSONArray(trimmed)
+                if (array.length() == 0) null else threadFromJson(array.getJSONObject(0))
+            } else {
+                threadFromJson(JSONObject(trimmed))
+            }
+        }.getOrNull()
+    }
+
     fun threadToJson(thread: ChatThread) = JSONObject()
         .put("id", thread.id)
         .put("projectId", thread.projectId)

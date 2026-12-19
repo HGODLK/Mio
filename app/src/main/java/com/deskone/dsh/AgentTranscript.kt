@@ -253,6 +253,8 @@ private class AssistantSegment(
 
 private sealed class AgentRow {
     abstract var seq: Int
+    /** 变更版本：行内容每次被修改都会更新，作为所属消息是否需要重建的依据。 */
+    var version: Long = 0L
 
     class User(override var seq: Int, val id: String, val time: Long, val text: String, val images: List<String>, val anchor: String?) : AgentRow()
     class Assistant(override var seq: Int, val attemptId: String, var time: Long) : AgentRow() {
@@ -296,6 +298,8 @@ private class AgentTurn(val number: Int, var startSeq: Int, val startTime: Long)
     var hasContent: Boolean = false
     var inputTokens: Long? = null
     var outputTokens: Long? = null
+    /** 变更版本：回合起止、结束原因或用量等影响输出的字段变化时更新。 */
+    var version: Long = 0L
     val usageAttempts = HashSet<String>()
 }
 
@@ -313,6 +317,30 @@ class AgentTranscript {
     private val turns = LinkedHashMap<Int, AgentTurn>()
     private var cursor = 0
     private var openTurn: Int? = null
+    /** 单调递增的版本时钟，供行/回合的脏标记使用。 */
+    private var clock = 0L
+    /** 无具体模型记录的助手回合沿用会话模型；模型回退值变化时递增，让这些回合重建。 */
+    private var modelEpoch = 0L
+    private var messagesDirty = true
+    private var cachedMessages: List<ChatMessage> = emptyList()
+    private val slotCache = HashMap<String, CachedSlot>()
+    /** 最近构建出的内容块，按块 ID 复用未变化的实例，避免流式增量让整轮所有阶段重新入场。 */
+    private val blockPool = HashMap<String, MessageContentBlock>()
+
+    /** 一条输出消息的结构缓存键与内容签名：签名不变时直接复用上一次的消息实例。 */
+    private data class CachedSlot(val signature: List<Long>, val message: ChatMessage)
+
+    /** 第一遍分组得到的输出槽位；真正的内容构建延后到与缓存比对之后。 */
+    private class Slot(
+        val kind: Int,
+        val key: String,
+        val signature: List<Long>,
+        val rowKeys: List<String>,
+        val turn: AgentTurn? = null,
+        val patched: Boolean = false,
+    ) {
+        fun patchedBy(extra: List<Long>): Slot = Slot(kind, key, signature + extra, rowKeys, turn, patched = true)
+    }
 
     var status: String = "idle"
         private set
@@ -367,6 +395,12 @@ class AgentTranscript {
         turns.clear()
         cursor = 0
         openTurn = null
+        clock = 0L
+        modelEpoch = 0L
+        messagesDirty = true
+        cachedMessages = emptyList()
+        slotCache.clear()
+        blockPool.clear()
     }
 
     /** 接纳一批事件（attach 快照或通道推送）。 */
@@ -376,9 +410,11 @@ class AgentTranscript {
 
     fun applyEvent(event: JSONObject) {
         val type = event.str("type").orEmpty()
+        // 任一事件都可能改变输出（含审批/提问挂载），统一标脏；未变化的回合仍由签名命中复用实例。
+        messagesDirty = true
         when (type) {
             "session.ready" -> {
-                event.str("model")?.let { model = it }
+                event.str("model")?.let { if (model != it) { model = it; modelEpoch += 1 } }
                 event.str("cwd")?.let { cwd = it }
                 (event.str("permissionMode") ?: event.str("mode"))?.let { mode = it }
                 event.str("effort")?.let { effort = it }
@@ -395,14 +431,16 @@ class AgentTranscript {
                 todos = emptyList()
             }
             "session.status" -> event.str("status")?.let { status = it }
-            "model.changed" -> event.str("model")?.let { model = it }
+            "model.changed" -> event.str("model")?.let { if (model != it) { model = it; modelEpoch += 1 } }
             "effort.changed" -> effort = event.str("effort")
             "mode.changed" -> event.str("modeId")?.let { mode = it } ?: event.str("mode")?.let { mode = it }
             "turn.start" -> {
                 val number = event.intOrNull("turn") ?: ((turns.keys.maxOrNull() ?: 0) + 1)
                 openTurn = number
-                turns[number] = AgentTurn(number, ++cursor, timeOf(event))
+                val turn = AgentTurn(number, ++cursor, timeOf(event))
+                turns[number] = turn
                 if (status == "idle") status = "running"
+                touch(turn)
             }
             "turn.end" -> turnEnd(event)
             "user.message" -> userMessage(event)
@@ -411,6 +449,7 @@ class AgentTranscript {
                 if (row != null) {
                     row.time = timeOf(event)
                     event.str("model")?.let { row.model = it }
+                    touch(row)
                 }
             }
             "assistant.delta" -> delta(event)
@@ -424,6 +463,7 @@ class AgentTranscript {
                         row.streaming = false
                         row.interrupted = true
                         row.closeAll(timeOf(event))
+                        touch(row)
                     } else remove(key)
                     attemptRow.remove(attempt)
                 }
@@ -483,14 +523,30 @@ class AgentTranscript {
     private fun turnOf(event: JSONObject): AgentTurn? =
         turns[event.intOrNull("turn") ?: openTurn ?: return null]
 
+    /** 记录行内容变化：更新版本并标脏，下一次 messages() 只重建受影响的消息。 */
+    private fun touch(row: AgentRow) {
+        row.version = ++clock
+        messagesDirty = true
+    }
+
+    private fun touch(turn: AgentTurn?) {
+        if (turn == null) return
+        turn.version = ++clock
+        messagesDirty = true
+    }
+
     private fun put(key: String, row: AgentRow) {
         if (!rows.containsKey(key)) order += key
         rows[key] = row
+        touch(row)
     }
 
     private fun remove(key: String?) {
         if (key == null) return
-        if (rows.remove(key) != null) order.remove(key)
+        if (rows.remove(key) != null) {
+            order.remove(key)
+            messagesDirty = true
+        }
     }
 
     private fun notice(kind: String, text: String, key: String? = null) {
@@ -499,6 +555,7 @@ class AgentTranscript {
             val row = rows[existing] as? AgentRow.Notice
             if (row != null) {
                 row.text = text
+                touch(row)
                 return
             }
         }
@@ -520,6 +577,7 @@ class AgentTranscript {
                 row.interrupted = true
             }
             row.closeAll(endTime)
+            touch(row)
         }
         attemptRow.clear()
         val reason = event.optJSONObject("reason") ?: JSONObject()
@@ -539,6 +597,7 @@ class AgentTranscript {
         turn?.endTime = endTime
         turn?.endKind = kind
         turn?.errorMessage = reason.str("message")
+        touch(turn)
     }
 
     // ── 消息 ─────────────────────────────────────────────────────────────────
@@ -552,7 +611,10 @@ class AgentTranscript {
         }
         val id = event.str("clientMessageId") ?: event.str("id").orEmpty()
         val open = openTurn?.let { turns[it] }
-        if (open != null && !open.hasContent) open.startSeq = seq + 1
+        if (open != null && !open.hasContent) {
+            open.startSeq = seq + 1
+            touch(open)
+        }
         val key = if (id.isNotEmpty()) "u:$id" else "u:#$seq"
         put(key, AgentRow.User(seq, id, timeOf(event), text, event.optJSONArray("images")?.objects()?.mapNotNull { it.str("id") }.orEmpty(), event.str("anchor")?.takeIf { it.isNotBlank() }))
     }
@@ -576,7 +638,12 @@ class AgentTranscript {
         if (kind != "text" && kind != "reasoning") return
         val key = draft(event.str("attemptId").orEmpty())
         val row = rows[key] as? AgentRow.Assistant ?: return
-        event.str("anchor")?.takeIf { it.isNotBlank() }?.let { row.anchor = it }
+        event.str("anchor")?.takeIf { it.isNotBlank() }?.let { anchor ->
+            if (row.anchor != anchor) {
+                row.anchor = anchor
+                touch(row)
+            }
+        }
         if (!row.streaming) return
         val text = delta.str("text").orEmpty()
         if (text.isEmpty()) return
@@ -589,6 +656,7 @@ class AgentTranscript {
         } else {
             row.segments += AssistantSegment(++row.segmentCount, segmentKind, text, at)
         }
+        touch(row)
     }
 
     private fun assistantMessage(event: JSONObject) {
@@ -629,6 +697,7 @@ class AgentTranscript {
         row.interrupted = event.optBoolean("interrupted", false)
         row.model = event.str("model") ?: this.model
         recordUsage(turnOf(event), event.optJSONObject("usage"), attempt)
+        touch(row)
     }
 
     private fun recordUsage(turn: AgentTurn?, usage: JSONObject?, attemptId: String?) {
@@ -642,11 +711,14 @@ class AgentTranscript {
         if (attemptId != null && !turn.usageAttempts.add(attemptId)) return
         turn.inputTokens = (turn.inputTokens ?: 0L) + input + cacheRead + cacheWrite
         turn.outputTokens = (turn.outputTokens ?: 0L) + output
+        touch(turn)
     }
 
     private fun closeOpenReasoning(at: Long) {
         for (key in attemptRow.values) {
-            (rows[key] as? AgentRow.Assistant)?.takeIf { it.streaming }?.closeReasoning(at)
+            val row = (rows[key] as? AgentRow.Assistant)?.takeIf { it.streaming } ?: continue
+            row.closeReasoning(at)
+            touch(row)
         }
     }
 
@@ -669,6 +741,7 @@ class AgentTranscript {
         row.summary = presentation.summary.ifBlank { row.summary }
         row.targetPath = presentation.targetPath ?: row.targetPath
         openTurn?.let { turns[it]?.hasContent = true }
+        touch(row)
     }
 
     private fun delegate(event: JSONObject) {
@@ -700,6 +773,7 @@ class AgentTranscript {
             }
         }
         row.argumentsJson = args.toString()
+        touch(row)
     }
 
     private fun toolCall(event: JSONObject) {
@@ -731,6 +805,7 @@ class AgentTranscript {
         if (row.diff == null) row.diff = presentation.diff
         row.status = if (pending != null) AgentToolStatus.AWAITING_APPROVAL else AgentToolStatus.RUNNING
         tools[callId] = row
+        touch(row)
     }
 
     private fun toolOutput(event: JSONObject) {
@@ -743,6 +818,7 @@ class AgentTranscript {
         } else {
             row.resultText = combined
         }
+        touch(row)
     }
 
     private fun toolResult(event: JSONObject) {
@@ -750,6 +826,7 @@ class AgentTranscript {
         val failed = event.optBoolean("isError", false)
         val row = callId?.let { tools[it] } ?: return
         row.imageIds = event.optJSONArray("images")?.objects()?.mapNotNull { it.str("id") }.orEmpty()
+        touch(row)
         if (row.name == "subagent" && !failed) {
             val args = runCatching { JSONObject(row.argumentsJson) }.getOrNull()
             if (args?.optBoolean("ended") == true || args?.optBoolean("background") == true && args.has("agentId")) return
@@ -795,6 +872,7 @@ class AgentTranscript {
         } else {
             row.resultText = finalOutput
         }
+        touch(row)
     }
 
     private fun isInterrupted(message: String): Boolean {
@@ -821,7 +899,10 @@ class AgentTranscript {
             raw = JSONObject(request.toString()).apply { put("arguments", tool?.argumentsJson ?: normal.argumentsJson) },
         )
         approvals[requestId] = approval
-        tool?.let { it.status = AgentToolStatus.AWAITING_APPROVAL }
+        tool?.let {
+            it.status = AgentToolStatus.AWAITING_APPROVAL
+            touch(it)
+        }
     }
 
     private fun permissionSettled(event: JSONObject) {
@@ -835,6 +916,7 @@ class AgentTranscript {
                     "cancelled", "canceled", "interrupted" -> AgentToolStatus.INTERRUPTED
                     else -> AgentToolStatus.RUNNING
                 }
+                touch(tool)
             }
         }
     }
@@ -868,23 +950,91 @@ class AgentTranscript {
 
     // ── 输出 ─────────────────────────────────────────────────────────────────
 
+    /**
+     * 输出当前对话消息。按回合缓存：先只读元数据分组并比对行/回合版本，未变化的回合直接复用上一次的
+     * ChatMessage 实例，只重建受影响回合；同一回合内未变化的块也通过 [blockPool] 复用。
+     */
     fun messages(): List<ChatMessage> {
-        val out = ArrayList<ChatMessage>()
-        val groupRows = ArrayList<AgentRow>()
+        if (!messagesDirty) return cachedMessages
+        // 第一遍：只按元数据分组和计算签名，不构造任何块。
+        val raw = ArrayList<Slot>()
+        val groupKeys = ArrayList<String>()
         var groupTurn: AgentTurn? = null
 
         fun flush() {
-            if (groupRows.isEmpty()) return
-            out += buildAssistantMessage(groupRows, groupTurn)
-            groupRows.clear()
+            if (groupKeys.isEmpty()) return
+            val keys = groupKeys.toList()
+            val signature = ArrayList<Long>(keys.size + 2)
+            keys.forEach { key -> signature += rows[key]?.version ?: -1L }
+            signature += groupTurn?.version ?: -1L
+            // 未记录具体模型的回合沿用会话级模型；模型回退值变化时这些回合需要重建。
+            signature += modelEpoch
+            raw += Slot(KIND_GROUP, "a|" + keys.joinToString(",") + "|" + (groupTurn?.number ?: -1), signature, keys, groupTurn)
+            groupKeys.clear()
             groupTurn = null
         }
 
         for (key in order) {
             val row = rows[key] ?: continue
-            if (row is AgentRow.User) {
-                flush()
-                out += ChatMessage(
+            when (row) {
+                is AgentRow.User -> {
+                    flush()
+                    raw += Slot(KIND_USER, "u|$key", listOf(row.version), listOf(key))
+                }
+                is AgentRow.Notice -> {
+                    flush()
+                    raw += Slot(KIND_NOTICE, "n|$key", listOf(row.version), listOf(key))
+                }
+                else -> {
+                    val turn = turnFor(row.seq)
+                    if (groupKeys.isNotEmpty() && turn !== groupTurn) flush()
+                    groupTurn = turn
+                    groupKeys += key
+                }
+            }
+        }
+        flush()
+
+        // interrupted 通知保持旧语义：把紧邻的上一条助手角色消息标为中断，自身不单独成条。
+        val folded = ArrayList<Slot>(raw.size)
+        for (slot in raw) {
+            val notice = if (slot.kind == KIND_NOTICE) rows[slot.rowKeys[0]] as? AgentRow.Notice else null
+            if (notice != null && notice.kind == "interrupted" && folded.isNotEmpty() &&
+                roleOfSlot(folded.last()) == MessageRole.ASSISTANT
+            ) {
+                folded[folded.lastIndex] = folded.last().patchedBy(slot.signature)
+                continue
+            }
+            folded += slot
+        }
+
+        // 第二遍：签名未变的槽位直接复用实例，只有真正变化的回合才重建消息与块。
+        val out = ArrayList<ChatMessage>(folded.size)
+        val nextCache = HashMap<String, CachedSlot>(folded.size * 2)
+        for (slot in folded) {
+            val cached = slotCache[slot.key]
+            val message = if (cached != null && cached.signature == slot.signature) cached.message else buildSlot(slot)
+            nextCache[slot.key] = CachedSlot(slot.signature, message)
+            out += message
+        }
+        slotCache.clear()
+        slotCache.putAll(nextCache)
+        // 挂载审批与提问只复制受影响的消息，其余实例保持不变。
+        attachPendingApprovals(out)
+        attachQuestions(out)
+        cachedMessages = out
+        messagesDirty = false
+        return out
+    }
+
+    private fun roleOfSlot(slot: Slot): MessageRole =
+        if (slot.kind == KIND_USER) MessageRole.USER else MessageRole.ASSISTANT
+
+    private fun buildSlot(slot: Slot): ChatMessage {
+        val base = when (slot.kind) {
+            KIND_USER -> {
+                val row = rows[slot.rowKeys[0]] as AgentRow.User
+                ChatMessage(
                     id = if (row.id.isNotEmpty()) "u:${row.id}" else "u${row.seq}",
                     role = MessageRole.USER,
                     content = row.text,
@@ -893,15 +1043,10 @@ class AgentTranscript {
                     nativeAnchor = row.anchor,
                     createdAt = row.time,
                 )
-                continue
             }
-            if (row is AgentRow.Notice) {
-                flush()
-                if (row.kind == "interrupted" && out.lastOrNull()?.role == MessageRole.ASSISTANT) {
-                    out[out.lastIndex] = out.last().copy(interrupted = true, streaming = false)
-                    continue
-                }
-                out += ChatMessage(
+            KIND_NOTICE -> {
+                val row = rows[slot.rowKeys[0]] as AgentRow.Notice
+                ChatMessage(
                     interrupted = row.kind == "interrupted",
                     id = "n${row.seq}",
                     role = MessageRole.ASSISTANT,
@@ -909,18 +1054,15 @@ class AgentTranscript {
                     streaming = false,
                     createdAt = 0L,
                 )
-                continue
             }
-            val turn = turnFor(row.seq)
-            if (groupRows.isNotEmpty() && turn !== groupTurn) flush()
-            groupTurn = turn
-            groupRows += row
+            else -> buildAssistantMessage(slot.rowKeys.mapNotNull { rows[it] }, slot.turn)
         }
-        flush()
-        attachPendingApprovals(out)
-        attachQuestions(out)
-        return out
+        return if (slot.patched) base.copy(interrupted = true, streaming = false) else base
     }
+
+    /** 复用上次构建出的相同内容块实例；内容变化时才返回新块。 */
+    private fun reuseBlock(block: MessageContentBlock): MessageContentBlock =
+        blockPool[block.id]?.takeIf { it == block } ?: block
 
     private fun turnFor(seq: Int): AgentTurn? {
         var best: AgentTurn? = null
@@ -947,15 +1089,15 @@ class AgentTranscript {
                             val duration = segment.endedAt?.let { end ->
                                 if (segment.startedAt > 0L) (end - segment.startedAt).coerceAtLeast(0L) else 0L
                             } ?: 0L
-                            blocks += ReasoningBlock(
+                            blocks += reuseBlock(ReasoningBlock(
                                 id = "r:${row.attemptId}:${segment.index}",
                                 text = segment.text,
                                 durationMs = duration,
                                 running = running,
                                 startedAtMs = if (running) segment.startedAt else 0L,
-                            )
+                            ))
                         } else {
-                            blocks += TextBlock("t:${row.attemptId}:${segment.index}", segment.text)
+                            blocks += reuseBlock(TextBlock("t:${row.attemptId}:${segment.index}", segment.text))
                         }
                     }
                     row.model?.let { modelId = it }
@@ -987,11 +1129,13 @@ class AgentTranscript {
                         startedAtMs = row.startedAt,
                         endedAtMs = row.endedAt ?: 0L,
                     )
-                    blocks += ToolCallBlock("tool:${row.callId}", tool)
+                    blocks += reuseBlock(ToolCallBlock("tool:${row.callId}", tool))
                 }
                 else -> Unit
             }
         }
+        // 本轮新建/复用的块进入对象池，后续重建时相同内容可继续复用。
+        for (block in blocks) blockPool[block.id] = block
         val ended = turn?.endSeq != null
         val duration = if (ended && turn?.endTime != null) (turn.endTime!! - turn.startTime).coerceAtLeast(0L) else 0L
         val error = when (turn?.endKind) {
@@ -1085,6 +1229,9 @@ class AgentTranscript {
         const val GAP = 1024
         const val MAX_OUTPUT_CHARS = 64_000
         const val MAX_ARGS_CHARS = 256_000
+        const val KIND_USER = 0
+        const val KIND_GROUP = 1
+        const val KIND_NOTICE = 2
     }
 }
 

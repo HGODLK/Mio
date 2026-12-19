@@ -11,12 +11,12 @@ import com.deskone.core.model.ModelLabels
 import com.deskone.core.model.NativeModelRouting
 import com.deskone.core.model.SendState
 import com.deskone.dsh.AgentApiKeys
-import com.deskone.dsh.AgentAttachment
 import com.deskone.dsh.AgentBackendAuthView
 import com.deskone.dsh.AgentBackendsSnapshot
 import com.deskone.dsh.AgentChannel
 import com.deskone.dsh.AgentChannelPush
 import com.deskone.dsh.AgentChannelTestResult
+import com.deskone.dsh.AgentHistoryAttachment
 import com.deskone.dsh.AgentInputImage
 import com.deskone.dsh.AgentInstallProgress
 import com.deskone.dsh.AgentModelChannels
@@ -60,6 +60,24 @@ data class MessageEditSession(
     val imageIds: List<String>,
     val busy: Boolean = false,
 )
+
+/**
+ * 单个会话的历史分页状态（轻量，供 UI 展示“加载更早”/“没有更多”/加载中）。
+ * 通过 AgentChatController.historyStates 按线程 ID 订阅；没有条目表示该会话尚未连接或未启用分页。
+ */
+data class ThreadHistoryState(
+    /** 主机还有更早的历史页可加载；false 表示已经到顶（或旧主机/新建会话只回了整份日志）。 */
+    val hasMore: Boolean = false,
+    /** 正在向主机读取更早一页。 */
+    val loading: Boolean = false,
+    /** 下一页更早历史要传给主机 attach 的 before 游标；没有更多时为 null。 */
+    val cursor: Long? = null,
+    /** 最近一次加载失败的原因；成功后清空。 */
+    val error: String? = null,
+)
+
+/** 历史分页每页的回合块数（一轮对话大致对应 2–3 个阶段，约 20–30 个阶段一页）。 */
+internal const val HISTORY_PAGE_TURNS = 12
 
 /**
  * agent-host 的统一会话与设置控制器：对话只走这一条通道，不再有 DSH 引擎会话。
@@ -146,6 +164,19 @@ class AgentChatController internal constructor(
     private var activeToken: String? = null
     private var started = false
     private val transcripts = ConcurrentHashMap<String, AgentTranscript>()
+    /** 每个会话当前已加载的事件窗口（更早页 + 最新页 + 实时推送事件），与 transcript 的折叠结果对应。 */
+    private val histories = ConcurrentHashMap<String, ThreadHistory>()
+    private val _historyStates = MutableStateFlow<Map<String, ThreadHistoryState>>(emptyMap())
+    /** 按会话暴露历史分页状态：hasMore / loading / cursor / error。 */
+    val historyStates: StateFlow<Map<String, ThreadHistoryState>> = _historyStates.asStateFlow()
+    private val _windowMessageIds = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
+    /**
+     * 只读：每个在线会话“主机已加载窗口”对应的消息 id 集合（`ChatMessage.id`，即 thread.messages 合并后的 id）。
+     * - 有条目：UI 可按窗口渲染，配合 [visibleMessagesForWindow] 保留窗口内消息、本地未确认的乐观用户消息与本地 agent-error 错误条；
+     * - 没有条目（旧/离线/未连接会话，或主机窗口暂无任何消息）：UI 照常渲染本地全量；
+     * - 加载更早历史后集合扩大到“更早页 + 最新页”；归档/回退/草稿释放/解绑时移除。
+     */
+    val windowMessageIds: StateFlow<Map<String, Set<String>>> = _windowMessageIds.asStateFlow()
     private val opening = Mutex()
     private val prepareMutex = Mutex()
     private val probeMutex = Mutex()
@@ -156,6 +187,17 @@ class AgentChatController internal constructor(
     var reportAction: (String) -> Unit = {}
     private val pendingReplies = mutableSetOf<Pair<String, String>>()
     internal var modelProfiles: () -> List<ProviderRecord> = { emptyList() }
+
+    /** 一个会话已加载的原始事件窗口与翻页游标；只在同一协程作用域内修改，列表读写加锁兼容多线程调度器。 */
+    private class ThreadHistory(
+        val key: String,
+        val events: MutableList<JSONObject> = ArrayList(),
+        var nextCursor: Long? = null,
+        var hasMore: Boolean = false,
+        var loading: Boolean = false,
+        var error: String? = null,
+        var generation: Long = 0L,
+    )
 
     fun initialize() {
         if (started) return
@@ -229,7 +271,7 @@ class AgentChatController internal constructor(
                     scope.launch {
                         opening.withLock {
                             if (channel !== opened || runtimes.containsKey(thread.id)) return@withLock
-                            runCatching { opened.attach(live.key) }.onSuccess { attachment ->
+                            runCatching { opened.attach(live.key, limit = HISTORY_PAGE_TURNS) }.onSuccess { attachment ->
                                 if (channel === opened) register(thread, attachment, prepared = false)
                             }.onFailure { _notice.value = "未能恢复运行中的会话：${thread.title}" }
                         }
@@ -331,6 +373,9 @@ class AgentChatController internal constructor(
         channel = null
         activeUrl = null; activeToken = null
         runtimes.clear(); keyToThread.clear(); transcripts.clear()
+        histories.clear()
+        _historyStates.value = emptyMap()
+        _windowMessageIds.value = emptyMap()
         preparedManager.clearActive()
         _threadCapabilities.value = emptyMap()
         _runningThreads.value = emptySet()
@@ -368,8 +413,28 @@ class AgentChatController internal constructor(
             is AgentChannelPush.Events -> {
                 val threadId = keyToThread[push.key] ?: return
                 val transcript = transcripts.getOrPut(threadId) { AgentTranscript() }
-                transcript.apply(push.events)
-                runtimes[threadId]?.turn = push.turn
+                // 兜底过滤旧版 Claude 后端那条过时的“跳过权限不会带到新会话”提示（只精确匹配原文）。
+                val events = push.events.filterNot { ApprovalPreference.isLegacyBypassNoticeEvent(it) }
+                transcript.apply(events)
+                // 实时事件始终追加到已加载窗口尾部；之后若前置更早一页，会按完整窗口重新折叠。
+                histories[threadId]?.takeIf { it.key == push.key }?.let { history ->
+                    synchronized(history) { history.events.addAll(events) }
+                }
+                val liveRuntime = runtimes[threadId]
+                liveRuntime?.turn = push.turn
+                // 原生权限切换（/permission、CLI 设置变化等）以非合成 mode.changed 回报：同步界面能力并记住该后端+来源的最后选择。
+                val nativeMode = ApprovalPreference.nativeModeChange(events)
+                if (nativeMode != null && liveRuntime != null) {
+                    val modes = liveRuntime.capabilities.platformModes()
+                    val confirmed = ApprovalPreference.confirmedNativeChange(nativeMode, modes)
+                    if (confirmed != null) {
+                        if (liveRuntime.capabilities.mode != confirmed) {
+                            liveRuntime.capabilities = liveRuntime.capabilities.copy(mode = confirmed)
+                            publishCapabilities(threadId, liveRuntime.capabilities)
+                        }
+                        threads.thread(threadId)?.let { choices.rememberNativeMode(it, confirmed, modes) }
+                    }
+                }
                 updateThread(threadId, transcript)
                 val pendingLocal = threads.thread(threadId)?.messages?.any {
                     it.role == MessageRole.USER && (it.sendState == SendState.SENDING || it.sendState == SendState.ACCEPTED)
@@ -415,9 +480,11 @@ class AgentChatController internal constructor(
             var failed: String? = null
             keys.forEach { (threadId, key) ->
                 if (key.isEmpty()) return@forEach
-                runCatching { opened.attach(key) }.onSuccess { attachment ->
+                runCatching { opened.attach(key, limit = HISTORY_PAGE_TURNS) }.onSuccess { attachment ->
                     val transcript = transcripts.getOrPut(threadId) { AgentTranscript() }
-                    transcript.reset(attachment.events)
+                    val events = attachment.events.filterNot { ApprovalPreference.isLegacyBypassNoticeEvent(it) }
+                    transcript.reset(events)
+                    resetHistory(threadId, key, events, attachment.hasMore, attachment.nextCursor)
                     runtimes[threadId]?.let {
                         it.capabilities = attachment.capabilities
                         it.turn = attachment.session.turn
@@ -437,20 +504,118 @@ class AgentChatController internal constructor(
     private fun updateThread(threadId: String, transcript: AgentTranscript) {
         val thread = threads.thread(threadId) ?: return
         val prefix = thread.editContext
-        val incoming = transcript.messages()
-        val messages = mergeLocalMessages(thread.messages, if (prefix == null) incoming else incoming.map {
+        // 主机窗口 = 当前 transcript 已折叠出的消息；旧版 Claude 过时提示不算有效窗口内容（老数据在线打开时一并清掉）。
+        val incoming = withoutLegacyClaudeNotices(transcript.messages())
+        val adjusted = if (prefix == null) incoming else incoming.map {
             if (it.role == MessageRole.USER && it.content.startsWith(prefix)) it.copy(content = it.content.removePrefix(prefix)) else it
-        })
+        }
+        // 记录本页在合并结果里的实际消息 id（含 turn-N 撞车后缀、乐观消息被主机回显后的 id），供 UI 按主机窗口渲染。
+        val windowIds = LinkedHashSet<String>()
+        val messages = withoutLegacyClaudeNotices(mergeLocalMessages(thread.messages, adjusted, windowIds))
+        // 先更新窗口 id：即使正文与标题都没变（或为空窗口移除条目），窗口状态也要与本次 transcript 同步。
+        publishWindowMessageIds(threadId, windowIds)
         val hostTitle = transcript.title?.takeIf { it.isNotBlank() }
         // 标题只采用 Agent 整理后通过 session.title / session.ready 回传的标题；不再用首条用户消息本地截断生成。
         val title = hostTitle ?: thread.title
+        // 消息与标题都没有变化时（纯状态/标题事件、无关推送）不更新时间戳，避免无意义的线程落盘。
+        if (messages == thread.messages && title == thread.title) return
         threads.updateThread(threadId) { current ->
             current.copy(messages = messages, title = title, updatedAt = System.currentTimeMillis())
         }
     }
 
-    private fun mergeLocalMessages(existing: List<ChatMessage>, incoming: List<ChatMessage>): List<ChatMessage> =
-        ChatHistoryMerge.merge(existing, incoming)
+    private fun mergeLocalMessages(existing: List<ChatMessage>, incoming: List<ChatMessage>, windowIdsOut: MutableSet<String>? = null): List<ChatMessage> =
+        mergeWindowedHistory(existing, incoming, windowIdsOut)
+
+    // ── 历史分页 ─────────────────────────────────────────────────────────────
+
+    /** 发布主机已加载窗口的消息 id；空窗口不记录条目（UI 回退本地全量，避免主机日志为空时隐藏本地历史）。 */
+    private fun publishWindowMessageIds(threadId: String, ids: Set<String>) {
+        _windowMessageIds.update { current ->
+            if (ids.isEmpty()) current - threadId else current + (threadId to ids)
+        }
+    }
+
+    private fun removeWindowMessageIds(threadId: String) {
+        _windowMessageIds.update { current -> if (threadId in current) current - threadId else current }
+    }
+
+    private fun publishHistoryState(threadId: String, history: ThreadHistory? = histories[threadId]) {
+        _historyStates.update { current ->
+            if (history == null) current - threadId
+            else current + (threadId to ThreadHistoryState(
+                hasMore = history.hasMore && history.nextCursor != null,
+                loading = history.loading,
+                cursor = history.nextCursor,
+                error = history.error,
+            ))
+        }
+    }
+
+    /** 重设某会话的事件窗口（新的 attach / 创建 / 重连后调用）：替换旧窗口，并使在途的旧翻页请求失效。 */
+    private fun resetHistory(threadId: String, key: String, events: List<JSONObject>, hasMore: Boolean, nextCursor: Long?) {
+        val history = ThreadHistory(key, ArrayList(events), nextCursor, hasMore && nextCursor != null)
+        histories[threadId] = history
+        publishHistoryState(threadId, history)
+    }
+
+    private fun clearHistory(threadId: String) {
+        histories.remove(threadId)
+        publishHistoryState(threadId, null)
+        // 事件窗口已清：主机窗口消息 id 一并移除，UI 回退本地全量，直到重新 attach/register 后重建。
+        removeWindowMessageIds(threadId)
+    }
+
+    /**
+     * 向主机请求更早一页历史并前置到该会话的已加载窗口。
+     * 只在当前窗口来自分页 attach 且 hasMore=true 时生效；加载状态通过 [historyStates] 暴露。
+     * 返回 true 表示已发起请求（异步完成，结果看 StateFlow）；false 表示当前没有更早历史、未连接或正在加载。
+     * 翻页期间到达的实时事件仍在尾部；新页拼到最前面后按完整窗口重新折叠，消息 id（turn-N / u:id / tool:callId）稳定不重复。
+     */
+    fun loadOlderHistory(threadId: String): Boolean {
+        val history = histories[threadId] ?: return false
+        val runtime = runtimes[threadId] ?: return false
+        val opened = channelOrNull() ?: return false
+        val request = synchronized(history) {
+            val cursor = history.nextCursor ?: return false
+            if (history.loading || !history.hasMore) return false
+            history.loading = true
+            history.error = null
+            history.generation += 1
+            cursor to history.generation
+        }
+        val cursor = request.first
+        val generation = request.second
+        publishHistoryState(threadId, history)
+        scope.launch {
+            val result = runCatching { opened.attach(runtime.key, limit = HISTORY_PAGE_TURNS, before = cursor) }
+            // 期间会话被重置、重连、切走或重新注册：旧请求结果直接丢弃，不污染新窗口。
+            if (histories[threadId] !== history || history.generation != generation || runtimes[threadId] !== runtime || channel !== opened) return@launch
+            result.onSuccess { page ->
+                val transcript = transcripts.getOrPut(threadId) { AgentTranscript() }
+                val pageEvents = page.events.filterNot { ApprovalPreference.isLegacyBypassNoticeEvent(it) }
+                val window = synchronized(history) {
+                    history.events.addAll(0, pageEvents)
+                    history.nextCursor = if (page.hasMore) page.nextCursor else null
+                    history.hasMore = page.hasMore && page.nextCursor != null
+                    history.loading = false
+                    history.error = null
+                    history.events.toList()
+                }
+                transcript.reset(window)
+                publishHistoryState(threadId, history)
+                updateThread(threadId, transcript)
+            }.onFailure { error ->
+                if (histories[threadId] !== history || history.generation != generation) return@launch
+                synchronized(history) {
+                    history.loading = false
+                    history.error = error.message ?: "加载更早历史失败"
+                }
+                publishHistoryState(threadId, history)
+            }
+        }
+        return true
+    }
 
     private fun setThreadRunning(threadId: String, running: Boolean) {
         _runningThreads.update { current -> if (running) current + threadId else current - threadId }
@@ -532,6 +697,9 @@ class AgentChatController internal constructor(
             if (runtime != null && runtime.key == key) {
                 runtimes.remove(session.threadId)
                 keyToThread.remove(key)
+                // 预备会话已释放：丢弃旧 transcript 与事件窗口，重新准备后由 register/updateThread 重建。
+                transcripts.remove(session.threadId)
+                clearHistory(session.threadId)
                 _threadCapabilities.update { it - session.threadId }
             }
         }
@@ -545,6 +713,9 @@ class AgentChatController internal constructor(
     internal suspend fun releasePreparedFor(threadId: String) {
         preparedManager.currentFor(threadId)?.let { releasePrepared(it) }
         runtimes.remove(threadId)?.takeIf { it.prepared }?.let { keyToThread.remove(it.key) }
+        // 草稿失效/被替换（删除草稿线程）时清掉旧事件窗口与窗口 id；不触碰正式会话（本方法只用于草稿）。
+        transcripts.remove(threadId)
+        clearHistory(threadId)
     }
 
     /** 草稿来源切换：保存选择后释放旧预备会话并按新来源重新初始化，不改动登录凭据或服务商记录。 */
@@ -708,6 +879,7 @@ class AgentChatController internal constructor(
                     keyToThread.remove(old.key)
                 }
                 transcripts.remove(threadId)
+                clearHistory(threadId)
                 threads.updateThread(threadId) { cur ->
                     if (!cur.isDraft) cur else cur.copy(
                         prepared = false,
@@ -749,7 +921,7 @@ class AgentChatController internal constructor(
                 }
                 val replaced = preparedManager.put(PreparedSession(threadId, current.projectId, current.backend, source, key))
                 replaced?.let { if (it.remoteKey != key) releasePrepared(it, unregister = false) }
-                val runtime = register(latest, attachment, prepared = true)
+                val runtime = register(latest, AgentHistoryAttachment.fromAttachment(attachment), prepared = true)
                 runtime.prepared = true
                 val verified = applyDraftPreferences(opened, threads.thread(threadId) ?: latest, runtime)
                 Result.success(verified)
@@ -899,9 +1071,9 @@ class AgentChatController internal constructor(
         val source = sourceForOpen(thread)
         if (thread.backend == AgentBackend.DSH) runCatching { choices.exportProfiles(modelProfiles()) }
             .onFailure { _notice.value = "模型能力同步失败：" + it.message }
-        suspend fun open() = thread.remoteSessionId?.takeIf { it.isNotEmpty() }
+        suspend fun open(): AgentHistoryAttachment = thread.remoteSessionId?.takeIf { it.isNotEmpty() }
             ?.let { key -> attachOrResume(opened, thread, key, source) }
-            ?: opened.create(thread.backend.wire, threads.project(thread.projectId)?.guestPath, source = source)
+            ?: AgentHistoryAttachment.fromAttachment(opened.create(thread.backend.wire, threads.project(thread.projectId)?.guestPath, source = source))
         try {
             val attachment = try {
                 open()
@@ -956,17 +1128,20 @@ class AgentChatController internal constructor(
         }
     }
 
-    private suspend fun attachOrResume(opened: AgentChannel, thread: ChatThread, key: String, source: ModelSourceRef?): AgentAttachment {
+    private suspend fun attachOrResume(opened: AgentChannel, thread: ChatThread, key: String, source: ModelSourceRef?): AgentHistoryAttachment {
         return try {
-            opened.attach(key)
+            // 打开会话只取最新一页；更早的历史由 loadOlderHistory 按游标向上翻。
+            opened.attach(key, limit = HISTORY_PAGE_TURNS)
         } catch (error: Throwable) {
             val sessionId = key.substringAfter('/', "")
             if (sessionId.isEmpty()) throw error
-            opened.resume(key.substringBefore('/'), sessionId, threads.project(thread.projectId)?.guestPath, source = source)
+            AgentHistoryAttachment.fromAttachment(
+                opened.resume(key.substringBefore('/'), sessionId, threads.project(thread.projectId)?.guestPath, source = source),
+            )
         }
     }
 
-    private fun register(thread: ChatThread, attachment: AgentAttachment, prepared: Boolean = false): Runtime {
+    private fun register(thread: ChatThread, attachment: AgentHistoryAttachment, prepared: Boolean = false): Runtime {
         val key = attachment.session.key.ifEmpty { thread.remoteSessionId.orEmpty() }
         val source = attachment.capabilities.source ?: attachment.session.source ?: ModelSourceRef.fromThread(thread)
         val runtime = Runtime(key, key.substringBefore('/'), source)
@@ -977,7 +1152,9 @@ class AgentChatController internal constructor(
         runtimes[thread.id] = runtime
         if (key.isNotEmpty()) keyToThread[key] = thread.id
         val transcript = transcripts.getOrPut(thread.id) { AgentTranscript() }
-        transcript.reset(attachment.events)
+        val events = attachment.events.filterNot { ApprovalPreference.isLegacyBypassNoticeEvent(it) }
+        transcript.reset(events)
+        resetHistory(thread.id, key, events, attachment.hasMore, attachment.nextCursor)
         setThreadRunning(thread.id, attachment.session.turn != null || transcript.running)
         publishCapabilities(thread.id, attachment.capabilities)
         if (source?.source == ModelSource.OFFICIAL_LOGIN) {
@@ -1123,6 +1300,7 @@ class AgentChatController internal constructor(
                 runtimes.remove(threadId, runtime)
                 keyToThread.remove(runtime.key)
                 transcripts.remove(threadId)
+                clearHistory(threadId)
                 // 同一线程 ID 原地切到回退后的会话；清空本地消息，让后端回放成为历史唯一来源，避免 ID 不同导致重复。
                 threads.updateThread(threadId, persistNow = true) {
                     it.copy(remoteSessionId = rewoundKey, prepared = false, messages = emptyList())
@@ -1140,6 +1318,7 @@ class AgentChatController internal constructor(
                     // 回退已发生但重连/发送失败：恢复原线程指向与消息快照，编辑草稿仍可重试。
                     runtimes.remove(threadId)?.let { old -> keyToThread.remove(old.key) }
                     transcripts.remove(threadId)
+                    clearHistory(threadId)
                     threads.updateThread(threadId, persistNow = true) {
                         it.copy(
                             remoteSessionId = snapshot.remoteSessionId,
@@ -1311,6 +1490,7 @@ class AgentChatController internal constructor(
     fun archiveThread(threadId: String) {
         val runtime = runtimes.remove(threadId)
         val transcript = transcripts.remove(threadId)
+        clearHistory(threadId)
         runtime?.let { keyToThread.remove(it.key) }
         _threadCapabilities.update { it - threadId }
         preparedManager.currentFor(threadId)?.let { prepared ->
@@ -1377,11 +1557,12 @@ class AgentChatController internal constructor(
                 runtime.capabilities = fresh
             }
         }
-        val savedMode = choices.default(thread, "mode")
+        // 权限模式恢复：只下发“上次确认且当前后端仍支持”的值；后端不再支持时本次沿用平台默认（不发 setMode，也不覆盖旧偏好）。
         val modes = caps.platformModes()
-        if (!savedMode.isNullOrBlank() && savedMode != caps.mode && modes.any { it.id == savedMode }) {
+        val modePlan = choices.modePlan(thread, modes, caps.mode)
+        if (modePlan.target != null) {
             runCatching {
-                withTimeout(InitializationTimeouts.CAPABILITIES_MS) { opened.setMode(runtime.key, savedMode) }
+                withTimeout(InitializationTimeouts.CAPABILITIES_MS) { opened.setMode(runtime.key, modePlan.target) }
                 verified(refresh())
             }.onSuccess { fresh ->
                 caps = fresh
@@ -1410,7 +1591,8 @@ class AgentChatController internal constructor(
         runtime.confirmedRequestModel = requestModelFor(thread, caps, savedModel)
         publishCapabilities(thread.id, caps)
         (runtime.confirmedRequestModel ?: caps.model)?.takeIf { it.isNotBlank() }?.let { choices.saveDefault(thread, "model", runtime.confirmedRequestModel ?: it) }
-        caps.mode?.takeIf { it.isNotBlank() && caps.platformModes().any { mode -> mode.id == it } }?.let { choices.saveDefault(thread, "mode", it) }
+        // 权限偏好只在用户确认（界面选择）或后端原生切换（/permission）时记录；恢复/回退得到的平台默认值不再回写，
+        // 避免后端暂时不支持上次模式时把用户的选择覆盖成默认。旧会话不经过这里，自身模式保持不变。
         if (caps.validEffort(caps.effort) != null) choices.remember(thread, caps)
         return caps
     }
@@ -1496,8 +1678,8 @@ class AgentChatController internal constructor(
                 val fresh = opened.capabilities(runtime.key)
                 runtime.capabilities = fresh
                 publishCapabilities(threadId, fresh)
-                val actual = result.first
-                if (!result.second && fresh.mode == mode) choices.saveDefault(thread, "mode", mode)
+                // 只有后端真实确认（实际生效等于请求）且非主机代确认（synthetic）的平台模式才更新该后端+来源的偏好。
+                choices.rememberConfirmedMode(threads.thread(threadId) ?: thread, mode, fresh.mode, fresh.platformModes(), result.second)
                 if (result.second) _notice.value = "当前由主机代为确认权限"
                 if (fresh.mode != mode && !result.second) _notice.value = "平台未确认该权限模式，已显示实际设置"
             }.onFailure { _notice.value = "切换权限模式失败：${it.message}" }
@@ -1821,4 +2003,146 @@ class AgentChatController internal constructor(
     }
 
     fun clearNotice() { _notice.value = null }
+}
+
+/**
+ * 历史分页/窗口场景的消息合并：主机给出的 incoming 是已加载窗口（更早页 + 最新页）按时间顺序折叠的结果。
+ * 字段级规则与 [ChatHistoryMerge.merge] 一致（id 命中原地更新、助手 turn-N 撞车加后缀、乐观用户消息就地确认、
+ * 已持久化锚点与本地图片不丢），但以 incoming 的先后顺序为主干：
+ * - 新带回的更早页消息排在已有消息前面，而不是追加到末尾；
+ * - 主机窗口里没有的本地独有消息（乐观/失败/未知发送、本地旧历史）仍保留，并跟随原先相邻的已命中消息。
+ * [windowIdsOut] 非空时收集每条 incoming 消息在合并结果里的实际 id（含 turn-N 撞车后的 `id:createdAt` 后缀、
+ * 乐观消息被主机回显后的 id），供 UI 按“主机已加载窗口”筛选渲染；本函数不修改 incoming / existing。
+ */
+internal fun mergeWindowedHistory(
+    existing: List<ChatMessage>,
+    incoming: List<ChatMessage>,
+    windowIdsOut: MutableSet<String>? = null,
+): List<ChatMessage> {
+    if (incoming.isEmpty()) return existing
+    if (existing.isEmpty()) {
+        windowIdsOut?.let { out -> incoming.forEach { out += it.id } }
+        return incoming
+    }
+
+    fun precedingUserId(list: List<ChatMessage>, index: Int): String? {
+        for (i in index - 1 downTo 0) if (list[i].role == MessageRole.USER) return list[i].id
+        return null
+    }
+
+    fun mergedWith(old: ChatMessage, message: ChatMessage): ChatMessage {
+        // 已中断的旧回合比新回放更完整时保留旧内容，避免截短。
+        val keepOld = old.interrupted && message.role == MessageRole.ASSISTANT &&
+            (old.toolCalls.size > message.toolCalls.size || old.thinking.length > message.thinking.length ||
+                old.blocks.size > message.blocks.size)
+        if (keepOld) return old
+        val anchor = message.nativeAnchor ?: old.nativeAnchor
+        return if (message.role == MessageRole.USER) {
+            message.copy(sendState = SendState.SENT, imageIds = old.imageIds.ifEmpty { message.imageIds }, nativeAnchor = anchor)
+        } else {
+            message.copy(nativeAnchor = anchor)
+        }
+    }
+
+    val directIndex = HashMap<String, Int>(existing.size * 2)
+    existing.forEachIndexed { index, message -> directIndex.putIfAbsent(message.id, index) }
+    val optimisticById = HashMap<String, Int>()
+    val optimisticByClientId = HashMap<String, Int>()
+    existing.forEachIndexed { index, message ->
+        if (message.role == MessageRole.USER && message.sendState != SendState.SENT) {
+            optimisticById.putIfAbsent(message.id, index)
+            message.clientMessageId?.let { optimisticByClientId.putIfAbsent(it, index) }
+        }
+    }
+
+    val consumed = BooleanArray(existing.size)
+    val backbonePosition = IntArray(existing.size) { -1 }
+    val backbone = ArrayList<ChatMessage>(incoming.size + 4)
+
+    fun use(index: Int, message: ChatMessage) {
+        consumed[index] = true
+        backbone.add(message)
+        backbonePosition[index] = backbone.lastIndex
+    }
+
+    incoming.forEachIndexed { incomingIndex, message ->
+        val direct = directIndex[message.id]
+        if (direct != null) {
+            val old = existing[direct]
+            val collision = message.role == MessageRole.ASSISTANT && old.role == MessageRole.ASSISTANT &&
+                precedingUserId(existing, direct) != precedingUserId(incoming, incomingIndex)
+            if (!collision) {
+                val merged = mergedWith(old, message)
+                // 同一 id 重复回放时沿用首次命中的位置原地更新，不再追加一条。
+                if (consumed[direct]) backbone[backbonePosition[direct]] = merged else use(direct, merged)
+                windowIdsOut?.add(merged.id)
+                return@forEachIndexed
+            }
+            // 助手 turn-N 撞车：旧消息保留，新回放改用带创建时间的稳定 ID，与 ChatHistoryMerge 一致。
+            val stableId = "${message.id}:${message.createdAt}"
+            val replacement = message.copy(id = stableId)
+            val suffixed = directIndex[stableId]
+            if (suffixed == null) backbone.add(replacement)
+            else if (consumed[suffixed]) backbone[backbonePosition[suffixed]] = replacement
+            else use(suffixed, replacement)
+            windowIdsOut?.add(stableId)
+            return@forEachIndexed
+        }
+        if (message.role == MessageRole.USER) {
+            val optimistic = optimisticById[message.id] ?: message.clientMessageId?.let { optimisticByClientId[it] }
+            if (optimistic != null && !consumed[optimistic]) {
+                val merged = mergedWith(existing[optimistic], message)
+                use(optimistic, merged)
+                windowIdsOut?.add(merged.id)
+                return@forEachIndexed
+            }
+        }
+        backbone.add(message)
+        windowIdsOut?.add(message.id)
+    }
+
+    if (consumed.all { it }) return backbone
+
+    // 主机窗口里没有的本地消息：跟随原列表里它前面最近一条被命中的消息；前面没有命中项则放在最前。
+    val leading = ArrayList<ChatMessage>()
+    val after = HashMap<Int, MutableList<ChatMessage>>()
+    for (index in existing.indices) {
+        if (consumed[index]) continue
+        var anchor = -1
+        for (previous in index - 1 downTo 0) {
+            if (consumed[previous]) { anchor = backbonePosition[previous]; break }
+        }
+        if (anchor < 0) leading.add(existing[index]) else after.getOrPut(anchor) { ArrayList() }.add(existing[index])
+    }
+    if (leading.isEmpty() && after.isEmpty()) return backbone
+    val out = ArrayList<ChatMessage>(leading.size + backbone.size + existing.size)
+    out.addAll(leading)
+    backbone.forEachIndexed { index, message ->
+        out.add(message)
+        after[index]?.let { out.addAll(it) }
+    }
+    return out
+}
+
+/** 剔除旧版 Claude 后端回放或旧记录里落盘的过时提示消息（精确原文、仅纯提示）；其它消息原样保留。 */
+internal fun withoutLegacyClaudeNotices(messages: List<ChatMessage>): List<ChatMessage> =
+    messages.filterNot { ApprovalPreference.isLegacyBypassNoticeMessage(it) }
+
+/** `failThread` 本地追加的错误条 id 前缀；它们不在主机窗口里，但按窗口渲染时仍需显示。 */
+internal const val LOCAL_ERROR_MESSAGE_PREFIX = "agent-error-"
+
+/**
+ * 按“主机已加载窗口”挑出 UI 应渲染的线程消息（配合 [AgentChatController.windowMessageIds] 使用）：
+ * - `windowIds == null`：没有窗口状态的旧/离线/未连接/空窗口线程，原样返回本地全量；
+ * - 有条目：保留窗口内消息，外加主机尚未确认/回显的本地乐观用户消息（SENDING/ACCEPTED/FAILED/UNKNOWN）
+ *   以及本地追加的 agent-error 错误条；窗口外的本地旧历史不渲染（上翻加载后窗口 ids 会随之扩大）。
+ * 返回结果保持 thread.messages 原有相对顺序，不修改入参。
+ */
+fun visibleMessagesForWindow(messages: List<ChatMessage>, windowIds: Set<String>?): List<ChatMessage> {
+    if (windowIds == null) return messages
+    return messages.filter { message ->
+        message.id in windowIds ||
+            (message.role == MessageRole.USER && message.sendState != SendState.SENT) ||
+            message.id.startsWith(LOCAL_ERROR_MESSAGE_PREFIX)
+    }
 }

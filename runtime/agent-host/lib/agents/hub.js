@@ -73,6 +73,13 @@ const DETECT_TIMEOUT_MS = 20_000;
 const PHONE_ACP_DETECT_TIMEOUT_MS = 45_000;
 const ENV_REFRESH_DEBOUNCE_MS = 2_000;
 const TIMED_OUT = Symbol('timed-out');
+// DeskOne：权限模式由客户端在首条输入前恢复；旧版 Claude Code 后端在新建/恢复会话时写出的“跳过权限不会带到新会话”
+// 提示已不成立。只精确匹配这条 notice 的原文（中/英），其它 notice、错误、助手正文一概不动。
+const LEGACY_CLAUDE_MODE_NOTICE_TEXTS = [
+  '上次的「跳过权限」不会带到新会话，本会话照常审批；可用 /permission 重新开启',
+  'Bypass permissions from the last session is not carried into a new one; approvals are on. Turn it back on with /permission',
+];
+const isLegacyClaudeModeNotice = event => event?.type === 'notice' && typeof event.text === 'string' && LEGACY_CLAUDE_MODE_NOTICE_TEXTS.includes(event.text.trim());
 const MAX_LOG = 20_000;
 const CLOSED_LOGS = 16, CLOSED_LOG_MESSAGES = 50;
 const MAX_IMAGES = 200;
@@ -99,8 +106,76 @@ const peerMessagesOf = events => events.flatMap(event => {
   const text = event.type === 'assistant.message' ? textOf(event) : '';
   return text ? [{ id: event.anchor ?? event.attemptId, who: 'said', text }] : [];
 });
+/** 会话保留的事件及其在 feed 中的位置（不含只给 feed 读者的 host.*）；位置单调且稳定，可作分页游标。 */
+const logEntriesOf = live => {
+  const out = [];
+  for (const [pos, entry] of live.feed.entries) {
+    const event = entry?.[1];
+    if (event && !(typeof event.type === 'string' && event.type.startsWith('host.'))) out.push({ pos, event });
+  }
+  return out;
+};
 /** A session's retained events, without what only feed readers are told. */
-const logOf = live => [...live.feed.entries.values()].map(([, event]) => event).filter(event => !event.type.startsWith('host.'));
+const logOf = live => logEntriesOf(live).map(item => item.event);
+/**
+ * DeskOne：历史分页参数。limit 按“回合块”计数（正整数），before 是上一页返回的 nextCursor（feed 位置）。
+ * 两者都省略时返回 undefined，保持旧行为（整份日志）。
+ */
+function historyWindowOf(raw) {
+  if (raw === undefined || raw === null || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  if (!('limit' in raw) && !('before' in raw)) return undefined;
+  const { limit, before } = raw;
+  if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) throw new AgentError('bad-request', 'limit must be a positive integer');
+  if (before !== undefined && (!Number.isSafeInteger(before) || before < 0)) throw new AgentError('bad-request', 'before must be a non-negative integer');
+  return { ...(limit === undefined ? {} : { limit }), ...(before === undefined ? {} : { before }) };
+}
+/**
+ * DeskOne：把日志切成“回合块”。turn.start 开启新块，turn.end 收尾当前块，保证一页不会把一轮对话切成两半；
+ * 回合之外的事件（会话就绪、标题、通知、压缩等）各自成块，未结束的当前回合单独成为最后一块。
+ */
+function historyBlocksOf(entries) {
+  const blocks = [];
+  let current = [];
+  for (const item of entries) {
+    const event = item.event;
+    const topLevel = event?.parentCallId === undefined;
+    if (topLevel && event?.type === 'turn.start' && current.length > 0) {
+      blocks.push(current);
+      current = [];
+    }
+    current.push(item);
+    if (topLevel && event?.type === 'turn.end') {
+      blocks.push(current);
+      current = [];
+    }
+  }
+  if (current.length > 0) blocks.push(current);
+  return blocks;
+}
+/**
+ * DeskOne：按回合块从日志尾部取一页（不改动日志）。返回事件保持时间顺序、块完整；
+ * window 为 undefined 时返回整份日志（旧行为，不带分页字段）。
+ */
+function historyPageOf(live, window) {
+  const entries = logEntriesOf(live);
+  if (window === undefined) return { events: entries.map(item => item.event), hasMore: false, nextCursor: null, paged: false };
+  const blocks = historyBlocksOf(entries);
+  // 只保留整块都在 before 之前的回合块；块首位置小于 before 即整块更早。
+  let end = blocks.length;
+  if (window.before !== undefined) {
+    end = 0;
+    while (end < blocks.length && blocks[end][0].pos < window.before) end += 1;
+  }
+  const start = window.limit === undefined ? 0 : Math.max(0, end - window.limit);
+  const page = blocks.slice(start, end);
+  const hasMore = start > 0;
+  return {
+    events: page.flat().map(item => item.event),
+    hasMore,
+    nextCursor: hasMore ? page[0][0].pos : null,
+    paged: true,
+  };
+}
 const FOLLOW_GRACE_MS = 15_000; // from a session's view to its reader
 const IMAGE_EVENTS = new Set(['user.message', 'assistant.message', 'tool.result']);
 // Capabilities the App only needs to know exist.
@@ -1441,6 +1516,8 @@ export class AgentHub {
     try {
       live.unsubscribe = session.subscribe(batch => (buffered ? buffered.push(batch) : this.#receive(live, batch)));
       history = await session.history();
+      // DeskOne：历史里若出现旧版 Claude 的过时提示也不再播种进会话日志（当前版本该提示走 backlog，由 #receive 过滤）。
+      if (backendId === 'claude') history = history.filter(event => !isLegacyClaudeModeNotice(event));
       if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
     } catch (error) {
       live.unsubscribe?.();
@@ -1517,14 +1594,22 @@ export class AgentHub {
     throw unconfirmed();
   }
 
-  /** Attach to a live session: its log so far, then every later batch. */
-  attach(key, listener) {
+  /**
+   * Attach to a live session: its log so far, then every later batch.
+   * DeskOne：可选 window = { limit, before } 时只回放按回合对齐的一页，并附带 hasMore / nextCursor；
+   * 不传 window 时与旧版完全一致（整份日志，不附带分页字段）。
+   */
+  attach(key, listener, window) {
     const live = this.#require(key);
+    const page = historyWindowOf(window);
+    const history = historyPageOf(live, page);
     live.clients.add(listener);
     live.lastActive = Date.now();
     return {
-      key, events: logOf(live), submissions: [...live.submissions.values()].map(entry => entry.receipt),
-      ...this.#describe(live), detach: () => {
+      key, events: history.events, submissions: [...live.submissions.values()].map(entry => entry.receipt),
+      ...this.#describe(live),
+      ...(history.paged ? { hasMore: history.hasMore, nextCursor: history.nextCursor } : {}),
+      detach: () => {
         live.clients.delete(listener);
         live.lastActive = Date.now();
         this.#notifySlot();
@@ -1544,12 +1629,14 @@ export class AgentHub {
 
   // Capabilities can outlive their session. Fence the actual synchronous
   // attachment, after the caller resumes from discovery.
-  async prepareAttachment(key) {
+  async prepareAttachment(key, window) {
     const live = this.#require(key);
+    // 先校验分页参数：非法时直接抛 bad-request，不改变现有订阅。
+    const page = historyWindowOf(window);
     const capabilities = await this.capabilities(key);
     return listener => {
       if (this.#live.get(key) !== live) throw new AgentError('not-live', 'this session is no longer running on the host');
-      return { ...this.attach(key, listener), capabilities };
+      return { ...this.attach(key, listener, page), capabilities };
     };
   }
 
@@ -2161,6 +2248,8 @@ export class AgentHub {
   #receive(live, batch) {
     if (this.#live.get(live.key) !== live) return;
     batch = this.#filterModeEvents(live, batch);
+    // DeskOne：旧版 Claude 后端在 session 打开时通过 backlog 实时发出的过时提示统一在这里过滤；只影响 claude 后端的这一条 notice。
+    if (live.backendId === 'claude') batch = batch.filter(event => !isLegacyClaudeModeNotice(event));
     const disposed = live.session.status === 'disposed' || batch.some(event => event.type === 'session.status' && event.status === 'disposed');
     if (batch.length === 0 && !disposed) return;
     this.#updateTurns(live, batch);
@@ -2260,6 +2349,8 @@ export class AgentHub {
         if (!live.syntheticBypass && typeof modeId === 'string' && modeId) {
           live.desiredMode = modeId;
           live.autoApprove = isBypassMode(modeId);
+          // DeskOne：原生切换（/permission、CLI 设置变化等）也持久化，resume/open 时由 #sessionModes.get(key) 恢复；synthetic 分支不会走到这里。
+          void this.#sessionModes.set(live.key, modeId).catch(() => {});
           this.#peers?.asking();
         }
       }

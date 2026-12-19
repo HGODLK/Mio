@@ -299,7 +299,10 @@ class AgentInitializationController(
             }
         }
         val modes = caps.platformModes()
-        val selectedPermission = caps.mode?.takeIf { SessionOptionRules.permissionSupported(it, modes) }
+        // 草稿的权限模式已由 prepareDraftSession 按“上次确认且当前仍支持”恢复；这里只做最终校验。
+        // 不支持的旧偏好已在恢复阶段回退到平台默认，不会让初始化卡死；旧会话保持自身模式不被改写。
+        val selectedPermission = SessionOptionRules.restorableMode(caps.mode, modes)
+            ?: caps.mode?.takeIf { it.isNotBlank() && modes.isEmpty() }
         if (caps.mode != null && modes.isNotEmpty() && selectedPermission == null) {
             throw InitFailure("权限模式校验失败：平台当前模式 ${caps.mode} 不在可选列表", true)
         }

@@ -1,5 +1,6 @@
 package com.deskone.state.initialization
 
+import com.deskone.state.ApprovalPreference
 import com.deskone.dsh.AgentOption
 
 /** 初始化与模型切换共用的纯校验规则：模型确定后再校验权限与推理，避免把不支持的档位发往后端。 */
@@ -27,4 +28,11 @@ object SessionOptionRules {
     /** 只统计真实能力里存在的模型；用于判断保存的模型是否还能恢复。 */
     fun restorableModel(saved: String?, options: List<AgentOption>): String? =
         saved?.takeIf { id -> id.isNotBlank() && options.any { it.id == id } }
+
+    /**
+     * 某后端当前能力下可恢复的权限模式：保存值必须真实出现在平台可选列表里；
+     * 否则返回 null，由平台当前默认模式兜底，绝不把不支持的旧模式下发。
+     */
+    fun restorableMode(saved: String?, modes: List<AgentOption>): String? =
+        ApprovalPreference.restorable(saved, modes)
 }

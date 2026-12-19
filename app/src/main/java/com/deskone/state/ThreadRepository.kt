@@ -6,6 +6,7 @@ import com.deskone.core.model.ChatThread
 import com.deskone.core.model.Project
 import com.deskone.core.storage.AppPreferences
 import com.deskone.core.storage.ConversationStore
+import com.deskone.core.storage.ThreadPersistPlanner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -49,8 +50,12 @@ class ThreadRepository(
     var onDraftInvalidated: ((ChatThread) -> Unit)? = null
     private var persistJob: Job? = null
     private val writeLock = kotlinx.coroutines.sync.Mutex()
+    /** 上次成功落盘的线程基线：saveLatest 只写基线里有变化的线程，未变化的分片不重写。 */
+    private val persistedThreads = HashMap<String, ChatThread>()
 
     init {
+        // 从磁盘加载的线程都已经在分片里（首次迁移也在 load 内完成），直接作为基线。
+        initialThreads.forEach { persistedThreads[it.id] = it }
         selectInitialThread()
     }
 
@@ -305,8 +310,17 @@ class ThreadRepository(
         }
     }
 
-    // 多个工作区并行更新时串行写同一个临时文件，并在获得锁后读取最新快照。
-    private suspend fun saveLatest() = writeLock.withLock { store.save(_threads.value.filterNot { it.isDraft && it.id.startsWith("draft-") }) }
+    // 多个工作区并行更新时串行落盘，并在获得锁后读取最新快照；按线程分片只写变化的线程。
+    private suspend fun saveLatest() = writeLock.withLock {
+        val plan = ThreadPersistPlanner.plan(persistedThreads, _threads.value)
+        for (thread in plan.writes) {
+            // 写入失败不更新基线，下次保存会重试；不会影响其它线程分片。
+            if (store.saveThread(thread)) persistedThreads[thread.id] = thread
+        }
+        for (threadId in plan.deletes) {
+            if (store.deleteThread(threadId)) persistedThreads.remove(threadId)
+        }
+    }
 
     private companion object {
         fun defaultProject() = Project("root-workspace", "工作区", "/root/workspace", guestPath = "/root/workspace")

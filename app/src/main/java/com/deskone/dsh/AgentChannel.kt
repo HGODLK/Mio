@@ -44,6 +44,36 @@ data class AgentSubmission(val state: String?, val raw: JSONObject)
 
 data class AgentQuestionAnswer(val selected: List<String> = emptyList(), val custom: String? = null)
 
+/**
+ * 一次 attach 的结果：附件本体 + 历史分页信息。
+ * 旧主机不返回 hasMore/nextCursor，此时按整份日志处理（hasMore=false、nextCursor=null）；
+ * 新主机在请求带 limit/before 时只回放一页，把 nextCursor 作为下一次 before 参数即可向前翻页。
+ */
+data class AgentHistoryAttachment(
+    val attachment: AgentAttachment,
+    val hasMore: Boolean = false,
+    val nextCursor: Long? = null,
+) {
+    val session: AgentLiveSession get() = attachment.session
+    val capabilities: AgentSessionCapabilities get() = attachment.capabilities
+    val events: List<JSONObject> get() = attachment.events
+
+    fun toAttachment(): AgentAttachment = attachment
+
+    companion object {
+        /** 没有分页语义的回复（create / resume / 旧主机）包装成整份历史。 */
+        fun fromAttachment(attachment: AgentAttachment): AgentHistoryAttachment = AgentHistoryAttachment(attachment)
+
+        fun fromJson(json: JSONObject): AgentHistoryAttachment {
+            val attachment = AgentAttachment.fromJson(json)
+            val cursor = if (json.has("nextCursor") && !json.isNull("nextCursor")) json.optLong("nextCursor").takeIf { it >= 0L } else null
+            // 没有游标就没有可翻的上一页；旧主机缺字段时两者都落到 false / null。
+            val more = json.optBoolean("hasMore", false) && cursor != null
+            return AgentHistoryAttachment(attachment, more, if (more) cursor else null)
+        }
+    }
+}
+
 class AgentChannel(private val client: DshClient, private val scope: CoroutineScope) {
     private val _pushes = MutableSharedFlow<AgentChannelPush>(extraBufferCapacity = 256)
     val pushes: SharedFlow<AgentChannelPush> = _pushes.asSharedFlow()
@@ -236,8 +266,17 @@ class AgentChannel(private val client: DshClient, private val scope: CoroutineSc
         return AgentAttachment.fromJson(request("open", args, timeoutMs) ?: JSONObject())
     }
 
-    suspend fun attach(key: String): AgentAttachment =
-        AgentAttachment.fromJson(request("attach", JSONObject().put("key", key), 90_000L) ?: JSONObject())
+    /**
+     * attach 会话并取回历史窗口。limit/before 都为空时与旧版完全一致（整份日志）；
+     * 给出 limit（按回合块计数）或 before（上一页的 nextCursor）时只回放一页，并在返回值里带回 hasMore/nextCursor。
+     * 旧主机忽略未知字段并回放整份日志，此时 hasMore=false、nextCursor=null。
+     */
+    suspend fun attach(key: String, limit: Int? = null, before: Long? = null): AgentHistoryAttachment {
+        val args = JSONObject().put("key", key)
+        if (limit != null) args.put("limit", limit)
+        if (before != null) args.put("before", before)
+        return AgentHistoryAttachment.fromJson(request("attach", args, 90_000L) ?: JSONObject())
+    }
 
     suspend fun detach(key: String) {
         request("detach", JSONObject().put("key", key))

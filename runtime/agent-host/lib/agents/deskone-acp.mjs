@@ -1,5 +1,18 @@
 import { registerHooks } from 'node:module';
 
+/**
+ * DeskOne 审批模式 → DSH 会话日志里的持久事件。
+ * DSH 的权限由 sandbox/mode 与 approval/policy 两个整值开关折叠而成；
+ * 只接受界面实际提供的三种模式，未知值直接拒绝，避免写坏会话状态。
+ */
+export function deskoneModeEvents(value) {
+  if (value !== "read-only" && value !== "workspace-write" && value !== "danger-full-access") throw new Error("Unsupported permission mode");
+  return [
+    ["sandbox/mode", { mode: value }],
+    ["approval/policy", { policy: value === "danger-full-access" ? "never" : "ask" }],
+  ];
+}
+
 // 仅适配已知的 DSH ACP 桥，其他版本保留原始行为。
 export function adaptAcp(source) {
   const changes = [
@@ -12,8 +25,7 @@ export function adaptAcp(source) {
     ['return this.modelControl.set(configId, value, signal);', `
       if (configId !== "deskone-mode") return this.modelControl.set(configId,value,signal).then(o => this.deskModes(o));
       if (!this.deskModes([])[0]?.options.some(o => o.value === value)) throw Error("Unsupported permission mode");
-      this.agent.session.append("sandbox/mode", {mode:value});
-      this.agent.session.append("approval/policy", {policy:value==="danger-full-access"?"never":"ask"});
+      this.deskApplyMode(value);
       return this.configOptions(signal);`],
     ['onSessionEvent(session, event) {', `
     deskModes(options) {
@@ -23,6 +35,14 @@ export function adaptAcp(source) {
         currentValue:policy.resolve({session:this.agent.session}).mode, options:[
           {value:"read-only",name:"仅可查看"},{value:"workspace-write",name:"工作区内修改"},
           {value:"danger-full-access",name:"完全权限"}]}];
+    }
+    deskApplyMode(value) {
+      for (const [type, data] of deskoneModeEvents(value)) this.agent.session.append(type, data);
+      // 同步 DSH 的 permission/preset 身份，原生 /permission 与恢复后的会话都能看到匹配的预设；无该服务或为 custom 时跳过。
+      try {
+        const preset = this.ctx.get("permissionPresets")?.current?.(this.agent.session);
+        if (typeof preset === "string" && preset !== "" && preset !== "custom") this.agent.session.append("permission/preset", {preset});
+      } catch {}
     }
     deskFrame(frame) {
       if (frame.type === "start") this.deskSent = {};
@@ -56,6 +76,8 @@ export function adaptAcp(source) {
   ];
   if (!changes.every(([before]) => source.includes(before))) return source;
   for (const [before,after] of changes) source = source.replace(before,after);
+  // 注入桥内的 deskApplyMode 调用模块顶层的 deskoneModeEvents；把同一份实现带进目标模块，单测可直接验证。
+  source = 'const deskoneModeEvents = ' + deskoneModeEvents.toString() + ';\n' + source;
   return adaptAcpFork(source);
 }
 

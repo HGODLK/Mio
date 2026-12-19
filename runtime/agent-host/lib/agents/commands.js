@@ -344,7 +344,12 @@ export function createAgentCommands(hub, {
     // `feed`: the client reads the session's feed over its link, so only the rest is answered.
     async attach(message) {
       const key = str(message.key, 1024) ?? '';
-      return message.feed === true ? hub.view(key) : attach(key);
+      if (message.feed === true) return hub.view(key);
+      // DeskOne：把可选的分页参数（limit / before）原样透传给 hub.attach；不传时保持旧行为。
+      const window = {};
+      if (message.limit !== undefined) window.limit = message.limit;
+      if (message.before !== undefined) window.before = message.before;
+      return attach(key, window);
     },
     async close(message) {
       await hub.close(str(message.key, 1024) ?? '');
