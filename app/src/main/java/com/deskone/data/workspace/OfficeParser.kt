@@ -3,13 +3,132 @@ package com.deskone.data.workspace
 import com.deskone.core.model.DocxBlock
 import com.deskone.core.model.OfficeDocument
 import com.deskone.core.model.SheetPreview
+import com.deskone.core.model.WorkspaceFile
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
 import java.io.File
 import java.io.InputStream
 import java.util.zip.ZipFile
 
-/** 端内文档解析：Markdown、纯文本、CSV、XLSX、DOCX、PPTX、PDF 与常见图片；不依赖远程服务。 */
+/** 文档工作台的文件类型分类：决定解析分派、文档列表筛选与外部打开时的 MIME。 */
+enum class OfficeFileKind {
+    MARKDOWN, TEXT, CSV, SPREADSHEET, DOCX, PPTX, PDF, IMAGE, AUDIO, VIDEO, LEGACY_OFFICE, UNSUPPORTED
+}
+
+/**
+ * 端内预览支持的文件类型纯逻辑：扩展名统一按小写、不带点匹配。
+ * 音视频只做分类与 MIME 映射，实际能否解码由系统 MediaPlayer 决定（不支持的编码会返回可读错误）。
+ */
+object OfficeFileTypes {
+    val IMAGE_EXTENSIONS: Set<String> = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp")
+
+    /** 系统 MediaPlayer 可尝试解码的常见音频扩展名。 */
+    val AUDIO_EXTENSIONS: Set<String> = setOf(
+        "mp3", "wav", "m4a", "aac", "ogg", "oga", "opus", "flac",
+        "amr", "awb", "mid", "midi", "xmf", "mxmf", "rtttl", "rtx", "imy",
+        "mka", "wma", "3ga",
+    )
+
+    /**
+     * 系统 MediaPlayer/VideoView 可尝试解码的常见视频扩展名。
+     * 注意不收录 .ts / .mts：它们常被用作 TypeScript 源码扩展名，这里只保留无歧义的 .m2ts 作为 MPEG-TS 视频。
+     */
+    val VIDEO_EXTENSIONS: Set<String> = setOf(
+        "mp4", "m4v", "webm", "mkv", "mov", "3gp", "3g2", "m2ts",
+        "avi", "flv", "wmv", "mpg", "mpeg", "ogv",
+    )
+
+    private val MARKDOWN_EXTENSIONS = setOf("md", "markdown")
+    private val TEXT_EXTENSIONS = setOf(
+        "txt", "log", "json", "yaml", "yml", "xml", "kt", "kts", "java", "py", "js", "ts", "css", "html", "htm", "sh",
+    )
+    private val CSV_EXTENSIONS = setOf("csv", "tsv")
+    private val LEGACY_OFFICE_EXTENSIONS = setOf("doc", "xls", "ppt")
+
+    /** 文档工作台列表收录的扩展名：原有文档类型 + 图片 + 音频 + 视频（含旧版 Office，进入后给出明确提示）。 */
+    val LISTED_EXTENSIONS: Set<String> =
+        setOf("md", "markdown", "txt", "csv", "tsv", "xlsx", "docx", "pptx", "pdf") +
+            LEGACY_OFFICE_EXTENSIONS + IMAGE_EXTENSIONS + AUDIO_EXTENSIONS + VIDEO_EXTENSIONS
+
+    /** 取文件名部分的小写扩展名（不带点）；没有扩展名时返回空字符串。 */
+    fun extensionOf(path: String): String =
+        path.substringAfterLast('/').substringAfterLast('\\').substringAfterLast('.', "").lowercase()
+
+    fun kindOf(path: String): OfficeFileKind = when (extensionOf(path)) {
+        in MARKDOWN_EXTENSIONS -> OfficeFileKind.MARKDOWN
+        in TEXT_EXTENSIONS -> OfficeFileKind.TEXT
+        in CSV_EXTENSIONS -> OfficeFileKind.CSV
+        "xlsx" -> OfficeFileKind.SPREADSHEET
+        "docx" -> OfficeFileKind.DOCX
+        "pptx" -> OfficeFileKind.PPTX
+        "pdf" -> OfficeFileKind.PDF
+        in IMAGE_EXTENSIONS -> OfficeFileKind.IMAGE
+        in AUDIO_EXTENSIONS -> OfficeFileKind.AUDIO
+        in VIDEO_EXTENSIONS -> OfficeFileKind.VIDEO
+        in LEGACY_OFFICE_EXTENSIONS -> OfficeFileKind.LEGACY_OFFICE
+        else -> OfficeFileKind.UNSUPPORTED
+    }
+
+    /** 是否应出现在 Office 工作台的文档/媒体列表中，并允许被选中预览。 */
+    fun isListed(path: String): Boolean = extensionOf(path) in LISTED_EXTENSIONS
+
+    /** 文档列表筛选纯逻辑：只保留非目录且属于工作台可列出类型的文件，保持原顺序。 */
+    fun filterListed(files: List<WorkspaceFile>): List<WorkspaceFile> =
+        files.filter { !it.isDirectory && isListed(it.relativePath) }
+
+    /** 供“分屏精修”、分享等外部 Intent 使用的 MIME；未知类型保持通配符以沿用系统选择器行为。 */
+    fun mimeTypeOf(path: String): String = when (extensionOf(path)) {
+        "md", "markdown" -> "text/markdown"
+        "txt", "log", "kt", "kts", "java", "py", "ts", "sh" -> "text/plain"
+        "json" -> "application/json"
+        "yaml", "yml" -> "application/yaml"
+        "xml" -> "application/xml"
+        "html", "htm" -> "text/html"
+        "css" -> "text/css"
+        "js" -> "text/javascript"
+        "csv" -> "text/csv"
+        "tsv" -> "text/tab-separated-values"
+        "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        "xls" -> "application/vnd.ms-excel"
+        "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        "doc" -> "application/msword"
+        "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        "ppt" -> "application/vnd.ms-powerpoint"
+        "pdf" -> "application/pdf"
+        "png" -> "image/png"
+        "jpg", "jpeg" -> "image/jpeg"
+        "webp" -> "image/webp"
+        "gif" -> "image/gif"
+        "bmp" -> "image/bmp"
+        "mp3" -> "audio/mpeg"
+        "wav" -> "audio/wav"
+        "m4a" -> "audio/mp4"
+        "aac" -> "audio/aac"
+        "ogg", "oga", "opus" -> "audio/ogg"
+        "flac" -> "audio/flac"
+        "amr" -> "audio/amr"
+        "awb" -> "audio/amr-wb"
+        "mid", "midi", "xmf", "mxmf", "rtttl", "rtx", "imy" -> "audio/midi"
+        "mka" -> "audio/x-matroska"
+        "wma" -> "audio/x-ms-wma"
+        "3ga" -> "audio/3gpp"
+        "mp4", "m4v" -> "video/mp4"
+        "webm" -> "video/webm"
+        "mkv" -> "video/x-matroska"
+        "mov" -> "video/quicktime"
+        "3gp" -> "video/3gpp"
+        "3g2" -> "video/3gpp2"
+        "m2ts" -> "video/mp2t"
+        "avi" -> "video/x-msvideo"
+        "flv" -> "video/x-flv"
+        "wmv" -> "video/x-ms-wmv"
+        "mpg", "mpeg" -> "video/mpeg"
+        "ogv" -> "video/ogg"
+        else -> "*/*"
+    }
+}
+
+/** 端内文档解析：Markdown、纯文本、CSV、XLSX、DOCX、PPTX、PDF、常见图片与音视频元信息；不依赖远程服务。 */
 object OfficeParser {
     private const val MAX_ZIP_FILE_BYTES = 100L * 1024 * 1024
     private const val MAX_IMAGE_BYTES = 16L * 1024 * 1024
@@ -17,30 +136,51 @@ object OfficeParser {
 
     fun parse(file: File): OfficeDocument {
         if (!file.isFile) return OfficeDocument.Unsupported(file.name, "文件不存在或已无法读取")
-        val ext = file.extension.lowercase()
+        val ext = OfficeFileTypes.extensionOf(file.name)
         if (file.length() == 0L) return OfficeDocument.Unsupported(file.name, "文件为空")
         return runCatching {
-            when (ext) {
-                "md", "markdown" -> OfficeDocument.Markdown(file.readText())
-                "txt", "log", "json", "yaml", "yml", "xml", "kt", "kts", "java", "py", "js", "ts", "css", "html", "htm", "sh" -> {
+            when (OfficeFileTypes.kindOf(file.name)) {
+                OfficeFileKind.MARKDOWN -> OfficeDocument.Markdown(file.readText())
+                OfficeFileKind.TEXT -> {
                     if (file.length() > MAX_TEXT_BYTES) OfficeDocument.Unsupported(file.name, "文本文件超过 4MB，无法端内预览")
                     else OfficeDocument.Text(file.readText())
                 }
-                "csv", "tsv" -> OfficeDocument.Csv(parseCsv(file.readText(), if (ext == "tsv") '\t' else ','))
-                "xlsx" -> OfficeDocument.Spreadsheet(parseXlsx(file))
-                "docx" -> OfficeDocument.Docx(parseDocx(file))
-                "pptx" -> OfficeDocument.Pptx(PptxParser.parse(file))
-                "pdf" -> OfficeDocument.Pdf(file.name, 0)
-                "png", "jpg", "jpeg", "webp", "gif", "bmp" -> {
+                OfficeFileKind.CSV -> OfficeDocument.Csv(parseCsv(file.readText(), if (ext == "tsv") '\t' else ','))
+                OfficeFileKind.SPREADSHEET -> OfficeDocument.Spreadsheet(parseXlsx(file))
+                OfficeFileKind.DOCX -> OfficeDocument.Docx(parseDocx(file))
+                OfficeFileKind.PPTX -> OfficeDocument.Pptx(PptxParser.parse(file))
+                OfficeFileKind.PDF -> OfficeDocument.Pdf(file.name, 0)
+                OfficeFileKind.IMAGE -> {
                     if (file.length() > MAX_IMAGE_BYTES) OfficeDocument.Unsupported(file.name, "图片超过 16MB，端内预览已停止")
                     else OfficeDocument.Image(file.name, file.readBytes())
                 }
-                "doc", "xls", "ppt" -> OfficeDocument.Unsupported(file.name, "旧版 Office 格式（.$ext）无法端内还原，请用“分屏精修”交给外部 Office 应用打开")
-                else -> OfficeDocument.Unsupported(file.name, "该文件类型暂不支持端内预览")
+                // 音视频不读取文件内容、不限制字节上限：只把本地绝对路径交给系统播放器流式解码。
+                OfficeFileKind.AUDIO -> OfficeDocument.Audio(
+                    fileName = file.name,
+                    absolutePath = file.absolutePath,
+                    mimeType = OfficeFileTypes.mimeTypeOf(file.name),
+                    sizeBytes = file.length(),
+                )
+                OfficeFileKind.VIDEO -> OfficeDocument.Video(
+                    fileName = file.name,
+                    absolutePath = file.absolutePath,
+                    mimeType = OfficeFileTypes.mimeTypeOf(file.name),
+                    sizeBytes = file.length(),
+                )
+                OfficeFileKind.LEGACY_OFFICE -> OfficeDocument.Unsupported(file.name, "旧版 Office 格式（.$ext）无法端内还原，请用“分屏精修”交给外部 Office 应用打开")
+                OfficeFileKind.UNSUPPORTED -> OfficeDocument.Unsupported(file.name, unsupportedMessage(ext))
             }
         }.getOrElse { error ->
             OfficeDocument.Unsupported(file.name, "无法读取或文件已损坏：${error.message ?: "格式不兼容"}")
         }
+    }
+
+    /** 未知或不支持的扩展名给出明确原因，而不是笼统一句失败。 */
+    private fun unsupportedMessage(ext: String): String = when (ext) {
+        "" -> "无法识别文件格式（缺少扩展名），该文件类型暂不支持端内预览"
+        "svg", "tif", "tiff", "heic", "heif", "avif", "ico", "psd", "raw", "dng" ->
+            "暂不支持 .$ext 图片的端内预览（支持 PNG、JPEG、WebP、GIF、BMP），可用“分屏精修”交给外部应用打开"
+        else -> "该文件类型暂不支持端内预览（.$ext）"
     }
 
     fun parseCsv(text: String, delimiter: Char = ','): List<List<String>> {

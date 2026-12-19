@@ -61,6 +61,20 @@ sealed interface OfficeDocument {
     data class Pptx(val presentation: PptxPresentation) : OfficeDocument
     data class Pdf(val fileName: String, val pageCount: Int) : OfficeDocument
     data class Image(val fileName: String, val bytes: ByteArray) : OfficeDocument
+    /** 音频文件：只保存本地绝对路径与元信息，由系统 MediaPlayer 直接读取，不把整个文件载入内存。 */
+    data class Audio(
+        val fileName: String,
+        val absolutePath: String,
+        val mimeType: String,
+        val sizeBytes: Long = 0L,
+    ) : OfficeDocument
+    /** 视频文件：只保存本地绝对路径与元信息，由系统 VideoView/MediaPlayer 解码，不把整个文件载入内存。 */
+    data class Video(
+        val fileName: String,
+        val absolutePath: String,
+        val mimeType: String,
+        val sizeBytes: Long = 0L,
+    ) : OfficeDocument
     data class Unsupported(val fileName: String, val message: String) : OfficeDocument
 }
 

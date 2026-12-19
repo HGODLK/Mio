@@ -63,6 +63,8 @@ import com.deskone.core.model.DocxBlock
 import com.deskone.core.model.OfficeDocument
 import com.deskone.core.model.SheetPreview
 import com.deskone.core.model.WorkspaceFile
+import com.deskone.data.workspace.OfficeFileKind
+import com.deskone.data.workspace.OfficeFileTypes
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.theme.MonoFamily
@@ -181,15 +183,24 @@ private fun DocumentPreview(graph: AppGraph, document: OfficeDocument, path: Str
             if (file != null) PdfPreview(file, modifier) else EmptyHint("PDF 文件已移动、删除或当前工作区不可用", modifier)
         }
         is OfficeDocument.Image -> ImageDocumentPreview(document, modifier)
+        is OfficeDocument.Audio -> AudioDocumentPreview(document, modifier)
+        is OfficeDocument.Video -> VideoDocumentPreview(document, modifier)
         is OfficeDocument.Unsupported -> Column(modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             Text("无法端内预览", color = palette.textPrimary, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(8.dp))
             Text(document.message, color = palette.textSecondary, fontSize = DeskType.body, lineHeight = 22.sp)
             Spacer(Modifier.height(6.dp))
             Text(document.fileName, color = palette.textMuted, fontSize = DeskType.caption, fontFamily = MonoFamily)
-            if (document.fileName.substringAfterLast('.', "").lowercase() in setOf("doc", "xls", "ppt", "pptx", "docx", "xlsx", "pdf")) {
+            val ext = OfficeFileTypes.extensionOf(document.fileName)
+            val kind = OfficeFileTypes.kindOf(document.fileName)
+            val mediaKind = kind == OfficeFileKind.IMAGE || kind == OfficeFileKind.AUDIO || kind == OfficeFileKind.VIDEO
+            if (ext in setOf("doc", "xls", "ppt", "pptx", "docx", "xlsx", "pdf") || mediaKind) {
                 Spacer(Modifier.height(10.dp))
-                Text("可用上方“分屏精修”交给外部 Office 应用打开", color = palette.accent, fontSize = DeskType.caption)
+                Text(
+                    if (mediaKind) "可用上方“分屏精修”交给外部媒体应用打开" else "可用上方“分屏精修”交给外部 Office 应用打开",
+                    color = palette.accent,
+                    fontSize = DeskType.caption,
+                )
             }
         }
     }

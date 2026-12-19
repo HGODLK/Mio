@@ -8,6 +8,8 @@ import com.deskone.BuildConfig
 import com.deskone.core.model.OfficeDocument
 import com.deskone.core.model.Project
 import com.deskone.core.model.WorkspaceFile
+import com.deskone.data.workspace.OfficeFileKind
+import com.deskone.data.workspace.OfficeFileTypes
 import com.deskone.data.workspace.WorkspaceRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -87,7 +89,8 @@ class OfficeController(
     }
 
     fun selectFile(path: String) {
-        if (path.substringAfterLast('.', "").lowercase() !in OFFICE_EXTENSIONS) return
+        // 文档列表现在同时收录图片与音视频；是否可端内预览统一由 OfficeFileTypes 判断。
+        if (!OfficeFileTypes.isListed(path)) return
         val project = currentProject ?: return
         val projectId = project.id
         val generation = ++documentGeneration
@@ -139,7 +142,9 @@ class OfficeController(
             .addFlags(Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
             .addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
         if (intent.resolveActivity(context.packageManager) == null) {
-            _state.update { it.copy(statusMessage = "未找到可打开 ${file.name} 的应用（可安装 WPS / Collabora）") }
+            val kind = OfficeFileTypes.kindOf(path)
+            val hint = if (kind == OfficeFileKind.AUDIO || kind == OfficeFileKind.VIDEO) "可安装系统文件管理器或对应播放器" else "可安装 WPS / Collabora"
+            _state.update { it.copy(statusMessage = "未找到可打开 ${file.name} 的应用（$hint）") }
             return
         }
         runCatching { context.startActivity(intent) }
@@ -191,32 +196,8 @@ class OfficeController(
     }
 
     private fun officeFiles(project: Project): List<WorkspaceFile> =
-        repository.listFiles(project).filter { !it.isDirectory && it.relativePath.substringAfterLast('.', "").lowercase() in OFFICE_EXTENSIONS }
+        OfficeFileTypes.filterListed(repository.listFiles(project))
 
-    private fun mimeTypeFor(path: String): String = when (path.substringAfterLast('.', "").lowercase()) {
-        "md", "markdown" -> "text/markdown"
-        "txt", "log" -> "text/plain"
-        "csv" -> "text/csv"
-        "tsv" -> "text/tab-separated-values"
-        "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        "xls" -> "application/vnd.ms-excel"
-        "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-        "doc" -> "application/msword"
-        "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-        "ppt" -> "application/vnd.ms-powerpoint"
-        "pdf" -> "application/pdf"
-        "png" -> "image/png"
-        "jpg", "jpeg" -> "image/jpeg"
-        "webp" -> "image/webp"
-        "gif" -> "image/gif"
-        "bmp" -> "image/bmp"
-        else -> "*/*"
-    }
-
-    private companion object {
-        val OFFICE_EXTENSIONS = setOf(
-            "md", "markdown", "txt", "csv", "tsv", "xlsx", "docx", "pptx", "pdf",
-            "doc", "xls", "ppt",
-        )
-    }
+    /** 外部打开/分享的 MIME 统一由 OfficeFileTypes 提供，覆盖图片、音频与视频。 */
+    private fun mimeTypeFor(path: String): String = OfficeFileTypes.mimeTypeOf(path)
 }
