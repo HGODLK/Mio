@@ -1,5 +1,7 @@
 package com.deskone.ui.chat
 
+import com.deskone.motion.conversationMotion
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.widthIn
@@ -78,7 +80,8 @@ fun ChatPane(
     val workspace by graph.workspace.state.collectAsState()
     val engine by graph.engine.status.collectAsState()
     val thread = threads.firstOrNull { it.id == selectedThreadId }
-    val project = graph.threads.project(projectId) ?: graph.threads.currentProject()
+    val projects by graph.threads.projects.collectAsState()
+    val project = projects.find { it.id == projectId } ?: graph.threads.currentProject()
     var draft by remember(selectedThreadId) { mutableStateOf(ChatDraftMemory.get(selectedThreadId.orEmpty())) }
     var gitExpanded by remember { mutableStateOf(false) }
     var gitAnchor by remember { mutableStateOf(Rect.Zero) }
@@ -100,7 +103,8 @@ fun ChatPane(
                 .drawWithContent {
                     backdrop.record { this@drawWithContent.drawContent() }
                     drawLayer(backdrop)
-                },
+                }
+                .conversationMotion(projectId, selectedThreadId),
         ) {
             if (thread == null) {
                 Text("正在准备对话线程…", color = palette.textMuted, fontSize = DeskType.detail, modifier = Modifier.align(Alignment.Center))

@@ -20,6 +20,12 @@ class WorkspaceManagerController(
     private val sync = SafWorkspaceSyncManager(context, repository, scope)
     val syncStates: StateFlow<Map<String, WorkspaceSyncState>> = sync.states
 
+    fun addLocal(name: String): Project {
+        val project = repository.addLocalWorkspace(name)
+        threads.setProjects(repository.projects)
+        return project
+    }
+
     fun addExternal(treeUri: Uri, displayName: String): Project {
         val project = repository.addExternalWorkspace(displayName, treeUri)
         threads.setProjects(repository.projects)
@@ -34,6 +40,7 @@ class WorkspaceManagerController(
 
     /** 移除记录不删除用户原目录；工作副本暂留，避免误删尚未同步内容。 */
     fun remove(projectId: String) {
+        if (threads.threads.value.any { it.projectId == projectId && !it.archived }) return
         threads.setProjects(repository.removeWorkspace(projectId))
     }
 

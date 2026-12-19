@@ -27,7 +27,7 @@ class WorkspaceRepository(private val context: Context) {
 
     val projects: List<Project> get() = cached ?: loadProjects().also { cached = it }
 
-    private fun defaultProject() = Project("root-workspace", "工作区", "/root/workspace", guestPath = "/root/workspace", locationLabel = "/root/workspace")
+    private fun defaultProject() = Project("root-workspace", prefs.getString("default_name", null) ?: "工作区", "/root/workspace", guestPath = "/root/workspace", locationLabel = "/root/workspace")
 
     private fun loadProjects(): List<Project> {
         val raw = prefs.getString(KEY_PROJECTS, null)
@@ -61,6 +61,20 @@ class WorkspaceRepository(private val context: Context) {
         }.toString()).apply()
     }
 
+    fun addLocalWorkspace(name: String): Project {
+        require(name.isNotBlank() && projects.none { it.name == name.trim() }) { "请输入不同的工作区名称" }
+        val id = "local-" + UUID.randomUUID().toString().take(12)
+        val guest = "/root/workspaces/$id"
+        val project = Project(id, name.trim(), guest, guestPath = guest,
+            storageKind = WorkspaceStorageKind.LOCAL, locationLabel = guest)
+        val directory = root(project)
+        check(directory.canonicalFile.toPath().startsWith(rootfs.canonicalFile.toPath()) && directory.mkdirs()) {
+            "无法创建工作区目录，请检查运行环境"
+        }
+        persist(projects + project)
+        return project
+    }
+
     /** 新建外部目录工作副本；源目录只通过 SAF 授权访问，运行时 cwd 是 rootfs 内的真实目录。 */
     fun addExternalWorkspace(displayName: String, treeUri: Uri): Project {
         val id = "workspace-${UUID.randomUUID().toString().take(8)}"
@@ -77,7 +91,8 @@ class WorkspaceRepository(private val context: Context) {
     }
 
     fun renameWorkspace(id: String, name: String): List<Project> {
-        if (id == DEFAULT_ID || name.isBlank()) return projects
+        if (name.isBlank()) return projects
+        if (id == DEFAULT_ID) prefs.edit().putString("default_name", name.trim()).apply()
         persist(projects.map { if (it.id == id) it.copy(name = name.trim()) else it })
         return projects
     }

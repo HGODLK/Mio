@@ -44,7 +44,11 @@ class WorkspaceController(
     fun currentProject(): Project? = currentProject
 
     fun setProject(project: Project) {
-        if (currentProject?.id == project.id && (loadedProjectId == project.id || _state.value.loading)) return
+        if (currentProject?.id == project.id && (loadedProjectId == project.id || _state.value.loading)) {
+            currentProject = project
+            _state.update { it.copy(projectName = project.name) }
+            return
+        }
         currentProject = project
         val generation = ++projectGeneration
         documentGeneration++

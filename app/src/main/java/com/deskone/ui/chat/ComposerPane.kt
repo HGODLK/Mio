@@ -236,8 +236,13 @@ fun ComposerPane(
     LaunchedEffect(shell.composerFocus) {
         if (shell.composerFocus > 0) inputFocus.requestFocus()
     }
-    val canSend = !streaming && !imageBusy && (draft.isNotBlank() || pendingImages.isNotEmpty()) &&
-        supportsOrNoImages(pendingImages.size, supportsImages) && thread.backend != AgentBackend.NONE
+    val setupHint = when {
+        thread.backend == AgentBackend.NONE -> "请在设置中选择后端"
+        info != null && !info.stale && !info.installed -> "请在设置中下载所选后端"
+        else -> null
+    }
+    val canSend = setupHint == null && !streaming && !imageBusy && (draft.isNotBlank() || pendingImages.isNotEmpty()) &&
+        supportsOrNoImages(pendingImages.size, supportsImages)
     fun submit() {
         if (!canSend) return
         val images = pendingImages.map { AgentInputImage(it.image.mediaType, it.image.base64, it.image.name) }
@@ -321,7 +326,7 @@ fun ComposerPane(
                     Box {
                         if (draft.isEmpty()) {
                             Text(
-                                if (thread.backend == AgentBackend.NONE) "先选择 Agent，再输入要做的事" else if (thread.messages.isEmpty()) "说说要做什么，@ 可以引用文件" else "继续说，或者让它改点什么",
+                                setupHint ?: if (thread.messages.isEmpty()) "说说要做什么，@ 可以引用文件" else "继续说，或者让它改点什么",
                                 color = palette.textMuted, fontSize = DeskType.body,
                             )
                         }
@@ -356,10 +361,14 @@ fun ComposerPane(
                 }
                 Spacer(Modifier.width(4.dp))
                 Box(Modifier.weight(0.42f), contentAlignment = Alignment.CenterStart) {
-                    PermissionModeChip(graph, thread, caps)
+                    if (setupHint == null) PermissionModeChip(graph, thread, caps)
+                    else Text("前往设置", Modifier.clip(RoundedCornerShape(10.dp)).clickable {
+                        graph.shell.openSettings(SettingsSection.MODELS)
+                    }.padding(7.dp), color = palette.accent, fontSize = DeskType.detail, maxLines = 1)
                 }
+                EffortPicker(graph, thread, caps, activeRecord)
                 Box(Modifier.weight(0.58f), contentAlignment = Alignment.CenterEnd) {
-                    AgentModelPicker(graph, thread, caps, activeRecord)
+                    AgentModelPicker(graph, thread, caps, activeRecord, setupHint)
                 }
                 Spacer(Modifier.width(6.dp))
                 SendActionButton(
@@ -452,26 +461,10 @@ private fun PermissionModeChip(graph: AppGraph, thread: ChatThread, caps: AgentS
 }
 
 @Composable
-private fun AgentModelPicker(graph: AppGraph, thread: ChatThread, caps: AgentSessionCapabilities?, activeRecord: ProviderRecord?) {
+private fun AgentModelPicker(graph: AppGraph, thread: ChatThread, caps: AgentSessionCapabilities?, activeRecord: ProviderRecord?, setupHint: String?) {
     val palette = LocalDeskPalette.current
-    val snapshot by graph.agent.snapshot.collectAsState()
-    val installProgress by graph.agent.installProgress.collectAsState()
-    val busyBackends by graph.agent.busy.collectAsState()
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by remember(thread.id, thread.backend) { mutableStateOf(false) }
     var anchor by remember { mutableStateOf(Rect.Zero) }
-
-    fun statusOf(backend: AgentBackend): String {
-        if (backend == AgentBackend.NONE) return ""
-        val info = snapshot.backends.firstOrNull { it.id == backend.wire }
-        return when {
-            backend.wire in busyBackends || installProgress[backend.wire] != null -> "安装中"
-            info == null -> if (graph.engine.status.value.ready) "" else "等待运行时"
-            !info.installed -> "未安装"
-            info.authMissing -> "未登录"
-            else -> ""
-        }
-    }
-
     val options = VisualPolicy.modelOptions(activeRecord, caps?.models.orEmpty())
     val providers by graph.providers.providers.collectAsState()
     val names = remember(providers) {
@@ -482,8 +475,7 @@ private fun AgentModelPicker(graph: AppGraph, thread: ChatThread, caps: AgentSes
         options.firstOrNull { it.id == id }?.label?.let { label -> ModelLabels.display(id, names + (id to label)) }
             ?: ModelLabels.display(id, names)
     }
-    val effortLabel = caps?.effort?.takeIf { it.isNotBlank() }?.let(::effortTitle)
-    val label = if (thread.backend == AgentBackend.NONE) "选择 Agent" else listOfNotNull(thread.backend.label, modelLabel, effortLabel).joinToString(" · ")
+    val label = modelLabel ?: if (setupHint != null) "选择模型" else "默认模型"
 
     Box(Modifier.onGloballyPositioned { anchor = it.boundsInWindow() }) {
         Row(
@@ -491,62 +483,56 @@ private fun AgentModelPicker(graph: AppGraph, thread: ChatThread, caps: AgentSes
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(label, color = palette.textSecondary, fontSize = DeskType.detail, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).widthIn(max = 240.dp))
-            val status = statusOf(thread.backend)
-            if (status.isNotEmpty()) Text(" · $status", Modifier.widthIn(max = 70.dp), color = palette.approval, fontSize = DeskType.detail, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(16.dp))
         }
     }
 
     AnchoredPopup(expanded = expanded, onDismiss = { expanded = false }, anchorBounds = anchor, modifier = Modifier.width(340.dp)) {
         PopupCard {
-            PopupHeading("Agent")
-            AgentBackend.entries.filter { it != AgentBackend.NONE }.forEach { backend ->
-                PopupOption(title = backend.label, subtitle = statusOf(backend).ifEmpty { null }, selected = backend == thread.backend, onClick = {
-                    graph.settings.selectAgentBackend(backend)
-                    graph.threads.switchBackend(thread.id, backend)
+            PopupHeading("模型")
+            if (setupHint != null) {
+                PopupHeading(setupHint)
+            } else if (options.isEmpty() && caps == null) {
+                PopupOption("加载可用模型", "连接当前会话，不发送消息", false) {
+                    graph.agent.loadModels(thread.id) { message -> graph.shell.showToast(message) }
+                }
+            } else if (options.isEmpty()) {
+                PopupHeading("当前会话未提供其他模型")
+            } else {
+                options.forEach { item ->
+                    PopupOption(title = ModelLabels.display(item.id, names + (item.id to item.label)), subtitle = item.description, selected = item.id == modelId, onClick = {
+                        val providerIds = activeRecord?.models?.map { it.id.trim() }.orEmpty()
+                        val sessionModel = NativeModelRouting.sessionModelId(thread.backend, item.id, providerIds)
+                        graph.agent.setModel(thread.id, sessionModel, graph.shell::showToast); expanded = false
+                    })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EffortPicker(graph: AppGraph, thread: ChatThread, caps: AgentSessionCapabilities?, activeRecord: ProviderRecord?) {
+    val modelId = ModelLabels.extractModelId(caps?.model.orEmpty())
+    val levels = VisualPolicy.reasoningLevels(activeRecord, modelId.takeIf { it.isNotBlank() }, caps?.efforts.orEmpty().map { it.id })
+    if (thread.backend == AgentBackend.NONE || levels.isEmpty()) return
+    val palette = LocalDeskPalette.current
+    var expanded by remember(thread.id) { mutableStateOf(false) }
+    var anchor by remember { mutableStateOf(Rect.Zero) }
+    Box(Modifier.onGloballyPositioned { anchor = it.boundsInWindow() }) {
+        Text(caps?.effort?.takeIf { it.isNotBlank() }?.let(::effortTitle) ?: "思考强度",
+            Modifier.clip(RoundedCornerShape(10.dp)).clickable { expanded = true }.padding(7.dp),
+            color = palette.textSecondary, fontSize = DeskType.detail, maxLines = 1)
+    }
+    AnchoredPopup(expanded = expanded, onDismiss = { expanded = false }, anchorBounds = anchor, modifier = Modifier.width(200.dp)) {
+        PopupCard {
+            PopupHeading("思考强度")
+            levels.forEach { level ->
+                PopupOption(effortTitle(level), null, caps?.effort == level) {
+                    graph.agent.setEffort(thread.id, level, graph.shell::showToast)
                     expanded = false
-                })
-            }
-            val info = snapshot.backends.firstOrNull { it.id == thread.backend.wire }
-            if (thread.backend != AgentBackend.NONE && info != null && !info.installed && !info.stale) {
-                val installing = thread.backend.wire in busyBackends || installProgress[thread.backend.wire] != null
-                Box(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp).fillMaxWidth().height(34.dp).clip(RoundedCornerShape(10.dp))
-                        .background(if (installing) palette.high else palette.accent).clickable(enabled = !installing) { graph.agent.installBackend(thread.backend.wire) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(if (installing) "正在安装 ${thread.backend.label}" else "下载 ${thread.backend.label}", color = if (installing) palette.textSecondary else palette.onAccent, fontSize = DeskType.detail, fontWeight = FontWeight.SemiBold)
                 }
             }
-            if (thread.backend != AgentBackend.NONE) {
-                options.takeIf { it.isNotEmpty() }?.let { list ->
-                    PopupDivider()
-                    PopupHeading(activeRecord?.let { "模型 · ${it.name}" } ?: "模型")
-                    list.forEach { item ->
-                        PopupOption(title = ModelLabels.display(item.id, names + (item.id to item.label)), subtitle = item.description, selected = item.id == modelId, onClick = {
-                            val providerIds = activeRecord?.models?.map { it.id.trim() }.orEmpty()
-                            val sessionModel = NativeModelRouting.sessionModelId(thread.backend, item.id, providerIds)
-                            graph.agent.setModel(thread.id, sessionModel, graph.shell::showToast); expanded = false
-                        })
-                    }
-                }
-                // 优先使用当前服务商模型的推理档位；走账号登录没有模型配置时才回落到会话能力。
-                val levels = VisualPolicy.reasoningLevels(activeRecord, modelId.takeIf { it.isNotBlank() }, caps?.efforts.orEmpty().map { it.id })
-                if (levels.isNotEmpty()) {
-                    PopupDivider()
-                    PopupHeading("思考强度")
-                    levels.forEach { level ->
-                        PopupOption(
-                            title = effortTitle(level),
-                            subtitle = null,
-                            selected = caps?.effort == level,
-                            onClick = { graph.agent.setEffort(thread.id, level, graph.shell::showToast); expanded = false },
-                        )
-                    }
-                }
-            }
-            PopupDivider()
-            PopupOption("管理模型与 Agent", null, false) { graph.shell.openSettings(SettingsSection.MODELS); expanded = false }
         }
     }
 }

@@ -380,6 +380,11 @@ class AgentChatController(
                 keyToThread.remove(idle.key)?.let { runtimes.remove(it) }
                 open()
             }
+            val current = threads.thread(thread.id)
+            if (current?.projectId != thread.projectId || current.backend != thread.backend) {
+                opened.detach(attachment.session.key)
+                return@withLock null
+            }
             register(thread, attachment)
         } catch (error: Throwable) {
             val reason = if (error is DshRemoteException && error.code == "agent-backends/too-many-sessions")
@@ -565,6 +570,18 @@ class AgentChatController(
                     publishCapabilities(threadId, runtime.capabilities)
                 }
                 .onFailure { report("切换思考强度失败：${it.message}") }
+        }
+    }
+
+    fun loadModels(threadId: String, report: (String) -> Unit) {
+        val thread = threads.thread(threadId) ?: return
+        scope.launch {
+            val opened = ensureChannel() ?: return@launch report(unavailableMessage())
+            val runtime = openOrAttach(opened, thread) ?: return@launch report("无法加载可用模型")
+            val caps = runCatching { opened.capabilities(runtime.key) }.getOrNull() ?: runtime.capabilities
+            runtime.capabilities = caps
+            publishCapabilities(threadId, caps)
+            report(if (caps.models.isEmpty()) "当前会话未提供其他模型" else "已加载可用模型")
         }
     }
 

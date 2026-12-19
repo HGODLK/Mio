@@ -53,6 +53,7 @@ fun WorkspaceManagerDialog(graph: AppGraph, onDismiss: () -> Unit) {
     val palette = LocalDeskPalette.current
     val context = LocalContext.current
     val projects by graph.threads.projects.collectAsState()
+    val threads by graph.threads.threads.collectAsState()
     val selectedId by graph.threads.selectedProjectId.collectAsState()
     val syncStates by graph.workspaceManager.syncStates.collectAsState()
     var renameId by remember { mutableStateOf<String?>(null) }
@@ -76,9 +77,14 @@ fun WorkspaceManagerDialog(graph: AppGraph, onDismiss: () -> Unit) {
                         Text("工作区管理", color = palette.textPrimary, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                         SettingsChoice("打开已有目录", true, { picker.launch(null) })
                     }
+                    LocalWorkspaceForm(graph) {
+                        graph.threads.selectProject(it.id)
+                        onDismiss()
+                    }
                     Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         projects.forEach { project ->
                             val selected = project.id == selectedId
+                            val count = threads.count { it.projectId == project.id && !it.archived }
                             val sync = syncStates[project.id]
                             Column(
                                 Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (selected) palette.high else palette.low)
@@ -88,7 +94,7 @@ fun WorkspaceManagerDialog(graph: AppGraph, onDismiss: () -> Unit) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Column(Modifier.weight(1f)) {
                                         Text(project.name, color = palette.textPrimary, fontSize = DeskType.body, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text("${project.storageKind.label} · ${project.locationLabel}", color = palette.textSecondary, fontSize = DeskType.caption, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Text("$count 个对话 · ${project.storageKind.label} · ${project.locationLabel}", color = palette.textSecondary, fontSize = DeskType.caption, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                         if (project.storageKind == WorkspaceStorageKind.SAF_WORKING_COPY) {
                                             Text("运行时工作副本：${project.guestPath.orEmpty()}（Agent、终端、编辑器与文档共用）", color = palette.textMuted, fontSize = DeskType.micro, fontFamily = MonoFamily, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                         }
@@ -96,7 +102,7 @@ fun WorkspaceManagerDialog(graph: AppGraph, onDismiss: () -> Unit) {
                                     if (!selected) SettingsChoice("切换", false, { graph.threads.selectProject(project.id); onDismiss() })
                                     if (project.storageKind == WorkspaceStorageKind.SAF_WORKING_COPY) SettingsChoice("同步", false, { graph.workspaceManager.sync(project) })
                                     SettingsChoice("重命名", false, { renameId = project.id; renameValue = project.name })
-                                    if (project.storageKind != WorkspaceStorageKind.DEFAULT) {
+                                    if (project.storageKind != WorkspaceStorageKind.DEFAULT && count == 0) {
                                         SettingsChoice("移除记录", false, { graph.workspaceManager.remove(project.id) })
                                     }
                                 }
@@ -147,7 +153,7 @@ fun WorkspaceManagerDialog(graph: AppGraph, onDismiss: () -> Unit) {
                             }
                         }
                         Text(
-                            "移除记录不会删除原目录或其中文件。",
+                            "归档或移走全部对话后可移除记录，文件会保留。",
                             color = palette.textMuted, fontSize = DeskType.caption, lineHeight = 18.sp,
                         )
                     }

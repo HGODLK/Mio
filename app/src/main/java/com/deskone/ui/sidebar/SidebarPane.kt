@@ -203,6 +203,7 @@ private fun SidebarContent(
     var menuAnchor by remember { mutableStateOf(Rect.Zero) }
     var renameTarget by remember { mutableStateOf<ChatThread?>(null) }
     var renameText by remember { mutableStateOf("") }
+    var bindingId by remember { mutableStateOf<String?>(null) }
     var managerOpen by remember { mutableStateOf(false) }
 
     val live = threads.filter { !it.archived }
@@ -291,7 +292,7 @@ private fun SidebarContent(
                     }
                     Spacer(Modifier.height(10.dp))
                 }
-                SectionHeading("项目")
+                SectionHeading("工作区")
                 projects.forEach { project ->
                     val isCurrent = project.id == selectedProjectId
                     val isCollapsed = collapsed[project.id] ?: false
@@ -302,7 +303,7 @@ private fun SidebarContent(
                                 .heightIn(min = 36.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .clickable {
-                                    if (isCurrent) collapsed[project.id] = !isCollapsed else graph.threads.selectProject(project.id)
+                                    if (isCurrent) collapsed[project.id] = !isCollapsed else { collapsed[project.id] = false; graph.threads.selectProject(project.id) }
                                 }
                                 .padding(horizontal = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -318,6 +319,11 @@ private fun SidebarContent(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
+                            DeskIconButton(Icons.Rounded.EditNote, "在" + project.name + "中新建对话", {
+                                collapsed[project.id] = false
+                                graph.threads.newInProject(project.id)
+                                onNavigate()
+                            }, size = 28.dp, iconSize = 16.dp)
                             Icon(
                                 imageVector = if (isCollapsed) Icons.Rounded.KeyboardArrowRight else Icons.Rounded.KeyboardArrowDown,
                                 contentDescription = if (isCollapsed) "展开项目" else "收起项目",
@@ -390,6 +396,10 @@ private fun SidebarContent(
                     renameText = target.title
                     menuTarget = null
                 }
+                PopupOption("绑定工作区", null, false) {
+                    bindingId = target.id
+                    menuTarget = null
+                }
                 PopupOption("归档", null, false) {
                     graph.agent.archiveThread(target.id)
                     menuTarget = null
@@ -417,6 +427,12 @@ private fun SidebarContent(
         }
     }
         }
+    bindingId?.let { id ->
+        com.deskone.ui.settings.WorkspaceBindingDialog(graph, id, { bindingId = null }) {
+            collapsed[graph.threads.currentProject().id] = false
+            onNavigate()
+        }
+    }
     if (managerOpen) WorkspaceManagerDialog(graph, onDismiss = { managerOpen = false })
 }
 

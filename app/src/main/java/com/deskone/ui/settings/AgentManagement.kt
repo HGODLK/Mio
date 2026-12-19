@@ -45,7 +45,11 @@ internal fun AgentRows(graph: AppGraph) {
     // 首次进入就主动拉一次，之后由推送与 install 完成后的刷新驱动。
     androidx.compose.runtime.LaunchedEffect(engine.ready) { if (engine.ready) graph.agent.refreshBackends() }
 
-    SettingsGroupTitle("Agent")
+    val selectedId by graph.threads.selectedThreadId.collectAsState()
+    val threads by graph.threads.threads.collectAsState()
+    val selected = threads.find { it.id == selectedId }
+    SettingsGroupTitle("Agent 后端")
+    Text("新对话默认使用所选后端。切换已连接对话的后端会另开对话，保留原记录。", color = palette.textSecondary, fontSize = DeskType.caption)
     SettingsCard {
         AgentBackend.entries.filter { it != AgentBackend.NONE }.forEachIndexed { index, backend ->
             if (index > 0) SettingsCardDivider()
@@ -59,7 +63,7 @@ internal fun AgentRows(graph: AppGraph) {
                             Text(backend.label, color = palette.textPrimary, fontSize = DeskType.body, fontWeight = FontWeight.SemiBold)
                             if (current == backend) {
                                 Spacer(Modifier.width(8.dp))
-                                Text("当前", color = palette.accent, fontSize = DeskType.caption)
+                                Text("默认", color = palette.accent, fontSize = DeskType.caption)
                             }
                         }
                         Text(
@@ -70,6 +74,11 @@ internal fun AgentRows(graph: AppGraph) {
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    val chosen = current == backend && selected?.backend == backend
+                    SettingsChoice(if (chosen) "已选" else "使用", chosen, {
+                        graph.settings.selectAgentBackend(backend)
+                        graph.threads.switchBackend(selectedId, backend)
+                    }, enabled = !chosen)
                     val installed = info?.installed == true
                     SettingsChoice(if (installed) "重装" else "下载", false, { graph.agent.installBackend(backend.wire) }, enabled = engine.ready && !working)
                     if (backend == AgentBackend.DSH) {

@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 
 /** 项目分组、agent-host 存活会话与本地线程的选择和持久化。 */
@@ -45,6 +46,7 @@ class ThreadRepository(
 
     var onProjectChanged: (Project) -> Unit = {}
     private var persistJob: Job? = null
+    private val writeLock = kotlinx.coroutines.sync.Mutex()
 
     init {
         selectInitialThread()
@@ -58,11 +60,12 @@ class ThreadRepository(
     fun setProjects(projects: List<Project>) {
         val next = projects.ifEmpty { listOf(defaultProject()) }
         if (next == _projects.value) return
+        val currentBefore = currentProject()
         _projects.value = next
         val selected = next.firstOrNull { it.id == _selectedProjectId.value } ?: next.first()
         if (selected.id != _selectedProjectId.value) {
-            _selectedProjectId.value = selected.id
-            prefs.selectedProjectId = selected.id
+            selectProject(selected.id)
+        } else if (selected != currentBefore) {
             onProjectChanged(selected)
         }
     }
@@ -77,10 +80,24 @@ class ThreadRepository(
         val project = project(projectId) ?: return
         _selectedProjectId.value = project.id
         prefs.selectedProjectId = project.id
-        val candidate = _threads.value.filter { it.projectId == project.id && !it.archived }
-            .maxByOrNull { it.updatedAt } ?: createThread(project.id)
+        val candidate = _threads.value.workspaceThread(project.id, prefs.lastThread(project.id)) ?: createThread(project.id)
         selectThreadInternal(candidate.id)
         onProjectChanged(project)
+    }
+
+    fun newInProject(projectId: String, backend: AgentBackend = prefs.agentBackend): ChatThread {
+        requireNotNull(project(projectId))
+        val created = createThread(projectId, backend)
+        selectThread(created.id)
+        return created
+    }
+
+    fun bindDraft(threadId: String, projectId: String): Boolean {
+        val source = thread(threadId) ?: return false
+        if (project(projectId) == null || !source.canRebind()) return false
+        updateThread(threadId, persistNow = true) { it.copy(projectId = projectId) }
+        selectThread(threadId)
+        return true
     }
 
     internal fun addBranch(source: ChatThread, key: String): ChatThread {
@@ -158,8 +175,7 @@ class ThreadRepository(
 
     fun archiveThread(threadId: String) {
         updateThread(threadId, persistNow = true) { it.copy(archived = true) }
-        val next = _threads.value.filter { !it.archived }.maxByOrNull { it.updatedAt }
-        if (next != null) selectThreadInternal(next.id)
+        if (_selectedThreadId.value == threadId) selectProject(_selectedProjectId.value)
     }
 
     fun updateThread(threadId: String, persistNow: Boolean = false, transform: (ChatThread) -> ChatThread) {
@@ -195,8 +211,7 @@ class ThreadRepository(
 
     fun flushPersist() {
         persistJob?.cancel()
-        val snapshot = _threads.value
-        scope.launch(Dispatchers.IO) { store.save(snapshot) }
+        scope.launch(Dispatchers.IO) { saveLatest() }
     }
 
     private fun selectInitialThread() {
@@ -209,6 +224,11 @@ class ThreadRepository(
     }
 
     private fun selectThreadInternal(threadId: String) {
+        val target = thread(threadId) ?: return
+        prefs.rememberThread(target.projectId, threadId)
+        if (target.backend == AgentBackend.NONE && target.canRebind() && prefs.agentBackend != AgentBackend.NONE) {
+            updateThread(threadId) { it.copy(backend = prefs.agentBackend) }
+        }
         _selectedThreadId.value = threadId
         prefs.selectedThreadId = threadId
     }
@@ -233,12 +253,12 @@ class ThreadRepository(
         persistJob?.cancel()
         persistJob = scope.launch {
             delay(350)
-            val snapshot = _threads.value
-            withContextIo { store.save(snapshot) }
+            kotlinx.coroutines.withContext(Dispatchers.IO) { saveLatest() }
         }
     }
 
-    private suspend fun withContextIo(block: () -> Unit) = kotlinx.coroutines.withContext(Dispatchers.IO) { block() }
+    // 多个工作区并行更新时串行写同一个临时文件，并在获得锁后读取最新快照。
+    private suspend fun saveLatest() = writeLock.withLock { store.save(_threads.value) }
 
     private companion object {
         fun defaultProject() = Project("root-workspace", "工作区", "/root/workspace", guestPath = "/root/workspace")

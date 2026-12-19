@@ -119,5 +119,6 @@ data class Project(
 
 enum class WorkspaceStorageKind(val label: String) {
     DEFAULT("DeskOne 工作区"),
+    LOCAL("本地工作区"),
     SAF_WORKING_COPY("外部目录 · 工作副本"),
 }

@@ -18,6 +18,12 @@ class AppPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_SAFETY_GATE, true)
         set(value) = prefs.edit().putBoolean(KEY_SAFETY_GATE, value).apply()
 
+    fun lastThread(projectId: String) = prefs.getString("last_thread_$projectId", null)
+
+    fun rememberThread(projectId: String, threadId: String) {
+        prefs.edit().putString("last_thread_$projectId", threadId).apply()
+    }
+
     var agentBackend: AgentBackend
         get() = prefs.getString(KEY_AGENT_BACKEND, null)
             ?.let { raw -> AgentBackend.entries.firstOrNull { it.name == raw } } ?: AgentBackend.NONE
