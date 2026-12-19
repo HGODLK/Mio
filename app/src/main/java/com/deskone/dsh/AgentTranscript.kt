@@ -614,7 +614,8 @@ class AgentTranscript(private val lane: Boolean = false) {
     private fun userMessage(event: JSONObject) {
         val source = event.str("source") ?: "user"
         val seq = positionOf(event)
-        val text = event.str("text").orEmpty()
+        val raw = event.str("text").orEmpty()
+        val text = childRelayText(raw)?.let { "转发给子代理 · " + it } ?: raw
         when (source) {
             "injected", "goal", "notification", "compaction", "command-output" -> return
         }

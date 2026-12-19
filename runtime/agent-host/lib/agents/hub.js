@@ -56,6 +56,7 @@ import { SessionCost } from './session-cost.js';
 import { DEFAULT_MODE_OPTION, isAutoApprovablePermission, isBypassMode, SessionModes } from './session-modes.js';
 import { SessionSettings } from './session-settings.js';
 import { SubagentSettingsStore, subagentBackendOptions, subagentCapabilitiesAll } from './subagent-settings.js';
+import { SUBAGENT_SEND_PLACEMENT, buildSubagentSendPrompt, subagentIdOf, subagentMessagingTool, subagentSendProblem } from './subagent-messages.js';
 import { FileUploads } from './file-upload.js';
 import { readInstructionFile, writeInstructionFile } from './instruction-files.js';
 import { newId } from '../hive/feed.js';
@@ -81,6 +82,8 @@ const LEGACY_CLAUDE_MODE_NOTICE_TEXTS = [
   'Bypass permissions from the last session is not carried into a new one; approvals are on. Turn it back on with /permission',
 ];
 const isLegacyClaudeModeNotice = event => event?.type === 'notice' && typeof event.text === 'string' && LEGACY_CLAUDE_MODE_NOTICE_TEXTS.includes(event.text.trim());
+/** DeskOne：子代理结束事件状态归一（与客户端 SubagentStatus 的已完成/异常/已停止对齐）。 */
+const subagentEndState = status => (status === 'cancelled' ? 'cancelled' : status === 'failed' ? 'failed' : 'completed');
 const MAX_LOG = 20_000;
 const CLOSED_LOGS = 16, CLOSED_LOG_MESSAGES = 50;
 const MAX_IMAGES = 200;
@@ -1509,6 +1512,7 @@ export class AgentHub {
       key, backendId, label: backend.descriptor?.label ?? backendId, session, viaGateway, source: sourceInfo.source, prepared: prepared === true, feed: this.node.feed(`s/${key}`, { maxEntries: MAX_LOG }), awaited: 0, claiming: Boolean(waitForSlot), settled: new Map(), lent, images: new Map(), submissions: new Map(), clients: new Set(), lastActive: startedAt, startedAt,
       staged: new StagedImages(), inputImages: new Map(), cost: new SessionCost(), asks: new Asks(() => this.#peers?.asking()),
       instructionFiles: new Map(),
+      subagents: new Map(), // DeskOne：本会话事件里出现过的子代理（agentId -> { state, ... }），用于定向消息校验
       queue: [], // ACP only: inputs waiting for the turn to end, oldest first ({input, staged, sent})
       model: null, title: null,
       desiredMode: undefined, autoApprove: false, syntheticBypass: false, autoApprovedIds: new Set(), pendingPermissions: new Map(), modeEvents: 0,
@@ -1535,6 +1539,7 @@ export class AgentHub {
     // Publish only a complete seed, then the buffered events past it.
     const watermark = history.reduce((max, event) => (event.seq === undefined ? max : Math.max(max, event.seq)), -Infinity);
     this.#updateTurns(live, history);
+    this.#trackSubagents(live, history);
     this.#updateMetadata(live, history);
     this.#trackPermissions(live, history);
     live.cost.accept(history);
@@ -1670,6 +1675,8 @@ export class AgentHub {
       ...(process.env.DESKONE_BROWSER === '1' ? { browserKey: this.#mcpKeys.get(key) } : {}),
       ...Object.fromEntries(FLAGS.map(name => [name, capabilities[name] !== undefined])),
       ...Object.fromEntries(Object.entries(METHODS).map(([flag, [name, method]]) => [flag, typeof capabilities[name]?.[method] === 'function'])),
+      // DeskOne：只在本会话真的能用父代理工具转发时才为 true，客户端据此决定是否显示“给子代理发送消息”。
+      subagentSend: subagentMessagingTool(capabilities.subagents, live.backendId) !== undefined,
       // Input sent while a turn runs waits for it: Claude and Codex queue it themselves, ACP in this hub.
       queues: true,
       images: imageLimits(capabilities.images?.limits),
@@ -2086,6 +2093,40 @@ export class AgentHub {
     return this.#capability(key, 'subagents', 'has no subagents').interrupt(agentId);
   }
 
+  /**
+   * DeskOne：通过父会话 submit 把定向指令转发给指定子代理（Claude/Codex parent-mediated）。
+   * 只确认父会话已接受指令（state: submitted），真实送达由父代理自己的工具完成，后续以事件为准。
+   */
+  async sendSubagent(key, agentId, text) {
+    const problem = subagentSendProblem(agentId, text);
+    if (problem) throw new AgentError('bad-request', problem);
+    const live = this.#require(key);
+    const capability = this.#capability(key, 'subagents', 'has no subagents');
+    const tool = subagentMessagingTool(capability, live.backendId);
+    if (!tool) throw new AgentError('unsupported', 'this session cannot relay messages to subagents');
+    const id = subagentIdOf(agentId);
+    // 防止把父会话自己当目标，误发成普通用户消息。
+    if (id === live.key || id === live.session.ref?.sessionId) {
+      throw new AgentError('bad-request', 'agentId must identify a subagent, not this session');
+    }
+    const target = await this.#subagentTarget(live, capability, id);
+    if (!target) throw new AgentError('unknown-subagent', 'agentId is not a subagent of this session');
+    const prompt = buildSubagentSendPrompt({ agentId: id, text, tool, targetState: target.state });
+    const clientMessageId = `deskone-subagent-send:${randomUUID()}`;
+    const result = await this.submit(key, { text: prompt, clientMessageId }, SUBAGENT_SEND_PLACEMENT);
+    if (result?.accepted === false) {
+      throw new AgentError('subagent-send-refused', result.reason ?? 'the parent session refused the relay instruction');
+    }
+    return {
+      state: 'submitted',
+      via: 'parent-mediated',
+      agentId: id,
+      clientMessageId,
+      placement: SUBAGENT_SEND_PLACEMENT,
+      target: { state: target.state },
+    };
+  }
+
   /** A page of one subagent's own transcript (the newest without a window); its images join the session's. */
   async subagentHistory(key, agentId, window) {
     const live = this.#require(key);
@@ -2264,6 +2305,7 @@ export class AgentHub {
     if (live.backendId === 'claude') batch = batch.filter(event => !isLegacyClaudeModeNotice(event));
     const disposed = live.session.status === 'disposed' || batch.some(event => event.type === 'session.status' && event.status === 'disposed');
     if (batch.length === 0 && !disposed) return;
+    this.#trackSubagents(live, batch);
     this.#updateTurns(live, batch);
     if (disposed) {
       // A terminated backend may never emit the cancelled turn's end.
@@ -2386,6 +2428,65 @@ export class AgentHub {
         this.#logger?.warn?.(`agents: ${live.key} re-applying ${mode} failed (${cleanAgentDiagnostic(error?.message ?? error)})`);
       }
     });
+  }
+
+  /** DeskOne：从会话事件里记住本会话的子代理及其状态，用于定向消息校验与运行中/已结束判断。 */
+  #trackSubagents(live, events) {
+    for (const event of events) {
+      const agentId = typeof event?.agentId === 'string' ? event.agentId : '';
+      if (!agentId) continue;
+      if (event.type === 'subagent.start') {
+        const previous = live.subagents.get(agentId);
+        live.subagents.set(agentId, {
+          ...(previous ?? {}),
+          state: 'running',
+          ...(typeof event.parentAgentId === 'string' && event.parentAgentId ? { parentAgentId: event.parentAgentId } : {}),
+          ...(typeof event.description === 'string' && event.description ? { description: event.description } : {}),
+          ...(typeof event.kind === 'string' && event.kind ? { kind: event.kind } : {}),
+          ...(Number.isFinite(event.depth) ? { depth: event.depth } : {}),
+          background: event.background === true,
+          time: Number.isFinite(event.time) ? event.time : Date.now(),
+        });
+      } else if (event.type === 'subagent.end') {
+        const previous = live.subagents.get(agentId);
+        live.subagents.set(agentId, {
+          ...(previous ?? {}),
+          state: subagentEndState(event.status),
+          ...(typeof event.summary === 'string' && event.summary ? { summary: event.summary } : {}),
+          endTime: Number.isFinite(event.time) ? event.time : Date.now(),
+        });
+      }
+    }
+  }
+
+  /**
+   * DeskOne：确认 agentId 属于本会话的子代理。优先用事件里见过的名册；
+   * 事件里没有时只向本会话的 subagents.history 核对，核不出证据就返回 undefined（不猜测、不降级成普通消息）。
+   */
+  async #subagentTarget(live, capability, agentId) {
+    const known = live.subagents.get(agentId);
+    if (known) return known;
+    if (typeof capability.history !== 'function') return undefined;
+    let page;
+    try {
+      page = await capability.history(agentId);
+    } catch (error) {
+      if (this.#live.get(live.key) !== live) throw new AgentError('not-live', 'this session is no longer running on the host');
+      this.#logger?.debug?.(`agents: ${live.key} could not verify subagent ${agentId} (${cleanAgentDiagnostic(error?.message ?? error)})`);
+      return undefined;
+    }
+    if (this.#live.get(live.key) !== live) throw new AgentError('not-live', 'this session is no longer running on the host');
+    const events = Array.isArray(page?.events) ? page.events : [];
+    const uuids = Array.isArray(page?.uuids) ? page.uuids : [];
+    const parent = typeof page?.parentAgentId === 'string' && page.parentAgentId !== '';
+    if (events.length === 0 && uuids.length === 0 && !parent) return undefined;
+    let state = 'unknown';
+    for (const event of events) {
+      if (event?.agentId !== agentId) continue;
+      if (event.type === 'subagent.start') state = 'running';
+      else if (event.type === 'subagent.end') state = subagentEndState(event.status);
+    }
+    return { state, verifiedBy: 'history' };
   }
 
   #trackPermissions(live, events) {

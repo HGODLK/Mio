@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { BadAnswer } from './asks.js';
 import { AgentError } from './hub.js';
+import { subagentSendProblem } from './subagent-messages.js';
 
 const MAX_MESSAGE = 4 * 1024 * 1024;
 const TARGET_KINDS = new Set(['create', 'resume']);
@@ -454,6 +455,12 @@ export function createAgentCommands(hub, {
     async 'subagent-history'(message) {
       const page = await hub.subagentHistory(str(message.key, 1024) ?? '', agentIdOf(message), windowOf(message.window));
       return fitting(message, page, 'subagent-history-too-large', 'subagent history page');
+    },
+    // DeskOne：通过父会话转发定向消息给指定子代理（Claude/Codex parent-mediated）。
+    async 'subagent-send'(message) {
+      const problem = subagentSendProblem(message.agentId, message.text);
+      if (problem) throw bad(problem);
+      return hub.sendSubagent(str(message.key, 1024) ?? '', message.agentId, message.text);
     },
     async 'mcp-reconnect'(message) {
       await hub.reconnectMcp(str(message.key, 1024) ?? '', serverOf(message));

@@ -47,3 +47,16 @@ data class AgentSubagentHistoryPage(
         )
     }
 }
+/** 按主机声明的 UTF-16 长度取消息正文，避免父对话暴露内部转发指令和目标标识。 */
+internal fun childRelayText(raw: String): String? {
+    val marker = "<!-- deskone:subagent-send:v1 -->"
+    if (!raw.startsWith(marker)) return null
+    val header = raw.indexOf('\n')
+    if (header < marker.length) return null
+    val count = raw.substring(marker.length, header).toIntOrNull() ?: return null
+    val second = raw.indexOf('\n', header + 1)
+    val third = raw.indexOf('\n', second + 1)
+    if (second <= header + 1 || third <= second || count !in 1..100_000 || raw.length - third - 1 != count) return null
+    if (!raw.startsWith("[DeskOne 子代理定向消息]", second + 1)) return null
+    return raw.takeLast(count)
+}

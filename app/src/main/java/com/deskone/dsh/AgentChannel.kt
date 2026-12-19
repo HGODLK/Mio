@@ -437,6 +437,10 @@ class AgentChannel(private val client: DshClient, private val scope: CoroutineSc
     // ── 子代理 ───────────────────────────────────────────────────────────────
 
     /** 停止一个子代理；false 表示后端不认得这个 id（能力标志 subagents）。 */
+    suspend fun sendToSubagent(key: String, agentId: String, text: String): String =
+        request("subagent-send", JSONObject().put("key", key).put("agentId", agentId).put("text", text))
+            ?.optString("state").orEmpty()
+
     suspend fun subagentStop(key: String, agentId: String): Boolean =
         request("subagent-stop", JSONObject().put("key", key).put("agentId", agentId), 30_000L)
             ?.optBoolean("stopped", false) == true

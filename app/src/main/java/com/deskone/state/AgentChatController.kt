@@ -430,6 +430,7 @@ class AgentChatController internal constructor(
         preparedManager.clearActive()
         _threadCapabilities.value = emptyMap()
         _runningThreads.value = emptySet()
+        childMessages.clear()
         subagents.clearAll()
         autoOpenJobs.values.forEach { it.cancel() }
         autoOpenJobs.clear()
@@ -471,6 +472,7 @@ class AgentChatController internal constructor(
                 val events = push.events.filterNot { ApprovalPreference.isLegacyBypassNoticeEvent(it) }
                 transcript.apply(events)
                 subagents.applyEvents(threadId, events)
+                childMessages.observe(threadId, events)
                 // 实时事件始终追加到已加载窗口尾部；之后若前置更早一页，会按完整窗口重新折叠。
                 histories[threadId]?.takeIf { it.key == push.key }?.let { history ->
                     synchronized(history) { history.events.addAll(events) }
@@ -761,6 +763,7 @@ class AgentChatController internal constructor(
                 keyToThread.remove(key)
                 // 预备会话已释放：丢弃旧 transcript 与事件窗口，重新准备后由 register/updateThread 重建。
                 transcripts.remove(session.threadId)
+                childMessages.clear(session.threadId)
                 subagents.clearThread(session.threadId)
                 clearHistory(session.threadId)
                 _threadCapabilities.update { it - session.threadId }
@@ -778,6 +781,7 @@ class AgentChatController internal constructor(
         runtimes.remove(threadId)?.takeIf { it.prepared }?.let { keyToThread.remove(it.key) }
         // 草稿失效/被替换（删除草稿线程）时清掉旧事件窗口与窗口 id；不触碰正式会话（本方法只用于草稿）。
         transcripts.remove(threadId)
+        childMessages.clear(threadId)
         subagents.clearThread(threadId)
         clearHistory(threadId)
     }
@@ -1393,6 +1397,7 @@ class AgentChatController internal constructor(
                 runtimes.remove(threadId, runtime)
                 keyToThread.remove(runtime.key)
                 transcripts.remove(threadId)
+                childMessages.clear(threadId)
                 subagents.clearThread(threadId)
                 clearHistory(threadId)
                 // 同一线程 ID 原地切到回退后的会话；清空本地消息，让后端回放成为历史唯一来源，避免 ID 不同导致重复。
@@ -1412,6 +1417,7 @@ class AgentChatController internal constructor(
                     // 回退已发生但重连/发送失败：恢复原线程指向与消息快照，编辑草稿仍可重试。
                     runtimes.remove(threadId)?.let { old -> keyToThread.remove(old.key) }
                     transcripts.remove(threadId)
+                    childMessages.clear(threadId)
                     subagents.clearThread(threadId)
                     clearHistory(threadId)
                     threads.updateThread(threadId, persistNow = true) {
@@ -1521,7 +1527,7 @@ class AgentChatController internal constructor(
     fun approveGate(threadId: String, gateId: String) = respondPermission(threadId, gateId, "allow-once")
     fun denyGate(threadId: String, gateId: String) = respondPermission(threadId, gateId, "reject")
 
-    // ── 子代理管理（仅使用既有 subagent-stop / subagent-history 协议） ───────────────
+    // ── 子代理管理 ───────────────
 
     /** 切换当前查看的子代理；null 返回主代理对话。实时记录为空时顺带读最新一页历史。 */
     fun selectSubagent(threadId: String, agentId: String?) {
@@ -1530,6 +1536,13 @@ class AgentChatController internal constructor(
         if (!subagents.needsInitialHistory(threadId, agentId)) return
         if (sessionCaps(threadId)?.subagentHistory != true) return
         loadSubagentHistory(threadId, agentId, older = false)
+    }
+
+    internal val childMessages = ChildMessages(scope) { threadId, agentId, text ->
+        val runtime = runtimes[threadId] ?: error("会话未连接")
+        val channel = channelOrNull() ?: error("主机未连接")
+        check(subagents.item(threadId, agentId) != null) { "子代理已失效" }
+        channel.sendToSubagent(runtime.key, agentId, text)
     }
 
     /** 停止单个子代理；结果以后端事件为准，不本地伪造完成。 */
@@ -1677,6 +1690,7 @@ class AgentChatController internal constructor(
         autoOpenJobs.remove(threadId)?.cancel()
         val runtime = runtimes.remove(threadId)
         val transcript = transcripts.remove(threadId)
+        childMessages.clear(threadId)
         subagents.clearThread(threadId)
         clearHistory(threadId)
         runtime?.let { keyToThread.remove(it.key) }
