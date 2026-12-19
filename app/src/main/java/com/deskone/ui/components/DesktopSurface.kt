@@ -28,6 +28,7 @@ import com.deskone.theme.DeskType
 import kotlinx.coroutines.delay
 import com.deskone.motion.deskTween
 import com.deskone.theme.LocalDeskPalette
+import com.deskone.ui.ProvideUiScaleDensity
 
 @Composable
 internal fun Modifier.deskPanel(): Modifier {
@@ -78,9 +79,12 @@ internal fun HoverHint(source: MutableInteractionSource, label: String) {
         shown = true
     }
     if (shown) Popup(popupPositionProvider = HintPosition) {
-        val palette = LocalDeskPalette.current
-        WindowGlass(shape = RoundedCornerShape(DeskGlassDefaults.MenuRowCornerRadius)) {
-            Text(label, Modifier.padding(horizontal = 10.dp, vertical = 6.dp), color = palette.textPrimary, fontSize = DeskType.caption)
+        // Popup 是独立窗口，自带 AndroidComposeView 会重置 LocalDensity；在内容最外层补回整体界面缩放。
+        ProvideUiScaleDensity {
+            val palette = LocalDeskPalette.current
+            WindowGlass(shape = RoundedCornerShape(DeskGlassDefaults.MenuRowCornerRadius)) {
+                Text(label, Modifier.padding(horizontal = 10.dp, vertical = 6.dp), color = palette.textPrimary, fontSize = DeskType.caption)
+            }
         }
     }
 }

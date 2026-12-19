@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.deskone.theme.LocalDeskPalette
+import com.deskone.ui.ProvideUiScaleDensity
 import com.deskone.ui.components.DeskIconButton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -33,9 +34,12 @@ internal fun ImageLightbox(
 ) {
     val palette = LocalDeskPalette.current
     Dialog(onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(Modifier.fillMaxSize(0.92f).clip(RoundedCornerShape(18.dp)).background(palette.container)) {
-            content()
-            DeskIconButton(Icons.Rounded.Close, "关闭", onDismiss, Modifier.align(Alignment.TopEnd))
+        // Dialog 是独立窗口，自带 AndroidComposeView 会重置 LocalDensity；在内容最外层补回整体界面缩放。
+        ProvideUiScaleDensity {
+            Box(Modifier.fillMaxSize(0.92f).clip(RoundedCornerShape(18.dp)).background(palette.container)) {
+                content()
+                DeskIconButton(Icons.Rounded.Close, "关闭", onDismiss, Modifier.align(Alignment.TopEnd))
+            }
         }
     }
 }

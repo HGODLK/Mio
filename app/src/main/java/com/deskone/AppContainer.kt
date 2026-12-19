@@ -12,6 +12,7 @@ import com.deskone.data.terminal.GuestPty
 import com.deskone.data.workspace.WorkspaceRepository
 import com.deskone.engine.EngineHost
 import com.deskone.state.AgentChatController
+import com.deskone.state.FeatureSettingsController
 import com.deskone.state.ModelSourceStore
 import com.deskone.state.OfficeController
 import com.deskone.state.ProviderController
@@ -41,6 +42,7 @@ data class BootstrapState(val ready: Boolean = false, val error: String? = null)
 data class AppGraph(
     val shell: ShellController,
     val settings: SettingsController,
+    val features: FeatureSettingsController,
     val threads: ThreadRepository,
     val workspace: WorkspaceController,
     val office: OfficeController,
@@ -105,16 +107,24 @@ class AppContainer(private val app: Application) {
                 val terminalController = TerminalController(workspaceRepository, scope)
                 val engineHost = EngineHost(app, scope)
                 val settingsController = SettingsController(app, preferences, engineHost, scope)
+                val featureSettings = FeatureSettingsController(app, preferences, engineHost, scope)
                 val agentController = AgentChatController(
                     scope = scope,
                     threads = threadRepository,
                     engineHost = engineHost,
+                    featureSettings = featureSettings,
                     choices = com.deskone.state.SessionChoices(app),
                     sentImages = com.deskone.state.SentImages(app),
                     modelSources = modelSources,
                     preparedManager = PreparedSessionManager(SharedPreferencesPreparedKeyStore(app)),
                     modelSwitch = ModelSwitchCoordinator(),
                 )
+                featureSettings.runtimeBusy = { agentController.runningThreads.value.isNotEmpty() }
+                scope.launch {
+                    agentController.runningThreads.collect { running ->
+                        if (running.isEmpty()) featureSettings.applyPendingRestart()
+                    }
+                }
                 val toolchainController = ToolchainController(app, engineHost, scope)
                 val providerController = ProviderController(app, scope, agentController, engineHost, secrets)
                 val workspaceManager = WorkspaceManagerController(app, workspaceRepository, threadRepository, scope)
@@ -155,6 +165,7 @@ class AppContainer(private val app: Application) {
                 graph = AppGraph(
                     shell = shell,
                     settings = settingsController,
+                    features = featureSettings,
                     threads = threadRepository,
                     workspace = workspaceController,
                     office = officeController,

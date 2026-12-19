@@ -35,6 +35,12 @@ class MainActivity : ComponentActivity() {
         inForeground = true
     }
 
+    override fun onResume() {
+        super.onResume()
+        // 权限可能在设置页关闭后、直接从系统页面授予或撤销：回前台统一核对，全盘挂载的变更由控制器按需重启主机应用。
+        container.graph?.features?.refreshFullAccess()
+    }
+
     override fun onStop() {
         inForeground = false
         super.onStop()

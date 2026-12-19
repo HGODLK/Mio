@@ -50,7 +50,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
@@ -80,7 +80,9 @@ fun BrowserTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
     val active = state.activeTab
     val viewport by graph.browser.viewport.collectAsState()
     val layout by graph.browser.layout.collectAsState()
-    val density = LocalDensity.current.density
+    // 浏览器视口按物理像素布局（移动模式的 CSS 像素换算、渲染缓冲和截图坐标都依赖 density）：
+    // 必须用设备真实 density，不能用被界面缩放改写后的 LocalDensity，否则界面缩放会改变网页视口。
+    val density = LocalContext.current.resources.displayMetrics.density
     var address by remember(state.activeTabId) { mutableStateOf(active?.url.orEmpty()) }
     var addressFocused by remember { mutableStateOf(false) }
     var addressFocusTick by remember { mutableIntStateOf(0) }

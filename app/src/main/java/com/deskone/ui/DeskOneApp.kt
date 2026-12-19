@@ -25,26 +25,31 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deskone.AppContainer
 import com.deskone.AppGraph
 import com.deskone.core.model.DeskLayoutMode
+import com.deskone.core.model.UiScalePolicy
 import com.deskone.motion.deskTween
 import com.deskone.theme.DeskOneTheme
 import com.deskone.theme.LocalDeskPalette
@@ -55,6 +60,46 @@ import com.deskone.ui.settings.SettingsDialog
 import com.deskone.ui.sidebar.SidebarOverlay
 import com.deskone.ui.workbench.WorkbenchPane
 import com.deskone.theme.DeskType
+
+/**
+ * 当前整体界面缩放档位（80..130，默认 100）。
+ *
+ * 自定义 CompositionLocal 会从父 composition 继承进 Compose Dialog/Popup 的独立窗口，
+ * 而 LocalDensity 会被窗口自带的 AndroidComposeView 按设备配置重写，
+ * 所以独立窗口内容要靠它重新套用缩放。
+ */
+internal val LocalUiScalePercent = staticCompositionLocalOf { UiScalePolicy.DEFAULT_PERCENT }
+
+/**
+ * 把真实设备密度乘上界面缩放比例；只放大 density，不改 fontScale。
+ * sp 的像素值 = density × fontScale，因此 dp 与 sp 会同比放大，字号不会被 fontScale 二次缩放。
+ */
+internal fun scaledDeskDensity(baseDensity: Density, percent: Int): Density =
+    Density(baseDensity.density * UiScalePolicy.scale(percent), baseDensity.fontScale)
+
+/**
+ * 在 Compose 内容外层套用整体界面缩放（dp/sp/控件一起按百分比变化；不用 graphicsLayer，不影响触摸坐标）。
+ *
+ * 必须在“尚未缩放”的父级读取 LocalDensity，所以每个窗口的内容最外层只调用一次；嵌套调用会叠加缩放。
+ * - Activity 主树：由 [DeskOneApp] 在最外层统一调用。
+ * - Compose Dialog / Popup：各自是独立的 AndroidComposeView 窗口，会把 LocalDensity 重置为设备原始值，
+ *   根层 provider 包不到它们的内容；需在 Dialog/Popup 内容最外层再调用一次。
+ *   百分比默认沿用父 composition 继承下来的 [LocalUiScalePercent]，各弹窗无需自己再查设置。
+ */
+@Composable
+internal fun ProvideUiScaleDensity(
+    percent: Int = LocalUiScalePercent.current,
+    content: @Composable () -> Unit,
+) {
+    val clampedPercent = UiScalePolicy.clamp(percent)
+    val baseDensity = LocalDensity.current
+    val scaledDensity = remember(baseDensity, clampedPercent) { scaledDeskDensity(baseDensity, clampedPercent) }
+    CompositionLocalProvider(
+        LocalDensity provides scaledDensity,
+        LocalUiScalePercent provides clampedPercent,
+        content = content,
+    )
+}
 
 @Composable
 fun DeskOneApp(container: AppContainer) {
@@ -68,35 +113,44 @@ fun DeskOneApp(container: AppContainer) {
         val revealed by graph.initialization.revealed.collectAsStateWithLifecycle()
         val slowHint by graph.initialization.slowHint.collectAsStateWithLifecycle()
         val shell by graph.shell.state.collectAsStateWithLifecycle()
+        val uiScalePercent by graph.features.uiScalePercent.collectAsStateWithLifecycle()
         var startupSettingsOpen by remember { mutableStateOf(false) }
-        DeskOneTheme(forceLight = themeSetting) {
-            Box(Modifier.fillMaxSize()) {
-                StartupGate(
-                    state = initState,
-                    revealed = revealed,
-                    slowHint = slowHint,
-                    light = light,
-                    onRetry = { graph.initialization.retry() },
-                    onOpenSettings = {
-                        if (!revealed && initState is AgentInitializationState.Failed) startupSettingsOpen = true
-                        graph.shell.openSettings(com.deskone.state.SettingsSection.MODELS)
-                    },
-                    onViewLogs = {
-                        if (!revealed && initState is AgentInitializationState.Failed) startupSettingsOpen = true
-                        graph.shell.openRuntimeLogs()
-                    },
-                    onCancel = { graph.initialization.cancel() },
-                    onRevealed = { graph.initialization.markRevealed() },
-                ) {
-                    DeskOneReady(graph = graph, lightTheme = light)
-                }
-                // 初始化失败时工作台尚未挂载，设置仍要能盖在遮罩上打开；修复后关闭设置会自动重试。
-                if (startupSettingsOpen && !revealed) {
-                    SettingsDialog(graph = graph, onDismiss = {
-                        startupSettingsOpen = false
-                        graph.shell.closeSettings()
-                        graph.initialization.retry()
-                    })
+        // 布局断点必须在未缩放的密度下测量：LocalDensity.density 放大后 BoxWithConstraints 的 maxWidth/maxHeight
+        // 会变成“真实 dp ÷ 缩放比例”，130% 时会把平板误判成手机。这里先在未缩放的顶层取得真实窗口尺寸并算出
+        // mode，再在内部提供缩放后的 LocalDensity 给实际 UI（启动门禁、工作台、抽屉、设置都走同一套缩放）。
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val mode = DeskLayoutMode.from(maxWidth, maxHeight)
+            ProvideUiScaleDensity(uiScalePercent) {
+                DeskOneTheme(forceLight = themeSetting) {
+                    Box(Modifier.fillMaxSize()) {
+                        StartupGate(
+                            state = initState,
+                            revealed = revealed,
+                            slowHint = slowHint,
+                            light = light,
+                            onRetry = { graph.initialization.retry() },
+                            onOpenSettings = {
+                                if (!revealed && initState is AgentInitializationState.Failed) startupSettingsOpen = true
+                                graph.shell.openSettings(com.deskone.state.SettingsSection.MODELS)
+                            },
+                            onViewLogs = {
+                                if (!revealed && initState is AgentInitializationState.Failed) startupSettingsOpen = true
+                                graph.shell.openRuntimeLogs()
+                            },
+                            onCancel = { graph.initialization.cancel() },
+                            onRevealed = { graph.initialization.markRevealed() },
+                        ) {
+                            DeskOneReady(graph = graph, lightTheme = light, mode = mode)
+                        }
+                        // 初始化失败时工作台尚未挂载，设置仍要能盖在遮罩上打开；修复后关闭设置会自动重试。
+                        if (startupSettingsOpen && !revealed) {
+                            SettingsDialog(graph = graph, onDismiss = {
+                                startupSettingsOpen = false
+                                graph.shell.closeSettings()
+                                graph.initialization.retry()
+                            })
+                        }
+                    }
                 }
             }
         }
@@ -104,8 +158,12 @@ fun DeskOneApp(container: AppContainer) {
         val systemDark = isSystemInDarkTheme()
         val prefLight = container.preferences.themeLight
         val light = prefLight ?: !systemDark
-        DeskOneTheme(forceLight = prefLight) {
-            StartupPlaceholder(error = boot.error, light = light, onRetry = container::retry)
+        // graph 尚未就绪时读不到 StateFlow，直接读持久化档位，让启动占位/初始化失败卡片也按同一比例显示。
+        val placeholderScale = remember { container.preferences.uiScalePercent }
+        ProvideUiScaleDensity(placeholderScale) {
+            DeskOneTheme(forceLight = prefLight) {
+                StartupPlaceholder(error = boot.error, light = light, onRetry = container::retry)
+            }
         }
     }
 }
@@ -136,7 +194,7 @@ private fun StartupPlaceholder(error: String?, light: Boolean, onRetry: () -> Un
 }
 
 @Composable
-private fun DeskOneReady(graph: AppGraph, lightTheme: Boolean) {
+private fun DeskOneReady(graph: AppGraph, lightTheme: Boolean, mode: DeskLayoutMode) {
     com.deskone.ui.browser.BrowserRequestListener(graph)
     val palette = LocalDeskPalette.current
     val view = LocalView.current
@@ -152,8 +210,7 @@ private fun DeskOneReady(graph: AppGraph, lightTheme: Boolean) {
         }
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(palette.lowest).onPreviewKeyEvent { graph.handleShortcut(it.nativeKeyEvent) }) {
-        val mode = DeskLayoutMode.from(maxWidth, maxHeight)
+    Box(Modifier.fillMaxSize().background(palette.lowest).onPreviewKeyEvent { graph.handleShortcut(it.nativeKeyEvent) }) {
         LaunchedEffect(mode.ratio) { graph.shell.onLayoutMode(mode) }
 
         val overlayOpen = shell.sidebarOpen

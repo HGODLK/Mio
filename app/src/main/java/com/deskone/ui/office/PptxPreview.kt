@@ -68,6 +68,7 @@ import com.deskone.core.model.PptxPresentation
 import com.deskone.core.model.PptxSlide
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
+import com.deskone.ui.ProvideUiScaleDensity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -124,18 +125,21 @@ fun PptxPreview(presentation: PptxPresentation, modifier: Modifier = Modifier) {
     }
     if (fullscreen) {
         Dialog(onDismissRequest = { fullscreen = false }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-            BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
-                val availableAspect = maxWidth / maxHeight.coerceAtLeast(1.dp)
-                val width = if (availableAspect > aspect) maxHeight * aspect else maxWidth
-                val height = if (availableAspect > aspect) maxHeight else maxWidth / aspect
-                Box(Modifier.width(width).height(height).align(Alignment.Center)) { PptxSlideView(draft, aspect, slideWidthPt, Modifier.fillMaxSize()) }
-                Row(Modifier.align(Alignment.TopEnd).padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("${page + 1}/${presentation.slides.size}", color = Color.White, fontSize = DeskType.detail, modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.45f)).padding(horizontal = 10.dp, vertical = 7.dp))
-                    Icon(Icons.Rounded.Close, contentDescription = "退出全屏", tint = Color.White, modifier = Modifier.size(34.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)).clickable { fullscreen = false }.padding(6.dp))
-                }
-                Row(Modifier.align(Alignment.BottomCenter).padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("上一页", color = Color.White, modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.45f)).clickable(enabled = page > 0) { go(-1) }.padding(horizontal = 14.dp, vertical = 8.dp))
-                    Text("下一页", color = Color.White, modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.45f)).clickable(enabled = page < presentation.slides.lastIndex) { go(1) }.padding(horizontal = 14.dp, vertical = 8.dp))
+            // Dialog 是独立窗口，自带 AndroidComposeView 会重置 LocalDensity；在内容最外层补回整体界面缩放。
+            ProvideUiScaleDensity {
+                BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
+                    val availableAspect = maxWidth / maxHeight.coerceAtLeast(1.dp)
+                    val width = if (availableAspect > aspect) maxHeight * aspect else maxWidth
+                    val height = if (availableAspect > aspect) maxHeight else maxWidth / aspect
+                    Box(Modifier.width(width).height(height).align(Alignment.Center)) { PptxSlideView(draft, aspect, slideWidthPt, Modifier.fillMaxSize()) }
+                    Row(Modifier.align(Alignment.TopEnd).padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("${page + 1}/${presentation.slides.size}", color = Color.White, fontSize = DeskType.detail, modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.45f)).padding(horizontal = 10.dp, vertical = 7.dp))
+                        Icon(Icons.Rounded.Close, contentDescription = "退出全屏", tint = Color.White, modifier = Modifier.size(34.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)).clickable { fullscreen = false }.padding(6.dp))
+                    }
+                    Row(Modifier.align(Alignment.BottomCenter).padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("上一页", color = Color.White, modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.45f)).clickable(enabled = page > 0) { go(-1) }.padding(horizontal = 14.dp, vertical = 8.dp))
+                        Text("下一页", color = Color.White, modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.45f)).clickable(enabled = page < presentation.slides.lastIndex) { go(1) }.padding(horizontal = 14.dp, vertical = 8.dp))
+                    }
                 }
             }
         }

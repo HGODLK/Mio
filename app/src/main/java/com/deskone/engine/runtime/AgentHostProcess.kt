@@ -2,9 +2,11 @@
 package com.deskone.engine.runtime
 
 import android.content.Context
+import android.os.Build
 import android.os.Process as AndroidProcess
 import android.system.Os
 import android.system.OsConstants
+import com.deskone.core.storage.AppPreferences
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -41,6 +43,16 @@ class AgentHostProcess(
 
     fun start(extraEnv: Map<String, String> = emptyMap()) {
         check(process == null) { "already started" }
+        // 每次启动读取一次设置快照：全盘挂载与原生提示词只影响本次新进程；
+        // 运行中改设置不碰正在运行的进程，由 EngineHost.restart 停旧起新后生效。
+        val prefs = AppPreferences(context)
+        // Android 10 及以下旧存储模型会把 Android/data、Android/obb 一并暴露，故全盘读取只对 Android 11+ 开放。
+        val granted = PhoneStorage.supportsFullRead(Build.VERSION.SDK_INT) && PhoneStorage.isGranted(context)
+        val bindPhoneStorage = PhoneStorage.shouldBind(prefs.agentFileAccessMode, granted)
+        val phoneStorageBinds = PhoneStorage.bindsFor(prefs.agentFileAccessMode, granted) { PhoneStorage.binds() }
+        // `/root/手机存储` 快捷方式与本次挂载条件保持一致：仅全盘读取且已授权时存在，否则移除。
+        PhoneStorage.syncShortcut(rootfs, bindPhoneStorage)
+        val nativePrompt = prefs.promptInjection.effectiveNative
         val tmp = File(context.cacheDir, "proot-tmp").apply { mkdirs() }
         val nativeLibDir = context.applicationInfo.nativeLibraryDir
         val hostJson = AgentHostLaunch.hostJsonPath(rootfs)
@@ -59,12 +71,16 @@ class AgentHostProcess(
         val vendorOverlay = File(tmp, "deskone-agent-backends.mjs").also { file ->
             context.assets.open("deskone-agent-backends.mjs").use { input -> file.outputStream().use { input.copyTo(it) } }
         }
-        val argv = AgentHostLaunch.prootArgv(nativeLibDir, rootfs, tmp.absolutePath, manifest,
-            extraEnv + mapOf(
-                "DESKONE_BROWSER" to "1",
-                "DESKONE_ACP" to "1",
-            ), hostModules = modules + vendorOverlay,
-            overlayTargets = mapOf(vendorOverlay.name to "/opt/deskone/agent-host/lib/vendor/agent-backends/agent-backends.mjs"))
+        val argv = AgentHostLaunch.prootArgv(
+            nativeLibDir = nativeLibDir,
+            rootfs = rootfs,
+            tmpDir = tmp.absolutePath,
+            manifest = manifest,
+            extraEnv = AgentHostLaunch.launchExtraEnv(extraEnv, nativePrompt),
+            hostModules = modules + vendorOverlay,
+            overlayTargets = mapOf(vendorOverlay.name to "/opt/deskone/agent-host/lib/vendor/agent-backends/agent-backends.mjs"),
+            phoneStorageBinds = phoneStorageBinds,
+        )
         val builder = ProcessBuilder(argv).directory(context.filesDir)
         val env = builder.environment()
         env.clear()

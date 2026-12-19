@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -63,6 +64,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import com.deskone.theme.DeskType
+import com.deskone.ui.ProvideUiScaleDensity
 
 @Composable
 fun DeskIconButton(
@@ -226,19 +228,23 @@ fun AnchoredPopup(
         onDismissRequest = onDismiss,
         properties = PopupProperties(focusable = true, dismissOnBackPress = true, dismissOnClickOutside = true),
     ) {
-        val topAnchor = anchorBounds.center.y < with(density) {
-            androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp.toPx() / 2
+        // Popup 是独立窗口，自带 AndroidComposeView 会重置 LocalDensity；在内容最外层补回整体界面缩放。
+        ProvideUiScaleDensity {
+            // anchorBounds 是窗口物理像素坐标，比较基准也要用真实设备密度换算屏幕高度，不能吃界面缩放。
+            val screenHeightPx = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp *
+                LocalContext.current.resources.displayMetrics.density
+            val topAnchor = anchorBounds.center.y < screenHeightPx / 2f
+            Box(modifier.graphicsLayer {
+                val p = progress.value
+                alpha = p
+                scaleX = 0.94f + 0.06f * p
+                scaleY = scaleX
+                translationY = (if (topAnchor) -10.dp else 10.dp).toPx() * (1f - p)
+                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(
+                    if (alignEnd) 1f else 0f, if (topAnchor) 0f else 1f,
+                )
+            }) { content() }
         }
-        Box(modifier.graphicsLayer {
-            val p = progress.value
-            alpha = p
-            scaleX = 0.94f + 0.06f * p
-            scaleY = scaleX
-            translationY = (if (topAnchor) -10.dp else 10.dp).toPx() * (1f - p)
-            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(
-                if (alignEnd) 1f else 0f, if (topAnchor) 0f else 1f,
-            )
-        }) { content() }
     }
 }
 

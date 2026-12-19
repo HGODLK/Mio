@@ -90,6 +90,7 @@ class AgentChatController internal constructor(
     private val scope: CoroutineScope,
     private val threads: ThreadRepository,
     private val engineHost: EngineHost,
+    private val featureSettings: FeatureSettingsController,
     private val choices: SessionChoices,
     private val sentImages: SentImages,
     val modelSources: ModelSourceStore,
@@ -555,8 +556,12 @@ class AgentChatController internal constructor(
         val prefix = thread.editContext
         // 主机窗口 = 当前 transcript 已折叠出的消息；旧版 Claude 过时提示不算有效窗口内容（老数据在线打开时一并清掉）。
         val incoming = withoutLegacyClaudeNotices(transcript.messages())
-        val adjusted = if (prefix == null) incoming else incoming.map {
-            if (it.role == MessageRole.USER && it.content.startsWith(prefix)) it.copy(content = it.content.removePrefix(prefix)) else it
+        // 逐轮前置注入只发给模型：回显/历史回放先按标记剥掉注入块，再按旧规则剥掉编辑上下文，气泡只显示用户原话。
+        val adjusted = incoming.map { message ->
+            if (message.role != MessageRole.USER) return@map message
+            var content = stripPerTurnInjection(message.content)
+            if (prefix != null && content.startsWith(prefix)) content = content.removePrefix(prefix)
+            if (content != message.content) message.copy(content = content) else message
         }
         // 记录本页在合并结果里的实际消息 id（含 turn-N 撞车后缀、乐观消息被主机回显后的 id），供 UI 按主机窗口渲染。
         val windowIds = LinkedHashSet<String>()
@@ -1067,7 +1072,11 @@ class AgentChatController internal constructor(
             runtime.lastClientMessageId = clientMessageId
             try {
                 // 编辑分支只在首次提交时附加上下文，界面单独显示本条提示词。
-                val receipt = opened.submit(runtime.key, prefix + text, clientMessageId, images = images)
+                // 逐轮前置提示词只在提交给后端时注入；本地气泡与落盘历史保存的仍是用户输入的原话。
+                // 斜杠 / ! 命令保持裸文本，避免注入块破坏后端命令路由（/compact、/review、!bash 等）。
+                val perTurnPrompt = if (isNativeCommandText(text, thread.backend)) "" else featureSettings.promptInjection.value.effectivePerTurn
+                val outbound = applyPerTurnInjection(prefix + text, perTurnPrompt)
+                val receipt = opened.submit(runtime.key, outbound, clientMessageId, images = images)
                 if (receipt.accepted) {
                     if (retryImages?.first == optimistic.id) retryImages = null
                     runtime.lastOutcome = "accepted"

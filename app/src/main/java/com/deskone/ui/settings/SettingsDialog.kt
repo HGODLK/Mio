@@ -64,6 +64,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.deskone.AppGraph
 import com.deskone.BuildConfig
+import com.deskone.core.model.UiScalePolicy
 import com.deskone.motion.DeskPageHost
 import com.deskone.motion.SettingsMotion
 import com.deskone.motion.SettingsPageRef
@@ -72,6 +73,8 @@ import com.deskone.motion.deskTween
 import com.deskone.state.SettingsSection
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
+import com.deskone.ui.ProvideUiScaleDensity
+import com.deskone.ui.LocalUiScalePercent
 import com.deskone.theme.MonoFamily
 import com.deskone.ui.components.DeskGlassDefaults
 import com.deskone.ui.components.DeskIconButton
@@ -134,10 +137,16 @@ fun SettingsDialog(graph: AppGraph, onDismiss: () -> Unit) {
     }
 
     Dialog(onDismissRequest = { requestClose() }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        // Dialog 是独立窗口，自带 AndroidComposeView 会重置 LocalDensity；在内容最外层补回整体界面缩放。
+        ProvideUiScaleDensity {
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val wide = maxWidth >= 700.dp
+            // 设置弹窗自身的宽窄阈值也按真实窗口尺寸判定：界面放大后不能突然从左侧导航切成顶部标签。
+            val scalePercent = LocalUiScalePercent.current
+            val realWidth = UiScalePolicy.unscaledDp(maxWidth.value, scalePercent).dp
+            val realHeight = UiScalePolicy.unscaledDp(maxHeight.value, scalePercent).dp
+            val wide = realWidth >= 700.dp
             val cardWidth = if (wide) minOf(960.dp, maxWidth * 0.86f) else maxWidth * 0.94f
-            val cardHeight = if (maxHeight < 600.dp) maxHeight * 0.94f else maxHeight * 0.88f
+            val cardHeight = if (realHeight < 600.dp) maxHeight * 0.94f else maxHeight * 0.88f
             Box(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.14f)).clickable(interactionSource = null, indication = null, onClick = { requestClose() }))
                 val p = progress.value.coerceIn(0f, 1f)
@@ -168,6 +177,7 @@ fun SettingsDialog(graph: AppGraph, onDismiss: () -> Unit) {
                     }
                 }
             }
+        }
         }
     }
     LoginDialog(graph)
@@ -345,8 +355,9 @@ private fun SettingsPage(scrollState: ScrollState, content: @Composable ColumnSc
     Column(Modifier.fillMaxSize().verticalScroll(scrollState).padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(4.dp), content = content)
 }
 
+/** 设置卡片的选中勾：同包的读取范围、外观等卡片共用。 */
 @Composable
-private fun CheckMark(selected: Boolean) {
+internal fun CheckMark(selected: Boolean) {
     Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
         if (selected) Icon(Icons.Rounded.Check, contentDescription = "已选", tint = LocalDeskPalette.current.accent, modifier = Modifier.size(18.dp))
     }
@@ -360,12 +371,18 @@ private fun GeneralSettingsSection(graph: AppGraph, scrollState: ScrollState) {
     val theme by graph.settings.themeLight.collectAsState()
     SettingsPage(scrollState) {
         SettingsGroupTitle("外观")
-        SettingsCard {
-            listOf<Pair<String, Boolean?>>("跟随系统" to null, "深色" to false, "浅色" to true).forEachIndexed { index, (label, value) ->
-                if (index > 0) SettingsCardDivider()
-                SettingsRow(title = label, onClick = { graph.settings.setThemeLight(value) }, trailing = { CheckMark(theme == value) })
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingsCard {
+                listOf<Pair<String, Boolean?>>("跟随系统" to null, "深色" to false, "浅色" to true).forEachIndexed { index, (label, value) ->
+                    if (index > 0) SettingsCardDivider()
+                    SettingsRow(title = label, onClick = { graph.settings.setThemeLight(value) }, trailing = { CheckMark(theme == value) })
+                }
             }
+            // 界面大小紧跟在主题选择下方，同属“外观”组。
+            AppearanceScaleCard(graph)
         }
+        FileAccessSettingsCards(graph)
+        PromptInjectionSettingsCards(graph)
     }
 }
 

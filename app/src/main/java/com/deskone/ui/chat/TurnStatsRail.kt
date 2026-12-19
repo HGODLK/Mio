@@ -52,6 +52,7 @@ import com.deskone.motion.deskTween
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import com.deskone.theme.DeskType
+import com.deskone.ui.ProvideUiScaleDensity
 
 private val RailWidth = 22.dp
 
@@ -178,7 +179,10 @@ private fun TurnPeekPopup(anchor: Rect, content: @Composable () -> Unit) {
         popupPositionProvider = remember(anchor, gapPx) { TurnTipPositionProvider(anchor, gapPx) },
         properties = PopupProperties(focusable = false, dismissOnBackPress = false, dismissOnClickOutside = false),
     ) {
-        com.deskone.ui.components.WindowGlass(shape = RoundedCornerShape(14.dp)) { content() }
+        // Popup 是独立窗口，自带 AndroidComposeView 会重置 LocalDensity；在内容最外层补回整体界面缩放。
+        ProvideUiScaleDensity {
+            com.deskone.ui.components.WindowGlass(shape = RoundedCornerShape(14.dp)) { content() }
+        }
     }
 }
 

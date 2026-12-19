@@ -6,6 +6,7 @@ import com.deskone.engine.runtime.ResetKeep
 import com.deskone.engine.runtime.RuntimeController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -54,6 +55,7 @@ class EngineHost(
     private val controller: RuntimeController by lazy { RuntimeController.get(context) }
     private val _status = MutableStateFlow(EngineStatus())
     val status: StateFlow<EngineStatus> = _status.asStateFlow()
+    private var restartJob: Job? = null
     private val _installProgress = MutableStateFlow<Float?>(null)
     val installProgress: StateFlow<Float?> = _installProgress.asStateFlow()
     private val _bootstrapStatus = MutableStateFlow(EngineBootstrapStatus())
@@ -124,6 +126,38 @@ class EngineHost(
     }
 
     fun stop() = runCatching { controller.stop() }
+
+    /**
+     * 运行中配置（全盘挂载、原生系统提示词）变更后重启 Agent 主机：
+     * 先请求停止并等待旧进程进入已停止阶段，再按最新设置启动；空闲时才由设置控制器调用。
+     */
+    fun restart() {
+        // 连续改设置只保留一次在途重启；新配置会在真正 start() 时重新读取，不会漏掉。
+        if (restartJob?.isActive == true) return
+        restartJob = scope.launch {
+            suspend fun pollUntil(maxMs: Long, done: (EngineStatus) -> Boolean): EngineStatus? {
+                var waited = 0L
+                var current = runCatching { readStatus() }.getOrNull()
+                while (current != null && !done(current) && waited < maxMs) {
+                    delay(120)
+                    waited += 120
+                    current = runCatching { readStatus() }.getOrNull()
+                }
+                return current
+            }
+            // start() 是异步的，先等它进入 running/error；对正在启动的窗口直接 stop 可能漏掉尚未登记的进程。
+            val current = pollUntil(15_000) { it.phase != "starting" && it.phase != "stopping" }
+            if (current?.phase == "running") {
+                runCatching { controller.stop() }
+                pollUntil(15_000) { it.phase == "installed" || it.phase == "error" || it.phase == "notInstalled" }
+            } else if (current?.phase == "starting" || current?.phase == "stopping") {
+                // 超过等待上限仍未稳定：此时进程应已登记，补一次 stop 并短暂等待，不让重启无限卡住。
+                runCatching { controller.stop() }
+                pollUntil(10_000) { it.phase == "installed" || it.phase == "error" || it.phase == "notInstalled" }
+            }
+            start()
+        }
+    }
 
     fun reset(keep: Set<ResetKeep> = emptySet(), onDone: (Throwable?) -> Unit) {
         runCatching { controller.reset(keep, onDone) }.onFailure(onDone)

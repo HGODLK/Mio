@@ -20,6 +20,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -30,8 +31,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -42,6 +46,7 @@ import com.deskone.data.terminal.TerminalConfig
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.theme.MonoFamily
+import com.deskone.ui.ProvideUiScaleDensity
 import com.deskone.ui.components.DeskIconButton
 import com.termux.terminal.TerminalSession
 import com.termux.view.TerminalView
@@ -139,45 +144,48 @@ private fun TerminalHeader(
                 onDismissRequest = { menuOpen = false },
                 containerColor = palette.container,
             ) {
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            "结束会话",
-                            color = if (alive) palette.textPrimary else palette.textMuted,
-                            fontSize = DeskType.detail,
-                        )
-                    },
-                    enabled = alive,
-                    onClick = {
-                        menuOpen = false
-                        if (owner.isNotEmpty()) graph.pty.terminate(owner)
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text("重启终端", color = palette.textPrimary, fontSize = DeskType.detail) },
-                    enabled = owner.isNotEmpty(),
-                    onClick = {
-                        menuOpen = false
-                        if (owner.isNotEmpty()) graph.pty.restart(owner)
-                    },
-                )
-                HorizontalDivider(color = palette.subtle)
-                DropdownMenuItem(
-                    text = { Text("增大字号", color = palette.textPrimary, fontSize = DeskType.detail) },
-                    enabled = state.fontSizeSp < TerminalConfig.MAX_FONT_SP,
-                    onClick = {
-                        menuOpen = false
-                        graph.pty.setFontSize(owner, state.fontSizeSp + 1)
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text("减小字号", color = palette.textPrimary, fontSize = DeskType.detail) },
-                    enabled = state.fontSizeSp > TerminalConfig.MIN_FONT_SP,
-                    onClick = {
-                        menuOpen = false
-                        graph.pty.setFontSize(owner, state.fontSizeSp - 1)
-                    },
-                )
+                // DropdownMenu 基于 Popup，独立窗口会重置 LocalDensity；这里补回整体界面缩放。
+                ProvideUiScaleDensity {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                "结束会话",
+                                color = if (alive) palette.textPrimary else palette.textMuted,
+                                fontSize = DeskType.detail,
+                            )
+                        },
+                        enabled = alive,
+                        onClick = {
+                            menuOpen = false
+                            if (owner.isNotEmpty()) graph.pty.terminate(owner)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("重启终端", color = palette.textPrimary, fontSize = DeskType.detail) },
+                        enabled = owner.isNotEmpty(),
+                        onClick = {
+                            menuOpen = false
+                            if (owner.isNotEmpty()) graph.pty.restart(owner)
+                        },
+                    )
+                    HorizontalDivider(color = palette.subtle)
+                    DropdownMenuItem(
+                        text = { Text("增大字号", color = palette.textPrimary, fontSize = DeskType.detail) },
+                        enabled = state.fontSizeSp < TerminalConfig.MAX_FONT_SP,
+                        onClick = {
+                            menuOpen = false
+                            graph.pty.setFontSize(owner, state.fontSizeSp + 1)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("减小字号", color = palette.textPrimary, fontSize = DeskType.detail) },
+                        enabled = state.fontSizeSp > TerminalConfig.MIN_FONT_SP,
+                        onClick = {
+                            menuOpen = false
+                            graph.pty.setFontSize(owner, state.fontSizeSp - 1)
+                        },
+                    )
+                }
             }
         }
         if (onClose != null) {
@@ -205,29 +213,38 @@ private fun TerminalBody(
     }
     val generation = state.generation
     val session = remember(owner, generation) { graph.pty.terminalSession(owner, generation) }
-    val density = LocalDensity.current
-    val textSizePx = remember(state.fontSizeSp, density) {
-        TerminalDimensions.fontSizePx(state.fontSizeSp, density.density, density.fontScale)
+    // TerminalView 按物理像素计算字号/行高/列行：这里必须用设备真实 density 与系统 fontScale，
+    // 不能用被“整体界面缩放”放大后的 LocalDensity，否则界面缩放会改变终端实际字号和 PTY 列行。
+    val context = LocalContext.current
+    val deviceDensity = context.resources.displayMetrics.density
+    // 系统配置（含系统字体缩放）变化时需要重组，不能用 LocalContext.resources 手读 Configuration。
+    val deviceFontScale = LocalConfiguration.current.fontScale
+    val textSizePx = remember(state.fontSizeSp, deviceDensity, deviceFontScale) {
+        TerminalDimensions.fontSizePx(state.fontSizeSp, deviceDensity, deviceFontScale)
     }
+    // 占位文字与真实终端使用同一套物理密度，避免缩放档位下启动占位和 TerminalView 字号不一致。
+    val placeholderDensity = remember(deviceDensity, deviceFontScale) { Density(deviceDensity, deviceFontScale) }
 
     Box(modifier) {
         if (owner.isEmpty() || session == null) {
             // 会话同步创建后这一帧就会替换为真实 TerminalView，仅作深色占位，不含任何假终端/输入框。
-            Box(
-                modifier = Modifier.fillMaxSize().padding(TerminalConfig.CONTENT_PADDING_DP.dp),
-                contentAlignment = Alignment.TopStart,
-            ) {
-                Text(
-                    text = when (state.status) {
-                        GuestPty.Status.STARTING -> "正在启动 Bash…"
-                        GuestPty.Status.FAILED -> state.error?.let { "终端启动失败：$it" } ?: "终端启动失败"
-                        else -> ""
-                    },
-                    color = TerminalForeground,
-                    fontFamily = MonoFamily,
-                    fontSize = state.fontSizeSp.sp,
-                    lineHeight = (state.fontSizeSp * TerminalConfig.LINE_HEIGHT_MULTIPLIER).sp,
-                )
+            CompositionLocalProvider(LocalDensity provides placeholderDensity) {
+                Box(
+                    modifier = Modifier.fillMaxSize().padding(TerminalConfig.CONTENT_PADDING_DP.dp),
+                    contentAlignment = Alignment.TopStart,
+                ) {
+                    Text(
+                        text = when (state.status) {
+                            GuestPty.Status.STARTING -> "正在启动 Bash…"
+                            GuestPty.Status.FAILED -> state.error?.let { "终端启动失败：$it" } ?: "终端启动失败"
+                            else -> ""
+                        },
+                        color = TerminalForeground,
+                        fontFamily = MonoFamily,
+                        fontSize = state.fontSizeSp.sp,
+                        lineHeight = (state.fontSizeSp * TerminalConfig.LINE_HEIGHT_MULTIPLIER).sp,
+                    )
+                }
             }
         } else {
             key(owner, generation) {

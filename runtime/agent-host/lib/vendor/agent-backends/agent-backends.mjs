@@ -14364,11 +14364,12 @@ function buildSideQueryOptions(input) {
   };
 }
 function buildQueryOptions(input) {
+  const nativeSystemPrompt = process.env.DESKONE_NATIVE_SYSTEM_PROMPT?.trim();
   return {
     abortController: input.abortController,
     cwd: input.cwd,
     ...input.resume === void 0 ? { sessionId: input.sessionId } : { resume: input.resume },
-    systemPrompt: { type: "preset", preset: "claude_code" },
+    systemPrompt: { type: "preset", preset: "claude_code", ...nativeSystemPrompt ? { append: nativeSystemPrompt } : {} },
     settingSources: SETTING_SOURCES,
     tools: { type: "preset", preset: "claude_code" },
     ...input.mcpServers?.length ? {
@@ -26042,7 +26043,10 @@ async function openCodexSession(deps) {
   const actualModel = (id) => Object.hasOwn(channelModels, id) ? channelModels[id] : id;
   const prefs = deps.prefs.read();
   const startPrefs = prefs.model === void 0 ? prefs : { ...prefs, model: actualModel(prefs.model) };
-  const startOverrides = resolveCodexStartOptions(startPrefs, deps.config, deps.host.sandboxAvailable, deps.host.mcpServers);
+  // DeskOne：环境变量非空时，以原生 developerInstructions 顶层字段随主对话建连/恢复下发；未设置或空白时不传，保持原参数。
+  const nativeDeveloperInstructions = process.env.DESKONE_NATIVE_SYSTEM_PROMPT?.trim();
+  const nativeInstructionsOverride = nativeDeveloperInstructions ? { developerInstructions: nativeDeveloperInstructions } : {};
+  const startOverrides = { ...resolveCodexStartOptions(startPrefs, deps.config, deps.host.sandboxAvailable, deps.host.mcpServers), ...nativeInstructionsOverride };
   const held = [];
   let sink;
   const holding = {
@@ -26094,11 +26098,14 @@ async function openCodexSession(deps) {
   let threadId = opened.threadId;
   const ctx = createItemContext({ cwd: opened.cwd, debug, model: opened.model, ...deps.now === void 0 ? {} : { now: deps.now } });
   const settings = { model: opened.model, effort: opened.effort, modeId: opened.modeId, permissionMode: opened.permissionMode, approvalPolicy: opened.approvalPolicy, sandboxPolicy: opened.sandboxPolicy, collaborationMode: opened.collaborationMode };
-  const resumeOverrides = () => resolveCodexStartOptions({
-    ...isCodexModeId(settings.permissionMode) ? { mode: settings.permissionMode } : {},
-    ...settings.effort === null ? {} : { effort: settings.effort },
-    ...settings.model === "" ? {} : { model: settings.model }
-  }, void 0, deps.host.sandboxAvailable, deps.host.mcpServers);
+  const resumeOverrides = () => ({
+    ...resolveCodexStartOptions({
+      ...isCodexModeId(settings.permissionMode) ? { mode: settings.permissionMode } : {},
+      ...settings.effort === null ? {} : { effort: settings.effort },
+      ...settings.model === "" ? {} : { model: settings.model }
+    }, void 0, deps.host.sandboxAvailable, deps.host.mcpServers),
+    ...nativeInstructionsOverride
+  });
   const historyResponse = deps.target.kind === "resume" ? response : { initialTurnsPage: { data: [], nextCursor: null } };
   let history = createCodexTranscriptHistory({ hub, get threadId() {
     return threadId;
@@ -26666,7 +26673,7 @@ ${plan}`);
         async fork(anchor, title2) {
           const lastTurnId = anchor === void 0 ? void 0 : ctx.anchorTurns.get(anchor) ?? str3(history.turns.find((turn) => arr3(turn.items).some((item) => str3(rec4(item)?.id) === anchor))?.id);
           if (anchor !== void 0 && lastTurnId === void 0) throw new Error(codexText("codex-anchor-missing"));
-          const response2 = rec4(await hub.call(CLIENT.threadFork, { threadId, excludeTurns: true, ...lastTurnId === void 0 ? {} : { lastTurnId } }));
+          const response2 = rec4(await hub.call(CLIENT.threadFork, { threadId, excludeTurns: true, ...lastTurnId === void 0 ? {} : { lastTurnId }, ...nativeInstructionsOverride }));
           const id = str3(rec4(response2?.thread)?.id);
           if (id === void 0) throw new Error(codexText("codex-open-failed", { err: "no thread id" }));
           if (title2 !== void 0) await hub.call(CLIENT.threadNameSet, { threadId: id, name: title2 });

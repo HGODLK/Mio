@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
+import com.deskone.core.model.AgentFileAccessMode
 
 /**
  * Optional access to the phone's shared storage from the Linux environment.
@@ -20,6 +21,12 @@ import android.provider.Settings
 object PhoneStorage {
     /** Guest path the phone's internal storage appears at. */
     const val GUEST_PATH = "/sdcard"
+
+    /** 全盘读取的最低系统版本：Android 11+ 才由系统在共享存储挂载下隔离 Android/data 与 Android/obb。 */
+    const val MIN_FULL_READ_API = 30
+
+    /** Android 10 及以下 legacy 存储会把 Android/data、Android/obb 一并暴露，故全盘读取只对 Android 11+ 开放。 */
+    fun supportsFullRead(sdkInt: Int): Boolean = sdkInt >= MIN_FULL_READ_API
 
     fun hostRoot(): String = Environment.getExternalStorageDirectory().absolutePath // /storage/emulated/0
 
@@ -45,6 +52,17 @@ object PhoneStorage {
         if (!java.io.File(hostRoot()).canRead()) return emptyList()
         return listOf("${hostRoot()}:$GUEST_PATH", "/storage")
     }
+
+    /**
+     * 纯策略判断：只有显式选择“全盘读取”且系统已授权时才允许挂载手机共享存储；
+     * 未授权时即使模式是全盘读取也绝不挂载，其它模式一律不挂载。
+     */
+    fun shouldBind(mode: AgentFileAccessMode, granted: Boolean): Boolean =
+        mode == AgentFileAccessMode.FULL_DEVICE && granted
+
+    /** 按 [shouldBind] 决定是否取用 [available]；不允许时不探测宿主路径，直接返回空列表。 */
+    fun bindsFor(mode: AgentFileAccessMode, granted: Boolean, available: () -> List<String>): List<String> =
+        if (shouldBind(mode, granted)) available() else emptyList()
 
     /** `/root/手机存储` → `/sdcard` inside the rootfs, present only while the mode is on. */
     fun syncShortcut(rootfs: java.io.File, enabled: Boolean) {

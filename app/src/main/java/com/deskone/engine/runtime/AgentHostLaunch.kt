@@ -6,6 +6,8 @@ import java.io.File
 /** 组装 proot 与 guest 环境；纯函数，便于单测 argv，不接触 Android API。 */
 object AgentHostLaunch {
     const val INFO_ROOT_MARKER = "DSH_GO_RUNTIME_ROOT"
+    /** 宿主侧原生系统提示词在 guest 环境中的变量名；仅非空时注入。 */
+    const val NATIVE_SYSTEM_PROMPT_ENV = "DESKONE_NATIVE_SYSTEM_PROMPT"
 
     fun expand(value: String, rootfs: File, nativeLibDir: String, tmpDir: String, port: Int? = null): String {
         val vars = buildMap {
@@ -38,6 +40,18 @@ object AgentHostLaunch {
         INFO_ROOT_MARKER to rootfs.canonicalPath,
     ).apply { putAll(extra) }
 
+    /**
+     * 传给 guest 的额外环境：桌面开关固定开启；原生系统提示词只在非空时注入，
+     * 避免空变量让后端误以为配置了一份提示词。
+     */
+    fun launchExtraEnv(extra: Map<String, String> = emptyMap(), nativePrompt: String = ""): LinkedHashMap<String, String> =
+        linkedMapOf<String, String>().apply {
+            putAll(extra)
+            put("DESKONE_BROWSER", "1")
+            put("DESKONE_ACP", "1")
+            if (nativePrompt.isNotEmpty()) put(NATIVE_SYSTEM_PROMPT_ENV, nativePrompt)
+        }
+
     fun prootArgv(
         nativeLibDir: String,
         rootfs: File,
@@ -47,6 +61,7 @@ object AgentHostLaunch {
         guestArgv: List<String> = manifest.launchArgv,
         hostModules: List<File> = emptyList(),
         overlayTargets: Map<String, String> = emptyMap(),
+        phoneStorageBinds: List<String> = emptyList(),
     ): List<String> {
         require(guestArgv.isNotEmpty()) { "runtime manifest has no launch.argv" }
         val root = rootfs.canonicalPath
@@ -70,6 +85,8 @@ object AgentHostLaunch {
         argv += listOf("-b", "$root/var/lib/deskone/shm:/dev/shm")
         argv += listOf("-b", "/system")
         argv += listOf("-b", "/apex")
+        // 全盘读取时才由调用方传入手机共享存储映射（host:guest 或 host），默认不挂载。
+        phoneStorageBinds.forEach { bind -> argv += listOf("-b", bind) }
         argv += listOf("/usr/bin/env", "-i")
         guestEnv(rootfs, extraEnv).forEach { (key, value) -> argv += "$key=$value" }
         guestArgv.forEach { arg ->

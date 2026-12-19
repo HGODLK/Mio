@@ -2,6 +2,9 @@ package com.deskone.core.storage
 
 import android.content.Context
 import com.deskone.core.model.AgentBackend
+import com.deskone.core.model.AgentFileAccessMode
+import com.deskone.core.model.PromptInjectionSettings
+import com.deskone.core.model.UiScalePolicy
 
 /** 非敏感设置与本地界面状态入口；模型密钥不在这里保存。 */
 class AppPreferences(context: Context) {
@@ -95,6 +98,40 @@ class AppPreferences(context: Context) {
         get() = prefs.getString(KEY_COMMIT_MESSAGE, "DeskOne 工作区更新") ?: "DeskOne 工作区更新"
         set(value) = prefs.edit().putString(KEY_COMMIT_MESSAGE, value).apply()
 
+    /** Agent 文件读取范围；非法或缺失值回退到最保守的仅工作区。 */
+    var agentFileAccessMode: AgentFileAccessMode
+        get() = prefs.getString(KEY_FILE_ACCESS_MODE, null)
+            ?.let { raw -> AgentFileAccessMode.entries.firstOrNull { it.name == raw } }
+            ?: AgentFileAccessMode.WORKSPACE_ONLY
+        set(value) = prefs.edit().putString(KEY_FILE_ACCESS_MODE, value.name).apply()
+
+    /** 全局文件白名单（JSON）；控制器负责解析和 Materialize，这里只做字符串存取。 */
+    var selectedFilesJson: String
+        get() = prefs.getString(KEY_SELECTED_FILES, "[]") ?: "[]"
+        set(value) = prefs.edit().putString(KEY_SELECTED_FILES, value).apply()
+
+    /** 提示词注入：逐轮前置文本为空或关闭时不注入。 */
+    var promptInjection: PromptInjectionSettings
+        get() = PromptInjectionSettings(
+            perTurnEnabled = prefs.getBoolean(KEY_PROMPT_PER_TURN_ENABLED, false),
+            perTurnText = prefs.getString(KEY_PROMPT_PER_TURN_TEXT, "").orEmpty(),
+            nativeEnabled = prefs.getBoolean(KEY_PROMPT_NATIVE_ENABLED, false),
+            nativeText = prefs.getString(KEY_PROMPT_NATIVE_TEXT, "").orEmpty(),
+        )
+        set(value) {
+            prefs.edit()
+                .putBoolean(KEY_PROMPT_PER_TURN_ENABLED, value.perTurnEnabled)
+                .putString(KEY_PROMPT_PER_TURN_TEXT, value.perTurnText)
+                .putBoolean(KEY_PROMPT_NATIVE_ENABLED, value.nativeEnabled)
+                .putString(KEY_PROMPT_NATIVE_TEXT, value.nativeText)
+                .apply()
+        }
+
+    /** 整体界面缩放档位（80–130，步长 10），默认 100。 */
+    var uiScalePercent: Int
+        get() = UiScalePolicy.clamp(prefs.getInt(KEY_UI_SCALE_PERCENT, UiScalePolicy.DEFAULT_PERCENT))
+        set(value) = prefs.edit().putInt(KEY_UI_SCALE_PERCENT, UiScalePolicy.clamp(value)).apply()
+
     private companion object {
         const val KEY_THEME_LIGHT = "theme_light"
         const val KEY_SAFETY_GATE = "safety_gate"
@@ -107,6 +144,13 @@ class AppPreferences(context: Context) {
         const val KEY_DSH_EFFORT = "dsh_effort"
         const val KEY_COMMIT_MESSAGE = "commit_message"
         const val KEY_PINNED_THREADS = "pinned_threads"
+        const val KEY_FILE_ACCESS_MODE = "agent_file_access_mode"
+        const val KEY_SELECTED_FILES = "agent_selected_files"
+        const val KEY_PROMPT_PER_TURN_ENABLED = "prompt_per_turn_enabled"
+        const val KEY_PROMPT_PER_TURN_TEXT = "prompt_per_turn_text"
+        const val KEY_PROMPT_NATIVE_ENABLED = "prompt_native_enabled"
+        const val KEY_PROMPT_NATIVE_TEXT = "prompt_native_text"
+        const val KEY_UI_SCALE_PERCENT = "ui_scale_percent"
         const val SPLIT_RATIO_MIN = 0.2f
         const val SPLIT_RATIO_MAX = 0.8f
         const val WORKSPACE_PRESENTATION_PREFIX = "workspace."
