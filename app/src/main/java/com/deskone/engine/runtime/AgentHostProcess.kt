@@ -47,7 +47,10 @@ class AgentHostProcess(
         // 崩溃残留的 host.json 里也有凭据；启动前清掉，只信这一次主机写出的文件。
         hostJson.delete()
         // 仅给本次主机进程挂载 APK 配套模块，升级时保留原有运行环境与已安装后端。
-        val modules = listOf("hub.js", "browser-mcp.mjs", "acp-env.js", "deskone-acp.mjs").map { name ->
+        val modules = listOf(
+            "hub.js", "browser-mcp.mjs", "acp-env.js", "deskone-acp.mjs",
+            "channels.js", "api-keys.js", "commands.js", "gateway.js", "login.js",
+        ).map { name ->
             File(tmp, name).also { file ->
                 context.assets.open(name).use { input -> file.outputStream().use { input.copyTo(it) } }
             }

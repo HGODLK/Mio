@@ -49,7 +49,7 @@ internal fun PilotBar(graph: AppGraph) {
         if (current.pending) {
             Text(current.title + " · " + current.action + " " + current.url, maxLines = 2,
                 overflow = TextOverflow.Ellipsis, color = palette.textPrimary, fontSize = DeskType.detail)
-            Text("允许在当前标签页读取、截图、点击和输入。敏感操作请接管。", color = palette.textSecondary, fontSize = DeskType.caption)
+            Text("允许在当前标签页读取、截图、调整视口与缩放、点击和输入。直接操作网页或点“接管”会立即停止 Agent。敏感操作请接管。", color = palette.textSecondary, fontSize = DeskType.caption)
         }
     }
 }

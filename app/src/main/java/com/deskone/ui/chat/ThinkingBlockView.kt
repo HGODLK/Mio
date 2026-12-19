@@ -1,9 +1,9 @@
 package com.deskone.ui.chat
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,7 +17,6 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Psychology
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,17 +29,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.deskone.core.model.ReasoningBlock
@@ -54,6 +49,7 @@ import kotlinx.coroutines.launch
 /**
  * 一段独立思考的时间线样式。运行中显示最新内容并限制高度；用户上滑查看旧内容时暂停跟随；
  * 结束后默认收起成一行摘要，用户展开后保留展开状态，不受后续 token 或相邻思考段影响。
+ * 头部通过 ProcessHeaderRow 排版，箭头与工具行、汇总行共用同一条右侧基准线。
  */
 @Composable
 fun ReasoningBlockRow(block: ReasoningBlock, modifier: Modifier = Modifier) {
@@ -63,7 +59,7 @@ fun ReasoningBlockRow(block: ReasoningBlock, modifier: Modifier = Modifier) {
     var expandedOverride by remember(block.id) { mutableStateOf<Boolean?>(null) }
     val running = block.running
     val expanded = expandedOverride ?: false
-    val chevron by animateFloatAsState(if (expanded) 180f else 0f, deskTween(if (expanded) 220 else 170), label = "思考箭头")
+    val expandable = block.text.isNotBlank()
 
     val scroll = rememberScrollState()
     var follow by remember(block.id) { mutableStateOf(true) }
@@ -117,74 +113,46 @@ fun ReasoningBlockRow(block: ReasoningBlock, modifier: Modifier = Modifier) {
     }
     val finishedMaxHeight = (configuration.screenHeightDp * 0.36f).coerceIn(220f, 312f).dp
 
-    Column(
-        modifier = modifier.fillMaxWidth().drawBehind {
-            val x = 12.dp.toPx()
-            drawLine(palette.strong, Offset(x, 18.dp.toPx()), Offset(x, size.height - 8.dp.toPx()), strokeWidth = 1.dp.toPx())
-        },
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 34.dp).clip(RoundedCornerShape(8.dp))
-                .clickable(enabled = block.text.isNotBlank()) {
-                    expandedOverride = !expanded
-                }.padding(end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(Modifier.padding(start = 3.dp).graphicsLayer { alpha = pulse.value }, contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.Psychology, contentDescription = null, tint = if (running) palette.accent else palette.textMuted, modifier = Modifier.size(18.dp))
-            }
-            Text(
-                text = if (running) "正在思考" else "思考过程",
-                color = if (running) palette.textPrimary else palette.textSecondary,
-                fontSize = DeskType.body,
-                fontWeight = if (running) FontWeight.Medium else FontWeight.Normal,
-                modifier = Modifier.padding(start = 2.dp),
-            )
-            if (!expanded && preview.isNotBlank()) {
-                Text(
-                    text = " · $preview",
-                    color = palette.textMuted,
-                    fontSize = DeskType.detail,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-            } else {
-                Box(Modifier.weight(1f))
-            }
-            if ((running && liveMs > 0L) || (!running && liveMs >= 1000L)) {
-                Text(
-                    text = if (running) "已思考 " + formatToolDuration(liveMs) else formatToolDuration(liveMs),
-                    color = palette.textMuted,
-                    fontSize = DeskType.caption,
-                    modifier = Modifier.padding(horizontal = 6.dp),
-                )
-            }
-            if (!running && block.text.isNotBlank() && expanded) {
-                Text(
-                    text = "复制",
-                    color = palette.textMuted,
-                    fontSize = DeskType.caption,
-                    modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable {
-                        clipboard.setText(AnnotatedString(block.text))
-                    }.padding(horizontal = 6.dp, vertical = 4.dp),
-                )
-            }
-            if (block.text.isNotBlank()) {
+    Column(modifier = modifier.fillMaxWidth()) {
+        ProcessHeaderRow(
+            title = if (running) "正在思考" else "思考过程",
+            leading = {
                 Icon(
-                    Icons.Rounded.ExpandMore,
-                    contentDescription = if (expanded) "收起思考" else "展开思考",
-                    tint = palette.textMuted,
-                    modifier = Modifier.padding(horizontal = 3.dp).size(16.dp).graphicsLayer { rotationZ = chevron },
+                    Icons.Rounded.Psychology,
+                    contentDescription = null,
+                    tint = if (running) palette.accent else palette.textMuted,
+                    modifier = Modifier.size(ProcessMetrics.IconSize).graphicsLayer { alpha = pulse.value },
                 )
-            }
-        }
+            },
+            summary = if (expanded) null else preview,
+            titleColor = if (running) palette.textPrimary else palette.textSecondary,
+            titleWeight = if (running) FontWeight.Medium else FontWeight.Normal,
+            duration = thinkingDurationText(liveMs, running),
+            expandable = expandable,
+            expanded = expanded,
+            onToggle = if (expandable) ({ expandedOverride = !expanded }) else null,
+            expandDescription = "展开思考",
+            collapseDescription = "收起思考",
+        )
         SpringReveal(visible = expanded) {
-            Box(Modifier.fillMaxWidth().padding(start = ThreadIndent, top = 2.dp, bottom = 6.dp)) {
+            ThreadBlock {
                 Column(
                     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                         .background(palette.low.copy(alpha = 0.55f)).padding(horizontal = 12.dp, vertical = 10.dp),
                 ) {
+                    // 复制放在展开后的思考卡片右上角，过程头只保留统一四段槽位。
+                    if (!running && block.text.isNotBlank()) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            Text(
+                                text = "复制",
+                                color = palette.textMuted,
+                                fontSize = DeskType.caption,
+                                modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable {
+                                    clipboard.setText(AnnotatedString(block.text))
+                                }.padding(horizontal = 6.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
                     if (running && !follow) {
                         Text(
                             "正在查看较早内容，已暂停跟随 · 回到最新",

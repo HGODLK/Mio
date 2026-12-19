@@ -1,6 +1,6 @@
 package com.deskone.ui.browser
 
-import android.view.ViewGroup
+import android.view.KeyEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,10 +14,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -33,19 +31,24 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
@@ -53,47 +56,85 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.deskone.AppGraph
 import com.deskone.core.model.BrowserLoadState
+import com.deskone.data.browser.BrowserFitMode
+import com.deskone.data.browser.BrowserShortcut
+import com.deskone.data.browser.BrowserShortcuts
+import com.deskone.data.browser.DesktopViewport
+import com.deskone.data.browser.DesktopWebViewHost
+import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.theme.MonoFamily
 import com.deskone.ui.components.DeskDivider
 import com.deskone.ui.components.DeskIconButton
 import com.deskone.ui.components.EmptyHint
-import com.deskone.theme.DeskType
 
 @Composable
 fun BrowserTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
     val palette = LocalDeskPalette.current
     val state by graph.browser.state.collectAsState()
     val active = state.activeTab
+    val viewport by graph.browser.viewport.collectAsState()
+    val layout by graph.browser.layout.collectAsState()
+    val density = LocalDensity.current.density
     var address by remember(state.activeTabId) { mutableStateOf(active?.url.orEmpty()) }
     var addressFocused by remember { mutableStateOf(false) }
+    var addressFocusTick by remember { mutableIntStateOf(0) }
+    val addressFocus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
 
     LaunchedEffect(active?.url, addressFocused) {
         if (!addressFocused) address = active?.url.orEmpty()
     }
+    LaunchedEffect(addressFocusTick) {
+        if (addressFocusTick > 0) {
+            runCatching { addressFocus.requestFocus() }
+            keyboard?.show()
+        }
+    }
 
-    val viewportSize by graph.browser.viewport.collectAsState()
-    Column(modifier.background(palette.base).onPreviewKeyEvent {
-        val event = it.nativeKeyEvent
-        if (!event.isCtrlPressed) return@onPreviewKeyEvent false
-        val zoom = when (event.keyCode) {
-            android.view.KeyEvent.KEYCODE_EQUALS, android.view.KeyEvent.KEYCODE_PLUS,
-            android.view.KeyEvent.KEYCODE_NUMPAD_ADD -> viewportSize.zoom + 10
-            android.view.KeyEvent.KEYCODE_MINUS, android.view.KeyEvent.KEYCODE_NUMPAD_SUBTRACT -> viewportSize.zoom - 10
-            android.view.KeyEvent.KEYCODE_0, android.view.KeyEvent.KEYCODE_NUMPAD_0 -> 100
-            else -> return@onPreviewKeyEvent false
+    // 用户主动修改视口（菜单、Ctrl 快捷键）即视为接管，先停止 Agent 操作。
+    val applyViewport: (DesktopViewport) -> Unit = { next ->
+        graph.browserRequests.stop()
+        graph.browser.setViewport(next)
+    }
+    val handleShortcut: (BrowserShortcut) -> Unit = { shortcut ->
+        val current = graph.browser.viewport.value
+        when (shortcut) {
+            BrowserShortcut.ZOOM_IN -> applyViewport(current.stepZoom(1))
+            BrowserShortcut.ZOOM_OUT -> applyViewport(current.stepZoom(-1))
+            BrowserShortcut.RESET_ZOOM -> applyViewport(current.withZoom(100))
+            BrowserShortcut.RELOAD -> graph.browser.reload()
+            BrowserShortcut.FOCUS_ADDRESS -> {
+                graph.browserRequests.stop()
+                addressFocusTick += 1
+            }
         }
-        if (event.action == android.view.KeyEvent.ACTION_DOWN) {
-            graph.browser.setViewport(viewportSize.copy(zoom = zoom.coerceIn(50,200)))
-        }
-        true
-    }) {
+    }
+
+    Column(
+        modifier
+            .background(palette.base)
+            .onPreviewKeyEvent { event ->
+                val native = event.nativeKeyEvent
+                val shortcut = BrowserShortcuts.resolve(
+                    keyCode = native.keyCode,
+                    ctrl = native.isCtrlPressed,
+                    alt = native.isAltPressed,
+                    shift = native.isShiftPressed,
+                ) ?: return@onPreviewKeyEvent false
+                if (native.action == KeyEvent.ACTION_DOWN) {
+                    val repeatable = shortcut == BrowserShortcut.ZOOM_IN ||
+                        shortcut == BrowserShortcut.ZOOM_OUT || shortcut == BrowserShortcut.RESET_ZOOM
+                    if (repeatable || native.repeatCount == 0) handleShortcut(shortcut)
+                }
+                // 只消费本模块处理的快捷键；Ctrl+C/V/A 等返回 false 交给输入框/WebView 原生处理。
+                true
+            },
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth().height(34.dp).background(palette.low).horizontalScroll(rememberScrollState()).padding(horizontal = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -140,10 +181,10 @@ fun BrowserTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            DeskIconButton(Icons.Rounded.ArrowBack, "后退", { graph.browser.back() }, enabled = state.canGoBack, size = 30.dp)
-            DeskIconButton(Icons.Rounded.ArrowForward, "前进", { graph.browser.forward() }, enabled = state.canGoForward, size = 30.dp)
-            ViewportButton(viewportSize, graph.browser::setViewport)
-            DeskIconButton(Icons.Rounded.Refresh, "刷新", { graph.browser.reload() }, size = 30.dp)
+            // 用户点击工具栏或地址栏导航即视为接管，先停止 Agent 操作。
+            DeskIconButton(Icons.Rounded.ArrowBack, "后退", { graph.browserRequests.stop(); graph.browser.back() }, enabled = state.canGoBack, size = 30.dp)
+            DeskIconButton(Icons.Rounded.ArrowForward, "前进", { graph.browserRequests.stop(); graph.browser.forward() }, enabled = state.canGoForward, size = 30.dp)
+            DeskIconButton(Icons.Rounded.Refresh, "刷新", { graph.browserRequests.stop(); graph.browser.reload() }, size = 30.dp)
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -161,14 +202,23 @@ fun BrowserTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
                     cursorBrush = SolidColor(palette.accent),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions(onGo = {
+                        graph.browserRequests.stop()
                         graph.browser.navigate(address)
                         addressFocused = false
                         focusManager.clearFocus()
                         keyboard?.hide()
                     }),
-                    modifier = Modifier.fillMaxWidth().onFocusChanged { addressFocused = it.isFocused },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(addressFocus)
+                        .onFocusChanged { addressFocused = it.isFocused },
                 )
             }
+            ViewportMenuButton(
+                viewport = viewport,
+                onOpen = { graph.browserRequests.stop() },
+                onApply = applyViewport,
+            )
         }
         if (state.loadState == BrowserLoadState.LOADING) {
             Box(Modifier.fillMaxWidth().height(2.dp).background(palette.low)) {
@@ -189,19 +239,47 @@ fun BrowserTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
         PilotBar(graph)
         val bgArgb = palette.base.toArgb()
         val isBlank = active?.url.isNullOrBlank() || active?.url == "about:blank"
-        Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().background(palette.base)) {
-            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                AndroidView(
-                    factory = {
-                        val view = graph.browser.requireWebView()
-                        (view.parent as? ViewGroup)?.removeView(view)
-                        view.setBackgroundColor(bgArgb)
-                        view
-                    },
-                    modifier = Modifier.viewport(viewportSize, constraints),
-                    update = { view -> view.setBackgroundColor(bgArgb) },
-                    onRelease = {},
-                )
+        Box(
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .clipToBounds()
+                .background(palette.base)
+                .onSizeChanged { graph.browser.setDisplayArea(it.width, it.height, density) },
+        ) {
+            // 原生宿主 + 真实 WebView：只做一次原生子视图缩放；不再对 AndroidView 外层 requiredSize / graphicsLayer。
+            AndroidView(
+                factory = { context ->
+                    val host = DesktopWebViewHost(context)
+                    host.attach(graph.browser.requireWebView())
+                    host.onUserInteraction = { graph.browserRequests.stop() }
+                    host.onPanBy = { dx, dy -> graph.browser.panBy(dx, dy) }
+                    host.onPlanApplied = { applied -> graph.browser.onHostApplied(applied) }
+                    host.onShortcut = { shortcut ->
+                        handleShortcut(shortcut)
+                        true
+                    }
+                    host.applyBackground(bgArgb)
+                    layout?.let { host.apply(it) }
+                    host
+                },
+                modifier = Modifier.fillMaxSize(),
+                update = { host ->
+                    host.onUserInteraction = { graph.browserRequests.stop() }
+                    host.onPanBy = { dx, dy -> graph.browser.panBy(dx, dy) }
+                    host.onPlanApplied = { applied -> graph.browser.onHostApplied(applied) }
+                    host.onShortcut = { shortcut ->
+                        handleShortcut(shortcut)
+                        true
+                    }
+                    host.applyBackground(bgArgb)
+                    layout?.let { host.apply(it) }
+                },
+                onRelease = { host -> host.release() },
+            )
+            val currentLayout = layout
+            if (currentLayout != null && currentLayout.settings.fitMode == BrowserFitMode.ACTUAL_SIZE) {
+                BrowserPanScrollbars(currentLayout) { x, y -> graph.browser.setPan(x, y) }
             }
             if (isBlank && state.loadState != BrowserLoadState.ERROR) {
                 Box(Modifier.fillMaxSize().background(palette.base)) {

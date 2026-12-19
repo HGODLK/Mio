@@ -28,6 +28,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +48,8 @@ import com.deskone.core.model.DeskLayoutMode
 import com.deskone.motion.deskTween
 import com.deskone.theme.DeskOneTheme
 import com.deskone.theme.LocalDeskPalette
+import com.deskone.state.initialization.AgentInitializationState
+import com.deskone.ui.startup.StartupGate
 import com.deskone.ui.chat.ChatPane
 import com.deskone.ui.settings.SettingsDialog
 import com.deskone.ui.sidebar.SidebarOverlay
@@ -60,33 +64,71 @@ fun DeskOneApp(container: AppContainer) {
         val themeSetting by graph.settings.themeLight.collectAsStateWithLifecycle()
         val systemDark = isSystemInDarkTheme()
         val light = themeSetting ?: !systemDark
+        val initState by graph.initialization.state.collectAsStateWithLifecycle()
+        val revealed by graph.initialization.revealed.collectAsStateWithLifecycle()
+        val slowHint by graph.initialization.slowHint.collectAsStateWithLifecycle()
+        val shell by graph.shell.state.collectAsStateWithLifecycle()
+        var startupSettingsOpen by remember { mutableStateOf(false) }
         DeskOneTheme(forceLight = themeSetting) {
-            DeskOneReady(graph = graph, lightTheme = light)
+            Box(Modifier.fillMaxSize()) {
+                StartupGate(
+                    state = initState,
+                    revealed = revealed,
+                    slowHint = slowHint,
+                    light = light,
+                    onRetry = { graph.initialization.retry() },
+                    onOpenSettings = {
+                        if (!revealed && initState is AgentInitializationState.Failed) startupSettingsOpen = true
+                        graph.shell.openSettings(com.deskone.state.SettingsSection.MODELS)
+                    },
+                    onViewLogs = {
+                        if (!revealed && initState is AgentInitializationState.Failed) startupSettingsOpen = true
+                        graph.shell.openRuntimeLogs()
+                    },
+                    onCancel = { graph.initialization.cancel() },
+                    onRevealed = { graph.initialization.markRevealed() },
+                ) {
+                    DeskOneReady(graph = graph, lightTheme = light)
+                }
+                // 初始化失败时工作台尚未挂载，设置仍要能盖在遮罩上打开；修复后关闭设置会自动重试。
+                if (startupSettingsOpen && !revealed) {
+                    SettingsDialog(graph = graph, onDismiss = {
+                        startupSettingsOpen = false
+                        graph.shell.closeSettings()
+                        graph.initialization.retry()
+                    })
+                }
+            }
         }
     } else {
-        DeskOneTheme(forceLight = false) {
-            LoadingScreen(error = boot.error, onRetry = container::retry)
+        val systemDark = isSystemInDarkTheme()
+        val prefLight = container.preferences.themeLight
+        val light = prefLight ?: !systemDark
+        DeskOneTheme(forceLight = prefLight) {
+            StartupPlaceholder(error = boot.error, light = light, onRetry = container::retry)
         }
     }
 }
 
 @Composable
-private fun LoadingScreen(error: String?, onRetry: () -> Unit) {
+private fun StartupPlaceholder(error: String?, light: Boolean, onRetry: () -> Unit) {
     val palette = LocalDeskPalette.current
-    Box(Modifier.fillMaxSize().background(palette.lowest), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
-            if (error == null) {
-                CircularProgressIndicator(color = palette.accent, strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
-                Text("正在初始化 DeskOne 工作台…", color = palette.textSecondary, fontSize = DeskType.body)
-            } else {
+    val mask = if (light) Color(0xFFF7F8FA) else Color(0xFF121314)
+    Box(Modifier.fillMaxSize().background(mask), contentAlignment = Alignment.Center) {
+        if (error != null) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+                modifier = Modifier.clip(RoundedCornerShape(22.dp)).background(palette.base).padding(horizontal = 24.dp, vertical = 20.dp),
+            ) {
                 Text("DeskOne 初始化失败", color = palette.danger, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold)
-                Text(error, color = palette.textSecondary, fontSize = DeskType.detail, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 32.dp))
+                Text(error, color = palette.textSecondary, fontSize = DeskType.detail, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 12.dp))
                 Text(
                     "重试",
                     color = palette.onAccent,
                     fontSize = DeskType.detail,
                     fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(palette.accent).clickable(onClick = onRetry).padding(horizontal = 18.dp, vertical = 9.dp),
+                    modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(palette.accent).clickable(onClick = onRetry).padding(horizontal = 18.dp, vertical = 9.dp),
                 )
             }
         }

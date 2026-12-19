@@ -1203,9 +1203,10 @@ export function createChannelGateway({
       return starting;
     },
 
-    endpointFor(backendId) {
+    endpointFor(backendId, slugOverride) {
       if (!running || port === null || !loopbackToken) return null;
-      const slug = backendSlugFor(backendId);
+      // DeskOne：会话级来源隔离允许为同一后端注册独立 slug 路由。
+      const slug = slugOverride ?? backendSlugFor(backendId);
       slugToBackend.set(slug, backendId);
       const rootUrl = `http://127.0.0.1:${port}/gw/${slug}`;
       return { slug, token: loopbackToken, rootUrl, v1Url: `${rootUrl}/v1` };

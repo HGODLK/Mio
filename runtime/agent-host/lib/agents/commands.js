@@ -312,8 +312,22 @@ export function createAgentCommands(hub, {
       const backendId = str(message.backend, 128);
       if (!backendId) throw bad('backend is required');
       const mode = str(message.mode, 128) || undefined;
-      const key = await hub.start({ backendId, target: targetOf(message.target), locale: message.lang, ...(mode ? { mode } : {}) });
+      const source = message.source;
+      if (source !== undefined && (source === null || typeof source !== 'object' || Array.isArray(source))) throw bad('source must be an object');
+      if (message.prepared !== undefined && typeof message.prepared !== 'boolean') throw bad('prepared must be a boolean');
+      const key = await hub.start({
+        backendId,
+        target: targetOf(message.target),
+        locale: message.lang,
+        ...(mode ? { mode } : {}),
+        ...(source === undefined ? {} : { source }),
+        ...(message.prepared === true ? { prepared: true } : {}),
+      });
       return message.feed === true ? hub.view(key) : attach(key);
+    },
+    /** DeskOne：只回收客户端创建的闲置预备会话；主机侧再次校验，不会误关正式会话。 */
+    async 'prepared-discard'(message) {
+      return hub.discard(str(message.key, 1024) ?? '');
     },
     // `feed`: the client reads the session's feed over its link, so only the rest is answered.
     async attach(message) {

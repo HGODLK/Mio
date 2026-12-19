@@ -44,6 +44,8 @@ data class EngineStatus(
     }
 }
 
+data class EngineBootstrapStatus(val done: Boolean = false, val error: String? = null, val firstRun: Boolean = false)
+
 /** DeskOne 的独立 agent-host 生命周期入口。 */
 class EngineHost(
     private val context: Context,
@@ -54,6 +56,8 @@ class EngineHost(
     val status: StateFlow<EngineStatus> = _status.asStateFlow()
     private val _installProgress = MutableStateFlow<Float?>(null)
     val installProgress: StateFlow<Float?> = _installProgress.asStateFlow()
+    private val _bootstrapStatus = MutableStateFlow(EngineBootstrapStatus())
+    val bootstrapStatus: StateFlow<EngineBootstrapStatus> = _bootstrapStatus.asStateFlow()
 
     init {
         runCatching {
@@ -86,6 +90,13 @@ class EngineHost(
                 phase = "error", error = "构建缺资源：安装包内没有可读取的 runtime/manifest.json",
             )
         }
+    }
+
+    /** 供初始化状态机读取真实运行时快照；失败返回 null，不伪造 ready。 */
+    suspend fun readStatus(): EngineStatus? {
+        val snapshot = runCatching { withContext(Dispatchers.IO) { controller.status() } }.getOrNull() ?: return null
+        publish(snapshot)
+        return _status.value
     }
 
     suspend fun install(): Result<Unit> = runCatching {
@@ -133,20 +144,42 @@ class EngineHost(
 
     /** 首次进入：有打包产物时自动安装并启动；缺资源只显示原因，不崩溃。 */
     fun bootstrap() {
+        _bootstrapStatus.value = EngineBootstrapStatus(done = false)
         scope.launch {
-            val current = runCatching { withContext(Dispatchers.IO) { controller.status() } }.getOrNull()
-            if (current == null) {
-                _status.value = EngineStatus(phase = "error", error = "构建缺资源：安装包内没有 runtime/manifest.json")
-                return@launch
+            var firstRun = false
+            try {
+                val current = runCatching { withContext(Dispatchers.IO) { controller.status() } }.getOrNull()
+                if (current == null) {
+                    _status.value = EngineStatus(phase = "error", error = "构建缺资源：安装包内没有可读取的 runtime/manifest.json")
+                    _bootstrapStatus.value = EngineBootstrapStatus(done = true, error = _status.value.error)
+                    return@launch
+                }
+                publish(current)
+                if (_status.value.bundledVersion == null) {
+                    _bootstrapStatus.value = EngineBootstrapStatus(done = true, error = "构建缺资源：安装包内没有 runtime 资源")
+                    return@launch
+                }
+                firstRun = _status.value.phase == "notInstalled" || _status.value.installedVersion == null
+                if (firstRun) {
+                    val installed = install()
+                    if (installed.isFailure) {
+                        val reason = installed.exceptionOrNull()?.message ?: "运行环境安装失败"
+                        _status.value = _status.value.copy(phase = "error", error = reason)
+                        _bootstrapStatus.value = EngineBootstrapStatus(done = true, error = reason, firstRun = true)
+                        return@launch
+                    }
+                }
+                val refreshed = runCatching { withContext(Dispatchers.IO) { controller.status() } }.getOrNull()
+                if (refreshed != null) publish(refreshed)
+                if (_status.value.phase == "installed") start()
+                _bootstrapStatus.value = EngineBootstrapStatus(done = true, error = null, firstRun = firstRun)
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                val reason = error.message ?: "运行时启动失败"
+                _status.value = _status.value.copy(phase = "error", error = reason)
+                _bootstrapStatus.value = EngineBootstrapStatus(done = true, error = reason, firstRun = firstRun)
             }
-            publish(current)
-            if (_status.value.bundledVersion == null) return@launch
-            if (_status.value.phase == "notInstalled" || _status.value.installedVersion == null) {
-                if (install().isFailure) return@launch
-            }
-            val refreshed = runCatching { withContext(Dispatchers.IO) { controller.status() } }.getOrNull()
-            if (refreshed != null) publish(refreshed)
-            if (_status.value.phase == "installed") start()
         }
     }
 

@@ -1,11 +1,9 @@
 package com.deskone.ui.chat
 
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,10 +31,12 @@ import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -44,15 +44,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.deskone.core.model.FileDiff
 import com.deskone.core.model.GateStatus
 import com.deskone.core.model.SafetyGateState
 import com.deskone.core.model.ToolCallState
@@ -128,6 +124,29 @@ private fun toolTargetPath(tool: ToolCallState): String? = tool.targetPath ?: ru
     args?.optString("file_path")?.takeIf { it.isNotBlank() } ?: args?.optString("path")?.takeIf { it.isNotBlank() }
 }
 
+/**
+ * 运行中的工具按真实开始时间实时计时；其它状态直接给出记录耗时（旧记录为 0）。
+ * 供工具行与子 Agent 行共用，避免两处各写一套计时循环。
+ */
+@Composable
+internal fun rememberToolLiveDuration(tool: ToolCallState): Long {
+    val ticking = tool.status == ToolCallStatus.RUNNING && tool.startedAtMs > 0L
+    val live by produceState(
+        initialValue = if (ticking) (System.currentTimeMillis() - tool.startedAtMs).coerceAtLeast(0L) else tool.durationMs,
+        tool.id, ticking, tool.startedAtMs, tool.durationMs,
+    ) {
+        if (ticking) {
+            while (true) {
+                value = (System.currentTimeMillis() - tool.startedAtMs).coerceAtLeast(0L)
+                delay(500)
+            }
+        } else {
+            value = tool.durationMs
+        }
+    }
+    return live
+}
+
 /** 连续工具形成一组；只在组内展示相邻调用，不跨正文或思考阶段合并。 */
 @Composable
 fun ToolGroupRow(
@@ -142,14 +161,29 @@ fun ToolGroupRow(
     if (tools.isEmpty()) return
     if (tools.size > 1 && tools.any { it.name == "subagent" }) {
         tools.forEachIndexed { index, tool ->
-            ToolRow(tool, gate?.takeIf { it.toolCallId == tool.id || (index == 0 && it.toolCallId.isBlank()) },
-                projectName, onOpenFile, onApprove, onDeny)
+            ToolRow(
+                tool = tool,
+                gate = gate?.takeIf { it.toolCallId == tool.id || (index == 0 && it.toolCallId.isBlank()) },
+                projectName = projectName,
+                onOpenFile = onOpenFile,
+                onApprove = onApprove,
+                onDeny = onDeny,
+                indented = false,
+            )
         }
         return
     }
     if (tools.size == 1) {
         val tool = tools.first()
-        ToolRow(tool, gate?.takeIf { it.toolCallId == tool.id || it.toolCallId.isBlank() }, projectName, onOpenFile, onApprove, onDeny)
+        ToolRow(
+            tool = tool,
+            gate = gate?.takeIf { it.toolCallId == tool.id || it.toolCallId.isBlank() },
+            projectName = projectName,
+            onOpenFile = onOpenFile,
+            onApprove = onApprove,
+            onDeny = onDeny,
+            indented = false,
+        )
         return
     }
     val palette = LocalDeskPalette.current
@@ -159,28 +193,35 @@ fun ToolGroupRow(
     val expanded = userExpanded ?: (gate != null || failed)
     val totalMs = tools.sumOf { it.durationMs }
     Column(Modifier.fillMaxWidth()) {
-        ActivityLine(
-            icon = if (running) null else Icons.Rounded.DoneAll,
-            label = summarizeToolGroup(tools),
-            detail = null,
-            expanded = expanded,
-            onClick = { userExpanded = !expanded },
-            running = running,
-            trailing = {
-                if (!running && totalMs >= 1000L) Text(formatToolDuration(totalMs), color = palette.textMuted, fontSize = DeskType.caption)
+        ProcessHeaderRow(
+            title = summarizeToolGroup(tools),
+            leading = {
+                if (running) {
+                    CircularProgressIndicator(color = palette.accent, strokeWidth = 1.5.dp, modifier = Modifier.size(13.dp))
+                } else {
+                    Icon(Icons.Rounded.DoneAll, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(ProcessMetrics.IconSize))
+                }
             },
+            duration = if (!running && totalMs >= 1000L) formatToolDuration(totalMs) else null,
+            expanded = expanded,
+            onToggle = { userExpanded = !expanded },
+            highlighted = running,
+            expandDescription = "展开本组工具调用",
+            collapseDescription = "收起本组工具调用",
         )
         SpringReveal(visible = expanded) {
-            ThreadBlock {
-                Column(Modifier.fillMaxWidth()) {
-                    tools.forEach { tool ->
+            // 子行只缩进左侧内容；容器只画父级引导线，不整体内缩，右侧箭头才能继续对齐。
+            ThreadChildren {
+                tools.forEach { tool ->
+                    key(tool.id) {
                         ToolRow(
-                            tool,
-                            gate?.takeIf { it.toolCallId == tool.id || it.toolCallId.isBlank() },
-                            projectName,
-                            onOpenFile,
-                            onApprove,
-                            onDeny,
+                            tool = tool,
+                            gate = gate?.takeIf { it.toolCallId == tool.id || it.toolCallId.isBlank() },
+                            projectName = projectName,
+                            onOpenFile = onOpenFile,
+                            onApprove = onApprove,
+                            onDeny = onDeny,
+                            indented = true,
                         )
                     }
                 }
@@ -197,12 +238,15 @@ private fun ToolRow(
     onOpenFile: ((String) -> Unit)?,
     onApprove: (String) -> Unit,
     onDeny: (String) -> Unit,
+    indented: Boolean,
 ) {
     val palette = LocalDeskPalette.current
     if (tool.name == "subagent") {
-        DelegateCard(tool) { ToolTrailing(tool) }
+        DelegateCard(tool, indented = indented)
         if (gate != null && gate.status == GateStatus.PENDING) {
-            SafetyGateCard(gate, onApprove = { onApprove(gate.id) }, onDeny = { onDeny(gate.id) })
+            Box(Modifier.fillMaxWidth().padding(start = processDetailIndent(indented), top = 2.dp, bottom = 6.dp)) {
+                SafetyGateCard(gate, onApprove = { onApprove(gate.id) }, onDeny = { onDeny(gate.id) })
+            }
         }
         return
     }
@@ -222,20 +266,35 @@ private fun ToolRow(
         tool.summary.isNotBlank() -> tool.summary
         else -> null
     }
+    val liveMs = rememberToolLiveDuration(tool)
+    val visibleDiff = tool.diff?.takeIf { !it.isBinary && tool.status == ToolCallStatus.SUCCESS }
     Column(Modifier.fillMaxWidth()) {
-        ActivityLine(
-            icon = toolIcon(kind),
-            label = if (presentation.verb.isNotBlank() && presentation.verb != "other") presentation.verb else toolLabel(kind),
-            detail = headerDetail,
-            detailMono = targetPath != null || kind == ToolKind.SHELL,
-            expanded = if (hasDetail) expanded else null,
-            onClick = if (hasDetail) ({ userExpanded = !expanded }) else null,
-            detailClick = targetPath?.takeIf { onOpenFile != null }?.let { path -> { onOpenFile?.invoke(path) } },
-            running = running,
-            trailing = { ToolTrailing(tool) },
+        ProcessHeaderRow(
+            title = if (presentation.verb.isNotBlank() && presentation.verb != "other") presentation.verb else toolLabel(kind),
+            leading = {
+                if (running) {
+                    CircularProgressIndicator(color = palette.accent, strokeWidth = 1.5.dp, modifier = Modifier.size(13.dp))
+                } else {
+                    Icon(toolIcon(kind), contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(ProcessMetrics.IconSize))
+                }
+            },
+            indented = indented,
+            summary = headerDetail,
+            summaryMono = targetPath != null || kind == ToolKind.SHELL,
+            onSummaryClick = targetPath?.takeIf { onOpenFile != null }?.let { path -> { onOpenFile?.invoke(path) } },
+            status = toolStatusLabel(tool.status),
+            duration = toolDurationText(tool.status, tool.durationMs, liveMs),
+            diffAdded = visibleDiff?.added,
+            diffDeleted = visibleDiff?.deleted,
+            expandable = hasDetail,
+            expanded = expanded,
+            onToggle = if (hasDetail) ({ userExpanded = !expanded }) else null,
+            highlighted = running,
+            expandDescription = "展开工具详情",
+            collapseDescription = "收起工具详情",
         )
         SpringReveal(visible = expanded && hasDetail) {
-            ThreadBlock {
+            ThreadBlock(indented = indented) {
                 ToolWell(
                     tool = tool,
                     kind = kind,
@@ -247,46 +306,15 @@ private fun ToolRow(
             }
         }
         if (gate != null && gate.status == GateStatus.PENDING) {
-            Box(Modifier.padding(start = ThreadIndent, top = 2.dp, bottom = 6.dp)) {
+            Box(Modifier.fillMaxWidth().padding(start = processDetailIndent(indented), top = 2.dp, bottom = 6.dp)) {
                 SafetyGateCard(gate, onApprove = { onApprove(gate.id) }, onDeny = { onDeny(gate.id) })
             }
         }
     }
 }
 
-@Composable
-private fun ToolTrailing(tool: ToolCallState) {
-    val palette = LocalDeskPalette.current
-    when (tool.status) {
-        ToolCallStatus.WAITING_APPROVAL -> Text("等待确认", color = palette.approval, fontSize = DeskType.caption)
-        ToolCallStatus.DENIED -> Text("已拒绝", color = palette.textMuted, fontSize = DeskType.caption)
-        ToolCallStatus.FAILED -> Text("失败", color = palette.danger, fontSize = DeskType.caption)
-        ToolCallStatus.INTERRUPTED -> Text("已中断", color = palette.textMuted, fontSize = DeskType.caption)
-        ToolCallStatus.RUNNING -> {
-            val liveMs by produceState(initialValue = if (tool.startedAtMs > 0L) (System.currentTimeMillis() - tool.startedAtMs).coerceAtLeast(0L) else 0L, tool.id, tool.startedAtMs) {
-                if (tool.startedAtMs > 0L) {
-                    while (true) {
-                        value = (System.currentTimeMillis() - tool.startedAtMs).coerceAtLeast(0L)
-                        delay(500)
-                    }
-                }
-            }
-            if (liveMs > 0L) Text(formatToolDuration(liveMs), color = palette.textMuted, fontSize = DeskType.caption)
-        }
-        ToolCallStatus.SUCCESS -> Row(verticalAlignment = Alignment.CenterVertically) {
-            tool.diff?.takeIf { !it.isBinary }?.let { diff ->
-                Text("+${diff.added}", color = palette.cdp, fontSize = DeskType.caption, fontFamily = MonoFamily)
-                Spacer(Modifier.width(4.dp))
-                Text("−${diff.deleted}", color = palette.danger, fontSize = DeskType.caption, fontFamily = MonoFamily)
-                Spacer(Modifier.width(8.dp))
-            }
-            if (tool.durationMs >= 1000L) Text(formatToolDuration(tool.durationMs), color = palette.textMuted, fontSize = DeskType.caption)
-        }
-    }
-}
-
 /** 收起态命令行摘要：去掉常见 cd 前缀与 heredoc 尾巴，只保留一眼可读的命令主体。 */
-private fun compactCommandSummary(raw: String): String {
+internal fun compactCommandSummary(raw: String): String {
     val firstLine = raw.lineSequence().map { it.trim() }.firstOrNull { it.isNotBlank() }.orEmpty()
     val stripped = firstLine.replace(Regex("""^cd\s+\S+\s*&&\s*"""), "")
     val withoutHeredoc = stripped.substringBefore("<<").trim()
@@ -396,6 +424,7 @@ private fun WellAction(text: String, onClick: () -> Unit) {
     )
 }
 
+/** 工具组汇总标题：只统计数量，不展示具体参数；顺序固定为命令、文件、读取、搜索、其它。 */
 internal fun summarizeToolGroup(tools: List<ToolCallState>): String {
     val kinds = tools.map { toolKind(it.name) }
     val commands = kinds.count { it == ToolKind.SHELL }
@@ -405,7 +434,7 @@ internal fun summarizeToolGroup(tools: List<ToolCallState>): String {
     val searches = kinds.count { it == ToolKind.SEARCH || it == ToolKind.WEB }
     val others = tools.size - commands - tools.count { toolKind(it.name) in setOf(ToolKind.WRITE, ToolKind.EDIT, ToolKind.DELETE) } - reads - searches
     val parts = mutableListOf<String>()
-    if (commands > 0) parts += "执行了 $commands 条命令"
+    if (commands > 0) parts += "执行了 $commands 个命令"
     if (editedFiles > 0) parts += "修改了 $editedFiles 个文件"
     if (reads > 0) parts += "读取了 $reads 项内容"
     if (searches > 0) parts += "搜索了 $searches 次"

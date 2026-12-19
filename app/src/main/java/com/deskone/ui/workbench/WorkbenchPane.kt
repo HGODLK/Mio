@@ -22,21 +22,36 @@ fun WorkbenchPane(graph: AppGraph, modifier: Modifier = Modifier) {
     val shell by graph.shell.state.collectAsState()
     val tab = shell.activeTab
     Column(modifier.deskPanel()) {
-        Row(Modifier.height(36.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(tab.label, Modifier.weight(1f), color = LocalDeskPalette.current.textPrimary, fontSize = DeskType.detail)
-            DeskIconButton(Icons.Rounded.Close, "关闭窗口", { graph.shell.setWorkbench(false) })
+        if (tab == WorkbenchTab.TERMINAL) {
+            // 手机模式：终端自己渲染唯一标题行（⠿ 终端 · Bash · 工作区 ＋ ⋯ ×），外层不再画第二层标题栏。
+            ToolPane(graph, tab, onClose = { graph.shell.setWorkbench(false) })
+        } else {
+            Row(Modifier.height(36.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(tab.label, Modifier.weight(1f), color = LocalDeskPalette.current.textPrimary, fontSize = DeskType.detail)
+                DeskIconButton(Icons.Rounded.Close, "关闭窗口", { graph.shell.setWorkbench(false) })
+            }
+            ToolPane(graph, tab)
         }
-        ToolPane(graph, tab)
     }
 }
 
 @Composable
-internal fun ToolPane(graph: AppGraph, tab: WorkbenchTab) {
+internal fun ToolPane(
+    graph: AppGraph,
+    tab: WorkbenchTab,
+    drag: Modifier = Modifier,
+    onClose: (() -> Unit)? = null,
+) {
     when (tab) {
         WorkbenchTab.CODE -> CodeTabPane(graph, Modifier.fillMaxSize())
         WorkbenchTab.BROWSER -> BrowserTabPane(graph, Modifier.fillMaxSize())
         WorkbenchTab.OFFICE -> OfficeTabPane(graph, Modifier.fillMaxSize())
-        WorkbenchTab.TERMINAL -> TerminalDrawer(graph, persistent = true)
+        WorkbenchTab.TERMINAL -> TerminalDrawer(
+            graph = graph,
+            persistent = true,
+            dragModifier = drag,
+            onClose = onClose,
+        )
         WorkbenchTab.CHAT -> Unit
     }
 }

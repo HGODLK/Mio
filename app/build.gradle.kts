@@ -9,7 +9,10 @@ plugins {
 
 val deskOneHostFiles = tasks.register<Sync>("deskOneHostFiles") {
     from(rootProject.file("runtime/agent-host/lib/agents")) {
-        include("hub.js", "browser-mcp.mjs", "acp-env.js", "deskone-acp.mjs")
+        include(
+            "hub.js", "browser-mcp.mjs", "acp-env.js", "deskone-acp.mjs",
+            "channels.js", "api-keys.js", "commands.js", "gateway.js", "login.js",
+        )
     }
     into(layout.buildDirectory.dir("generated/deskoneHost"))
 }
@@ -97,6 +100,8 @@ dependencies {
     implementation("org.commonmark:commonmark-ext-gfm-strikethrough:0.24.0")
     implementation("org.commonmark:commonmark-ext-task-list-items:0.24.0")
     implementation("org.commonmark:commonmark-ext-autolink:0.24.0")
+    // Termux terminal-emulator / terminal-view 本地源码库（GPLv3），为真实交互式终端提供模拟器、渲染与输入法桥接。
+    implementation(project(":third_party:termux-terminal"))
 
     debugImplementation("androidx.compose.ui:ui-tooling:1.11.4")
     testImplementation("junit:junit:4.13.2")

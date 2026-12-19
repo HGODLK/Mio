@@ -55,8 +55,31 @@ class AppPreferences(context: Context) {
         set(value) = prefs.edit().putString(KEY_DSH_EFFORT, value).apply()
 
     var splitRatio: Float
-        get() = prefs.getFloat(KEY_SPLIT_RATIO, 0.44f).coerceIn(0.32f, 0.62f)
-        set(value) = prefs.edit().putFloat(KEY_SPLIT_RATIO, value.coerceIn(0.32f, 0.62f)).apply()
+        get() = prefs.getFloat(KEY_SPLIT_RATIO, 0.44f).coerceIn(SPLIT_RATIO_MIN, SPLIT_RATIO_MAX)
+        set(value) = prefs.edit().putFloat(KEY_SPLIT_RATIO, value.coerceIn(SPLIT_RATIO_MIN, SPLIT_RATIO_MAX)).apply()
+
+    /** 上下分栏比例：与左右比例同样支持 1/3、1/2、2/3 吸附与持久化。 */
+    var rowSplitRatio: Float
+        get() = prefs.getFloat(KEY_ROW_SPLIT_RATIO, 0.5f).coerceIn(SPLIT_RATIO_MIN, SPLIT_RATIO_MAX)
+        set(value) = prefs.edit().putFloat(KEY_ROW_SPLIT_RATIO, value.coerceIn(SPLIT_RATIO_MIN, SPLIT_RATIO_MAX)).apply()
+
+    /**
+     * 工作区展示状态（`workspace.<id>.collapsed`、`workspace.<id>.showAllThreads`）相关的全部键值。
+     * 由 WorkspacePresentationController 负责解析与写回，这里只做键值存取。
+     */
+    fun workspacePresentationEntries(): Map<String, Any?> =
+        prefs.all.filterKeys { it.startsWith(WORKSPACE_PRESENTATION_PREFIX) }
+
+    fun putWorkspaceBoolean(key: String, value: Boolean) {
+        prefs.edit().putBoolean(key, value).apply()
+    }
+
+    fun removeWorkspaceKeys(keys: Collection<String>) {
+        if (keys.isEmpty()) return
+        val editor = prefs.edit()
+        keys.forEach { editor.remove(it) }
+        editor.apply()
+    }
 
     /** 侧栏置顶的会话。 */
     var pinnedThreadIds: Set<String>
@@ -74,10 +97,14 @@ class AppPreferences(context: Context) {
         const val KEY_PROJECT_ID = "selected_project"
         const val KEY_THREAD_ID = "selected_thread"
         const val KEY_SPLIT_RATIO = "split_ratio"
+        const val KEY_ROW_SPLIT_RATIO = "row_split_ratio"
         const val KEY_DSH_MODEL = "dsh_model"
         const val KEY_DSH_EFFORT = "dsh_effort"
         const val KEY_COMMIT_MESSAGE = "commit_message"
         const val KEY_PINNED_THREADS = "pinned_threads"
+        const val SPLIT_RATIO_MIN = 0.2f
+        const val SPLIT_RATIO_MAX = 0.8f
+        const val WORKSPACE_PRESENTATION_PREFIX = "workspace."
     }
 }
 

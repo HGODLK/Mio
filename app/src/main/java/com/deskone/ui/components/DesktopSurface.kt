@@ -31,7 +31,8 @@ import com.deskone.theme.LocalDeskPalette
 
 @Composable
 internal fun Modifier.deskPanel(): Modifier {
-    val shape = RoundedCornerShape(18.dp)
+    // 工作台主窗口统一圆角 20dp；窗口间隙与拖手由 PaneGrid / PaneDivider 负责。
+    val shape = RoundedCornerShape(DeskGlassDefaults.WindowCornerRadius)
     val palette = LocalDeskPalette.current
     return clip(shape).background(palette.base).border(1.dp, palette.subtle, shape)
 }
@@ -78,7 +79,7 @@ internal fun HoverHint(source: MutableInteractionSource, label: String) {
     }
     if (shown) Popup(popupPositionProvider = HintPosition) {
         val palette = LocalDeskPalette.current
-        WindowGlass(shape = RoundedCornerShape(10.dp)) {
+        WindowGlass(shape = RoundedCornerShape(DeskGlassDefaults.MenuRowCornerRadius)) {
             Text(label, Modifier.padding(horizontal = 10.dp, vertical = 6.dp), color = palette.textPrimary, fontSize = DeskType.caption)
         }
     }

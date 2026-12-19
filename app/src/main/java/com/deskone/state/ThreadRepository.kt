@@ -45,6 +45,8 @@ class ThreadRepository(
     val pinnedIds: StateFlow<Set<String>> = _pinnedIds.asStateFlow()
 
     var onProjectChanged: (Project) -> Unit = {}
+    /** 草稿被替换、切后端或重置时回调，AgentChatController 用来释放对应的预备会话。 */
+    var onDraftInvalidated: ((ChatThread) -> Unit)? = null
     private var persistJob: Job? = null
     private val writeLock = kotlinx.coroutines.sync.Mutex()
 
@@ -87,6 +89,17 @@ class ThreadRepository(
 
     fun newInProject(projectId: String, backend: AgentBackend = prefs.agentBackend): ChatThread {
         requireNotNull(project(projectId))
+        val reusable = _threads.value.firstOrNull { it.projectId == projectId && it.isDraft }
+        if (reusable != null) {
+            if (reusable.backend != backend) {
+                onDraftInvalidated?.invoke(reusable)
+                updateThread(reusable.id, persistNow = false) {
+                    it.copy(backend = backend, prepared = false, remoteSessionId = null, modelSource = null, modelChannelId = null, modelChannelName = null)
+                }
+            }
+            selectThread(reusable.id)
+            return checkNotNull(thread(reusable.id))
+        }
         val created = createThread(projectId, backend)
         selectThread(created.id)
         return created
@@ -111,17 +124,18 @@ class ThreadRepository(
     }
 
     fun newThread(backend: AgentBackend = prefs.agentBackend): ChatThread {
-        val thread = createThread(_selectedProjectId.value, backend = backend)
-        selectThreadInternal(thread.id)
-        return thread
+        return newInProject(_selectedProjectId.value, backend)
     }
 
     /** 切换当前对话的 Agent：空对话直接改后端，已有内容的对话新开一条。 */
     fun switchBackend(threadId: String, backend: AgentBackend) {
         val thread = thread(threadId) ?: return
         if (thread.backend == backend) return
-        if (thread.remoteSessionId == null && thread.messages.isEmpty()) {
-            updateThread(threadId, persistNow = true) { it.copy(backend = backend) }
+        if (thread.isDraft) {
+            onDraftInvalidated?.invoke(thread)
+            updateThread(threadId, persistNow = false) {
+                it.copy(backend = backend, prepared = false, remoteSessionId = null, modelSource = null, modelChannelId = null, modelChannelName = null)
+            }
             return
         }
         newThread(backend)
@@ -143,6 +157,9 @@ class ThreadRepository(
                 updatedAt = session.lastActive ?: System.currentTimeMillis(),
                 backend = backend,
                 remoteSessionId = session.key,
+                modelSource = session.source?.source,
+                modelChannelId = session.source?.channelId,
+                modelChannelName = session.source?.channelName,
             )
         }
         if (added.isEmpty()) return
@@ -248,7 +265,9 @@ class ThreadRepository(
             updatedAt = now,
             backend = backend,
         )
+        val removed = _threads.value.filter { it.id.startsWith("draft-") && it.isDraft && it.projectId == projectId }
         _threads.update { list -> listOf(created) + list.filterNot { it.id.startsWith("draft-") && it.isDraft && it.projectId == projectId } }
+        removed.forEach { onDraftInvalidated?.invoke(it) }
         return created
     }
 

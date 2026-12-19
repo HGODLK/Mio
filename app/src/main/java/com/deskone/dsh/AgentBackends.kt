@@ -1,5 +1,6 @@
 package com.deskone.dsh
 
+import com.deskone.core.model.ModelSourceRef
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -135,6 +136,10 @@ data class AgentLiveSession(
     val startedAt: Long? = null,
     val lastActive: Long? = null,
     val clients: Int? = null,
+    /** 主机侧标记：客户端创建但尚未收到输入的预备会话。 */
+    val prepared: Boolean = false,
+    /** 主机会话固定绑定的模型来源；旧会话为 null。 */
+    val source: ModelSourceRef? = null,
 ) {
     val running: Boolean get() = status == "running" || status == "requires-action"
 
@@ -159,6 +164,8 @@ data class AgentLiveSession(
                 startedAt = json.optLong("startedAt", 0).takeIf { it > 0 },
                 lastActive = json.optLong("lastActive", 0).takeIf { it > 0 },
                 clients = if (json.has("clients") && !json.isNull("clients")) json.optInt("clients") else null,
+                prepared = json.optBoolean("prepared", false),
+                source = ModelSourceRef.fromJson(json.obj("source")),
             )
         }
     }
@@ -230,6 +237,7 @@ data class AgentSessionCapabilities(
     /** 主机按当前会话/模型声明的图片限制；null 表示该后端或模型不收图片。 */
     val images: AgentImageCapabilities? = null,
     val browserKey: String? = null,
+    val source: ModelSourceRef? = null,
 ) {
     val canSwitchModel: Boolean get() = models.isNotEmpty()
 
@@ -240,6 +248,7 @@ data class AgentSessionCapabilities(
             val effort = json.obj("effort")
             return AgentSessionCapabilities(
                 browserKey = json.str("browserKey"),
+                source = ModelSourceRef.fromJson(json.obj("source")),
                 permissions = json.optBoolean("permissions", false),
                 questions = json.optBoolean("questions", false),
                 model = models?.str("current"),
@@ -444,6 +453,9 @@ data class AgentModelChannel(
     val uses: List<String> = emptyList(),
     val transport: String = "gateway",
     val note: String = "",
+    /** 主机判断的协议兼容后端列表；为空时退回 uses/本地 bindings。 */
+    val fits: List<String> = emptyList(),
+    val hasKey: Boolean = true,
 ) {
     companion object {
         fun fromJson(json: JSONObject): AgentModelChannel {
@@ -469,6 +481,8 @@ data class AgentModelChannel(
                 uses = uses.distinct(),
                 transport = json.str("transport") ?: "gateway",
                 note = json.str("note").orEmpty(),
+                fits = json.strList("fits"),
+                hasKey = if (json.has("hasKey") && !json.isNull("hasKey")) json.optBoolean("hasKey", true) else !json.str("keyTail").isNullOrBlank(),
             )
         }
     }

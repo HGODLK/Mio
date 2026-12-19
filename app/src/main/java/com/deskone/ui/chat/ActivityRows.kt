@@ -17,14 +17,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.HelpOutline
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,134 +32,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.deskone.core.model.DiffLineType
 import com.deskone.core.model.GateStatus
 import com.deskone.core.model.QuestionGateState
 import com.deskone.core.model.SafetyGateState
-import com.deskone.core.model.FileDiff
 import com.deskone.theme.DeskRadius
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.theme.MonoFamily
 import com.deskone.ui.components.CompactDiffPreview
-import java.util.Locale
 
 /*
- * 对话过程记录的基础行：左侧 24dp 图标列、间隔 8dp、展开内容沿同一列画引导线。
- * 思考与工具各自拆在独立文件里，本文件只保留共用原语和审批/提问卡片。
+ * 对话过程记录的共用原语：用时行、审批/提问卡片与剪贴板工具。
+ * 过程行本体（思考、工具、汇总、子 Agent、图片查看）统一由 ProcessHeaderRow 排版并拆在各自文件里。
  */
-
-internal val LeadWidth = 24.dp
-internal val LeadGap = 8.dp
-internal val RowMinHeight = 32.dp
-internal val ThreadIndent = LeadWidth + LeadGap
-
-/** 一行过程记录：图标 · 动词 · 摘要 …… 右侧状态 ⌄ */
-@Composable
-internal fun ActivityLine(
-    icon: ImageVector?,
-    label: String,
-    detail: String?,
-    expanded: Boolean?,
-    onClick: (() -> Unit)?,
-    running: Boolean = false,
-    detailMono: Boolean = false,
-    detailClick: (() -> Unit)? = null,
-    trailing: (@Composable () -> Unit)? = null,
-) {
-    val palette = LocalDeskPalette.current
-    val activityTint by androidx.compose.animation.animateColorAsState(
-        if (running) palette.accentSoft else Color.Transparent,
-        com.deskone.motion.deskTween(220), label = "过程高亮",
-    )
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = RowMinHeight)
-            .clip(RoundedCornerShape(8.dp)).background(activityTint)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.width(LeadWidth), contentAlignment = Alignment.Center) {
-            if (running) {
-                CircularProgressIndicator(color = palette.accent, strokeWidth = 1.5.dp, modifier = Modifier.size(13.dp))
-            } else if (icon != null) {
-                Icon(icon, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(16.dp))
-            }
-        }
-        Spacer(Modifier.width(LeadGap))
-        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = label,
-                color = palette.textSecondary,
-                fontSize = DeskType.body,
-                lineHeight = 18.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (!detail.isNullOrBlank()) {
-                Text(" · ", color = palette.textMuted, fontSize = DeskType.detail)
-                Text(
-                    text = detail,
-                    color = if (detailClick != null) palette.textSecondary else palette.textMuted,
-                    fontSize = DeskType.detail,
-                    lineHeight = 18.sp,
-                    fontFamily = if (detailMono) MonoFamily else null,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false).then(
-                        if (detailClick != null) Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClick = detailClick) else Modifier,
-                    ),
-                )
-            }
-        }
-        if (trailing != null) {
-            Spacer(Modifier.width(8.dp))
-            trailing()
-        }
-        if (expanded != null) {
-            val angle = androidx.compose.animation.core.animateFloatAsState(
-                if (expanded) 180f else 0f, com.deskone.motion.deskTween(180), label = "过程展开",
-            )
-            Icon(
-                Icons.Rounded.ExpandMore,
-                contentDescription = if (expanded) "收起" else "展开",
-                tint = palette.textMuted,
-                modifier = Modifier
-                    .padding(start = 4.dp, end = 4.dp)
-                    .size(16.dp)
-                    .graphicsLayer { rotationZ = angle.value },
-            )
-        }
-    }
-}
-
-/** 展开内容：缩进到文字起点，左边在图标列中线画一道细线。 */
-@Composable
-internal fun ThreadBlock(content: @Composable () -> Unit) {
-    val palette = LocalDeskPalette.current
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .drawBehind {
-                val x = (LeadWidth / 2).toPx()
-                drawLine(palette.strong, Offset(x, 2.dp.toPx()), Offset(x, size.height - 2.dp.toPx()), strokeWidth = 1.dp.toPx())
-            }
-            .padding(start = ThreadIndent, top = 2.dp, bottom = 6.dp),
-    ) { content() }
-}
 
 /** 回复最上方的一行小字：用时 48 秒。 */
 @Composable
@@ -171,15 +59,17 @@ fun TurnDurationLine(durationMs: Long) {
     Text("用时 " + formatTurnDuration(durationMs), color = LocalDeskPalette.current.textMuted, fontSize = DeskType.caption)
 }
 
-/** 写入前的确认。等待时用审批色的浅底提醒，结束后只留一行结果。 */
+/** 写入前的确认。等待时用审批色的浅底提醒，结束后只留一行与过程头同规格的结果行。 */
 @Composable
 fun SafetyGateCard(gate: SafetyGateState, onApprove: () -> Unit, onDeny: () -> Unit) {
     val palette = LocalDeskPalette.current
     if (gate.status != GateStatus.PENDING) {
-        ActivityLine(
-            icon = Icons.Rounded.Shield,
-            label = if (gate.status == GateStatus.APPROVED) "已允许写入" else "已拒绝写入",
-            detail = gate.targetPath, detailMono = true, expanded = null, onClick = null,
+        ProcessHeaderRow(
+            title = if (gate.status == GateStatus.APPROVED) "已允许写入" else "已拒绝写入",
+            leading = { Icon(Icons.Rounded.Shield, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(ProcessMetrics.IconSize)) },
+            summary = gate.targetPath,
+            summaryMono = true,
+            expandable = false,
         )
         return
     }
@@ -206,10 +96,11 @@ fun SafetyGateCard(gate: SafetyGateState, onApprove: () -> Unit, onDeny: () -> U
 fun QuestionGateCard(gate: QuestionGateState, onAnswer: (List<String>, String?) -> Unit, onReject: () -> Unit) {
     val palette = LocalDeskPalette.current
     if (gate.status != GateStatus.PENDING) {
-        ActivityLine(
-            icon = Icons.Rounded.HelpOutline,
-            label = if (gate.status == GateStatus.APPROVED) "已回答" else "已拒绝回答",
-            detail = gate.question, expanded = null, onClick = null,
+        ProcessHeaderRow(
+            title = if (gate.status == GateStatus.APPROVED) "已回答" else "已拒绝回答",
+            leading = { Icon(Icons.Rounded.HelpOutline, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(ProcessMetrics.IconSize)) },
+            summary = gate.question,
+            expandable = false,
         )
         return
     }
@@ -255,17 +146,6 @@ private fun GateButton(text: String, background: Color, color: Color, onClick: (
         modifier = modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(12.dp)).background(background).clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { Text(text, color = color, fontSize = DeskType.body, fontWeight = FontWeight.SemiBold) }
-}
-
-internal fun formatToolDuration(ms: Long): String = when {
-    ms < 100L -> "不到 0.1 秒"
-    ms < 10_000L -> String.format(Locale.US, "%.1f 秒", ms / 1000f)
-    else -> formatTurnDuration(ms)
-}
-
-internal fun formatTurnDuration(ms: Long): String {
-    val seconds = (ms / 1000L).coerceAtLeast(1L)
-    return if (seconds < 60L) "$seconds 秒" else "${seconds / 60L} 分 ${seconds % 60L} 秒"
 }
 
 internal fun copyToClipboard(context: Context, text: String) {

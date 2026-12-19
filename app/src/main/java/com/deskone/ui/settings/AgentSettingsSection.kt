@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.sp
 import com.deskone.AppGraph
 import com.deskone.core.model.AgentBackend
 import com.deskone.dsh.AgentBackendInfo
+import com.deskone.state.ModelSourceCatalog
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.theme.MonoFamily
@@ -83,6 +84,13 @@ fun AgentSettingsSection(graph: AppGraph, onlyBackend: String? = null) {
                     }
                     if (busy.contains(info.id)) Text("处理中…", color = palette.textMuted, fontSize = DeskType.caption)
                 }
+            }
+        }
+        val backend = AgentBackend.entries.firstOrNull { it.wire == onlyBackend }
+        if (backend != null && ModelSourceCatalog.supportsSource(backend)) {
+            SettingsGroupTitle("模型来源", Modifier.padding(top = 12.dp))
+            SettingsCard {
+                SettingsCardBody { ModelSourceSection(graph, backend) }
             }
         }
         if (onlyBackend == AgentBackend.DSH.wire) {

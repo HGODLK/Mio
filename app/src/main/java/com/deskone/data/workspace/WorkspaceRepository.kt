@@ -9,6 +9,7 @@ import com.deskone.core.model.OfficeDocument
 import com.deskone.core.model.Project
 import com.deskone.core.model.WorkspaceStorageKind
 import com.deskone.core.model.WorkspaceFile
+import com.deskone.data.storage.DevicePathPolicy
 import com.deskone.engine.files.GuestFiles
 import org.json.JSONArray
 import org.json.JSONObject
@@ -18,7 +19,7 @@ import java.nio.file.LinkOption
 import java.security.MessageDigest
 import java.util.UUID
 
-/** 工作区文件系统入口；默认工作区直接映射 rootfs，外部 SAF 目录使用 rootfs 内真实工作副本。 */
+/** 工作区文件系统入口；默认工作区直接映射 rootfs，外部 SAF 目录与设备目录都使用 rootfs 内真实工作副本。 */
 class WorkspaceRepository(private val context: Context) {
     private val baseDir = File(context.filesDir, "workspaces")
     private val rootfs get() = GuestFiles.rootfs(context)
@@ -88,6 +89,39 @@ class WorkspaceRepository(private val context: Context) {
         root(project).mkdirs()
         persist(projects + project)
         return project
+    }
+
+    /**
+     * 新建设备目录工作区：源目录路径以 device:// 编码写入 sourceTreeUri，运行时仍只用 rootfs 内的真实工作副本。
+     * 是否允许绑定由调用方先完成设备存储授权校验；这里再次校验目录存在、位于共享存储且不是平台受限目录。
+     */
+    fun addDeviceWorkspace(displayName: String, devicePath: String): Project {
+        require(DevicePathPolicy.isAllowedStoragePath(devicePath)) { "只能绑定设备共享存储中的文件夹" }
+        val source = File(devicePath).canonicalFile
+        require(!DevicePathPolicy.isRestricted(devicePath) && !DevicePathPolicy.isRestricted(source.path)) {
+            "不能将 Android/data、Android/obb 等系统受限目录设为工作区"
+        }
+        require(source.isDirectory) { "所选设备文件夹不存在或无法访问" }
+        val id = "device-${UUID.randomUUID().toString().take(8)}"
+        val guestPath = "/root/workspaces/$id"
+        val project = Project(
+            id = id,
+            name = displayName.trim().ifBlank { DevicePathPolicy.displayName(source.path) },
+            relativePath = guestPath,
+            guestPath = guestPath,
+            storageKind = WorkspaceStorageKind.SAF_WORKING_COPY,
+            sourceTreeUri = DeviceWorkspaceSource.encode(source.path),
+            locationLabel = "设备文件夹 ${DevicePathPolicy.normalize(source.path)}",
+        )
+        check(root(project).mkdirs() || root(project).isDirectory) { "无法创建工作副本目录，请检查运行环境" }
+        persist(projects + project)
+        return project
+    }
+
+    /** 按设备源目录查找已绑定的工作区，避免同一目录重复创建工作副本。 */
+    fun findDeviceWorkspace(devicePath: String): Project? {
+        val target = DevicePathPolicy.normalize(runCatching { File(devicePath).canonicalPath }.getOrDefault(devicePath))
+        return projects.firstOrNull { DeviceWorkspaceSource.decode(it.sourceTreeUri) == target }
     }
 
     fun renameWorkspace(id: String, name: String): List<Project> {

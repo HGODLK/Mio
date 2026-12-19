@@ -11,6 +11,7 @@ import com.deskone.data.terminal.GuestPty
 import com.deskone.data.workspace.WorkspaceRepository
 import com.deskone.engine.EngineHost
 import com.deskone.state.AgentChatController
+import com.deskone.state.ModelSourceStore
 import com.deskone.state.OfficeController
 import com.deskone.state.ProviderController
 import com.deskone.state.SettingsController
@@ -19,6 +20,10 @@ import com.deskone.state.ThreadRepository
 import com.deskone.state.ToolchainController
 import com.deskone.state.WorkspaceController
 import com.deskone.state.WorkspaceManagerController
+import com.deskone.state.initialization.AgentInitializationController
+import com.deskone.state.initialization.ModelSwitchCoordinator
+import com.deskone.state.initialization.PreparedSessionManager
+import com.deskone.state.initialization.SharedPreferencesPreparedKeyStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -47,6 +52,7 @@ data class AppGraph(
     val toolchains: ToolchainController,
     val providers: ProviderController,
     val workspaceManager: WorkspaceManagerController,
+    val initialization: AgentInitializationController,
 )
 
 /** 应用级依赖容器。所有持久化与网络控制器在这里一次性接线，UI 不直接创建全局状态。 */
@@ -57,6 +63,7 @@ class AppContainer(private val app: Application) {
     private val workspaceRepository = WorkspaceRepository(app)
     private val cdpProxy = CdpLoopbackProxy()
     val browserController = BrowserController(cdpProxy)
+    val modelSources by lazy { ModelSourceStore(app) }
 
     private val _bootstrap = MutableStateFlow(BootstrapState())
     val bootstrap: StateFlow<BootstrapState> = _bootstrap.asStateFlow()
@@ -95,10 +102,32 @@ class AppContainer(private val app: Application) {
                 val terminalController = TerminalController(workspaceRepository, scope)
                 val engineHost = EngineHost(app, scope)
                 val settingsController = SettingsController(app, preferences, engineHost, scope)
-                val agentController = AgentChatController(scope, threadRepository, engineHost, com.deskone.state.SessionChoices(app), com.deskone.state.SentImages(app))
+                val agentController = AgentChatController(
+                    scope = scope,
+                    threads = threadRepository,
+                    engineHost = engineHost,
+                    choices = com.deskone.state.SessionChoices(app),
+                    sentImages = com.deskone.state.SentImages(app),
+                    modelSources = modelSources,
+                    preparedManager = PreparedSessionManager(SharedPreferencesPreparedKeyStore(app)),
+                    modelSwitch = ModelSwitchCoordinator(),
+                )
                 val toolchainController = ToolchainController(app, engineHost, scope)
                 val providerController = ProviderController(app, scope, agentController, engineHost, secrets)
                 val workspaceManager = WorkspaceManagerController(app, workspaceRepository, threadRepository, scope)
+                val initializationController = AgentInitializationController(
+                    scope = scope,
+                    engineHost = engineHost,
+                    agent = agentController,
+                    threads = threadRepository,
+                    settings = settingsController,
+                    providers = providerController,
+                    modelSources = modelSources,
+                    preferences = preferences,
+                )
+                threadRepository.onDraftInvalidated = { old ->
+                    scope.launch { agentController.releasePreparedFor(old.id) }
+                }
                 threadRepository.onProjectChanged = { project ->
                     workspaceController.setProject(project)
                     officeController.setProject(project)
@@ -134,11 +163,12 @@ class AppContainer(private val app: Application) {
                     toolchains = toolchainController,
                     providers = providerController,
                     workspaceManager = workspaceManager,
+                    initialization = initializationController,
                 )
                 _bootstrap.value = BootstrapState(ready = true)
                 agentController.initialize()
                 toolchainController.start()
-                engineHost.bootstrap()
+                initializationController.start()
             } catch (error: Exception) {
                 _bootstrap.value = BootstrapState(ready = false, error = "初始化失败：${error.message ?: "未知错误"}")
             }
@@ -146,8 +176,11 @@ class AppContainer(private val app: Application) {
     }
 
     fun retry() {
-        if (_bootstrap.value.error == null) return
-        started.set(false)
-        start()
+        if (_bootstrap.value.error != null) {
+            started.set(false)
+            start()
+        } else {
+            graph?.initialization?.retry()
+        }
     }
 }

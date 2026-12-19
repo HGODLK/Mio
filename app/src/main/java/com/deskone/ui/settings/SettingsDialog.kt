@@ -1,8 +1,16 @@
 package com.deskone.ui.settings
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -15,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,7 +40,6 @@ import androidx.compose.material.icons.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.animation.core.Animatable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -46,7 +54,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -54,18 +65,41 @@ import androidx.compose.ui.window.DialogProperties
 import com.deskone.AppGraph
 import com.deskone.BuildConfig
 import com.deskone.core.model.AgentBackend
+import com.deskone.motion.DeskPageHost
+import com.deskone.motion.SettingsMotion
+import com.deskone.motion.SettingsPageRef
+import com.deskone.motion.SettingsTransitions
+import com.deskone.motion.deskTween
 import com.deskone.state.SettingsSection
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.theme.MonoFamily
+import com.deskone.ui.components.DeskGlassDefaults
 import com.deskone.ui.components.DeskIconButton
+import com.deskone.ui.components.GlassTone
+import com.deskone.ui.components.WindowGlass
 import kotlinx.coroutines.launch
 import java.util.Locale
 
 private sealed interface SettingsDetail {
-    data class Agent(val backend: AgentBackend) : SettingsDetail
-    data object Runtime : SettingsDetail
-    data object Providers : SettingsDetail
+    /** 二级页的稳定标识，只用于页面切换动画的 key 比较。 */
+    val key: String
+
+    data class Agent(val backend: AgentBackend) : SettingsDetail {
+        override val key: String get() = "agent:${backend.wire}"
+    }
+
+    data object Runtime : SettingsDetail {
+        override val key: String = "runtime"
+    }
+
+    data object Providers : SettingsDetail {
+        override val key: String = "providers"
+    }
+}
+
+private data class SettingsPageKey(val section: SettingsSection, val detail: SettingsDetail?) {
+    fun toRef(): SettingsPageRef = SettingsPageRef(section.ordinal, detail?.key)
 }
 
 /** 设置仍是三分区（通用 / 模型与 Agent / 关于），宽屏左侧导航、窄屏顶部标签。 */
@@ -77,16 +111,26 @@ fun SettingsDialog(graph: AppGraph, onDismiss: () -> Unit) {
     val progress = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     var closing by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { progress.animateTo(1f, com.deskone.motion.deskTween(240)) }
+    // 每个主分类各自持有一个 ScrollState，切换分类或进出二级页后回来仍停在原位置。
+    val scrollMemory = remember { SettingsScrollMemory() }
+    LaunchedEffect(Unit) { progress.animateTo(1f, deskTween(240)) }
     fun requestClose() {
         if (closing) return
         closing = true
         scope.launch {
-            progress.animateTo(0f, com.deskone.motion.deskTween(160))
+            progress.animateTo(0f, deskTween(160))
             onDismiss()
         }
     }
     var detail by remember(section) { mutableStateOf<SettingsDetail?>(null) }
+    // 再次点击当前主分类（包括正停在它的二级页时）回到该主分类主页。
+    val onSelectSection: (SettingsSection) -> Unit = { selected ->
+        if (selected == section) {
+            if (detail != null) detail = null
+        } else {
+            graph.shell.openSettings(selected)
+        }
+    }
     LaunchedEffect(shell.detailRequest) {
         when (shell.detailRequest) {
             "runtime" -> { detail = SettingsDetail.Runtime; graph.shell.consumeDetailRequest() }
@@ -102,15 +146,18 @@ fun SettingsDialog(graph: AppGraph, onDismiss: () -> Unit) {
             Box(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.14f)).clickable(interactionSource = null, indication = null, onClick = { requestClose() }))
                 val p = progress.value.coerceIn(0f, 1f)
-                com.deskone.ui.components.WindowGlass(
+                WindowGlass(
                     modifier = Modifier.align(Alignment.Center).width(cardWidth).height(cardHeight).graphicsLayer {
                         alpha = p; scaleX = 0.975f + 0.025f * p; scaleY = scaleX
                     }.clickable { },
+                    // 设置主窗口圆角 24dp，采用设置页档位不透明度（浅 0.76 / 深 0.72）。
+                    shape = RoundedCornerShape(DeskGlassDefaults.SettingsCornerRadius),
+                    tone = GlassTone.Settings,
                 ) {
                     if (wide) {
                         Row(Modifier.fillMaxSize()) {
-                            SettingsNav(section, { graph.shell.openSettings(it) }, Modifier.width(220.dp).fillMaxHeight().background(palette.low))
-                            SettingsContent(graph, section, detail, { detail = it }, { requestClose() }, Modifier.weight(1f).fillMaxHeight())
+                            SettingsNav(section, onSelectSection, Modifier.width(220.dp).fillMaxHeight().background(palette.low))
+                            SettingsContent(graph, section, detail, { detail = it }, { requestClose() }, scrollMemory, Modifier.weight(1f).fillMaxHeight())
                         }
                     } else {
                         Column(Modifier.fillMaxSize()) {
@@ -119,9 +166,9 @@ fun SettingsDialog(graph: AppGraph, onDismiss: () -> Unit) {
                                 DeskIconButton(Icons.Rounded.Close, "关闭设置", { requestClose() })
                             }
                             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                SettingsSection.entries.forEach { item -> SettingsChoice(item.label, item == section, { graph.shell.openSettings(item) }) }
+                                SettingsSection.entries.forEach { item -> SettingsChoice(item.label, item == section, { onSelectSection(item) }) }
                             }
-                            SettingsContent(graph, section, detail, { detail = it }, null, Modifier.weight(1f).fillMaxWidth())
+                            SettingsContent(graph, section, detail, { detail = it }, null, scrollMemory, Modifier.weight(1f).fillMaxWidth())
                         }
                     }
                 }
@@ -131,56 +178,40 @@ fun SettingsDialog(graph: AppGraph, onDismiss: () -> Unit) {
     LoginDialog(graph)
 }
 
+private fun navIcon(item: SettingsSection) = when (item) {
+    SettingsSection.GENERAL -> Icons.Rounded.Tune
+    SettingsSection.MODELS -> Icons.Rounded.AutoAwesome
+    SettingsSection.ABOUT -> Icons.Rounded.Info
+}
+
+/**
+ * 左侧导航：底层只有一块圆角选中背景，按选中项 Y 滑动；上层是各导航项。
+ * 选中只有一个来源，不再给每一项单独做选中颜色动画，因此不会出现两个选中项同时高亮。
+ */
 @Composable
 private fun SettingsNav(section: SettingsSection, onSelect: (SettingsSection) -> Unit, modifier: Modifier) {
     val palette = LocalDeskPalette.current
+    val items = SettingsSection.entries
+    val selectedIndex = items.indexOf(section).coerceAtLeast(0)
+    val indicatorOffset by animateDpAsState(
+        targetValue = SettingsMotion.navIndicatorOffset(selectedIndex),
+        animationSpec = tween(SettingsMotion.NAV_INDICATOR_MILLIS, easing = SettingsMotion.Easing),
+        label = "设置导航选中块",
+    )
     Column(modifier.padding(horizontal = 12.dp, vertical = 20.dp)) {
         Text("设置", color = palette.textPrimary, fontSize = DeskType.display, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 12.dp, bottom = 18.dp))
-        SettingsSection.entries.forEach { item ->
-            val selected = item == section
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp).heightIn(min = 44.dp).clip(RoundedCornerShape(14.dp))
-                    .background(androidx.compose.animation.animateColorAsState(if (selected) palette.high else Color.Transparent, com.deskone.motion.deskTween(220)).value).clickable { onSelect(item) }.padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Icon(
-                    imageVector = when (item) { SettingsSection.GENERAL -> Icons.Rounded.Tune; SettingsSection.MODELS -> Icons.Rounded.AutoAwesome; SettingsSection.ABOUT -> Icons.Rounded.Info },
-                    contentDescription = null, tint = if (selected) palette.textPrimary else palette.textMuted, modifier = Modifier.size(18.dp),
-                )
-                Text(item.label, color = if (selected) palette.textPrimary else palette.textSecondary, fontSize = DeskType.body, fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal)
-            }
-        }
-    }
-}
-
-@Composable
-private fun SettingsContent(graph: AppGraph, section: SettingsSection, detail: SettingsDetail?, onDetail: (SettingsDetail?) -> Unit, onDismiss: (() -> Unit)?, modifier: Modifier) {
-    Box(modifier) { SettingsPages(graph, section, detail, onDetail, onDismiss) }
-}
-
-@Composable
-private fun SettingsPages(graph: AppGraph, section: SettingsSection, detail: SettingsDetail?, onDetail: (SettingsDetail?) -> Unit, onDismiss: (() -> Unit)?) {
-    val palette = LocalDeskPalette.current
-    com.deskone.motion.DeskPage(section to detail, { it.first.ordinal * 2 + if (it.second == null) 0 else 1 }) { (section, detail) ->
-        Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 12.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (detail != null) { DeskIconButton(Icons.Rounded.KeyboardArrowLeft, "返回", { onDetail(null) }); Spacer(Modifier.width(4.dp)) } else Spacer(Modifier.width(12.dp))
-                Text(
-                    text = when (detail) { null -> section.label; is SettingsDetail.Agent -> detail.backend.label; SettingsDetail.Runtime -> "运行引擎"; SettingsDetail.Providers -> "服务商" },
-                    color = palette.textPrimary, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f),
-                )
-                if (onDismiss != null) DeskIconButton(Icons.Rounded.Close, "关闭设置", onDismiss)
-            }
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                when (detail) {
-                    is SettingsDetail.Agent -> AgentSettingsSection(graph, onlyBackend = detail.backend.wire)
-                    SettingsDetail.Runtime -> RuntimeSettingsSection(graph)
-                    SettingsDetail.Providers -> ProviderSettingsSection(graph)
-                    null -> when (section) {
-                        SettingsSection.GENERAL -> GeneralSettingsSection(graph)
-                        SettingsSection.MODELS -> ModelsOverviewSection(graph, onDetail)
-                        SettingsSection.ABOUT -> AboutSettingsSection(onDiagnostics = { onDetail(SettingsDetail.Runtime) })
-                    }
+        Box(Modifier.fillMaxWidth()) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .offset { IntOffset(0, indicatorOffset.roundToPx()) }
+                    .height(SettingsMotion.NavItemHeight)
+                    .clip(RoundedCornerShape(SettingsMotion.NavIndicatorRadius))
+                    .background(palette.selected),
+            )
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(SettingsMotion.NavItemSpacing)) {
+                items.forEach { item ->
+                    SettingsNavItem(item, selected = item == section, onClick = { onSelect(item) })
                 }
             }
         }
@@ -188,8 +219,137 @@ private fun SettingsPages(graph: AppGraph, section: SettingsSection, detail: Set
 }
 
 @Composable
-private fun SettingsPage(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(4.dp), content = content)
+private fun SettingsNavItem(item: SettingsSection, selected: Boolean, onClick: () -> Unit) {
+    val palette = LocalDeskPalette.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val hovered by interactionSource.collectIsHoveredAsState()
+    // 已选中项不叠加悬停背景；悬停只是独立于选中状态的淡入淡出。
+    val hoverActive = hovered && !selected
+    val hoverAlpha = animateFloatAsState(
+        targetValue = if (hoverActive) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = if (hoverActive) SettingsMotion.NAV_HOVER_IN_MILLIS else SettingsMotion.NAV_HOVER_OUT_MILLIS,
+            easing = SettingsMotion.Easing,
+        ),
+        label = "设置导航悬停",
+    )
+    val labelColor by animateColorAsState(
+        targetValue = if (selected) palette.textPrimary else palette.textSecondary,
+        animationSpec = tween(SettingsMotion.NAV_COLOR_MILLIS, easing = SettingsMotion.Easing),
+        label = "设置导航文字",
+    )
+    val iconColor by animateColorAsState(
+        targetValue = if (selected) palette.textPrimary else palette.textMuted,
+        animationSpec = tween(SettingsMotion.NAV_COLOR_MILLIS, easing = SettingsMotion.Easing),
+        label = "设置导航图标",
+    )
+    val shape = RoundedCornerShape(SettingsMotion.NavIndicatorRadius)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(SettingsMotion.NavItemHeight)
+            .clip(shape)
+            // 自管 interactionSource 并关闭 indication：没有 Material 水波纹覆盖滑动选中块。
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Tab,
+                onClick = onClick,
+            )
+    ) {
+        // 悬停背景独立成层：已选中项根本不绘制；透明度走图层，淡入 110ms / 淡出 150ms。
+        if (!selected) {
+            Box(
+                Modifier.matchParentSize().graphicsLayer { alpha = hoverAlpha.value }.background(palette.hover, shape),
+            )
+        }
+        Row(
+            modifier = Modifier.align(Alignment.CenterStart).padding(horizontal = SettingsMotion.NavContentPadding),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(SettingsMotion.NavIconSpacing),
+        ) {
+            Icon(
+                imageVector = navIcon(item),
+                contentDescription = null,
+                tint = iconColor,
+                modifier = Modifier.size(SettingsMotion.NavIconSize),
+            )
+            Text(
+                text = item.label,
+                color = labelColor,
+                fontSize = SettingsMotion.NavLabelSize,
+                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsContent(
+    graph: AppGraph,
+    section: SettingsSection,
+    detail: SettingsDetail?,
+    onDetail: (SettingsDetail?) -> Unit,
+    onDismiss: (() -> Unit)?,
+    scrollMemory: SettingsScrollMemory,
+    modifier: Modifier,
+) {
+    val target = SettingsPageKey(section, detail)
+    DeskPageHost(
+        target = target,
+        modifier = modifier,
+        plan = { initial, next -> SettingsTransitions.plan(initial.toRef(), next.toRef()) },
+    ) { page ->
+        SettingsPageFrame(graph, page.section, page.detail, onDetail, onDismiss, scrollMemory)
+    }
+}
+
+private fun detailTitle(detail: SettingsDetail?): String? = when (detail) {
+    null -> null
+    is SettingsDetail.Agent -> detail.backend.label
+    SettingsDetail.Runtime -> "运行引擎"
+    SettingsDetail.Providers -> "服务商"
+}
+
+@Composable
+private fun SettingsPageFrame(
+    graph: AppGraph,
+    section: SettingsSection,
+    detail: SettingsDetail?,
+    onDetail: (SettingsDetail?) -> Unit,
+    onDismiss: (() -> Unit)?,
+    scrollMemory: SettingsScrollMemory,
+) {
+    val palette = LocalDeskPalette.current
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 12.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (detail != null) { DeskIconButton(Icons.Rounded.KeyboardArrowLeft, "返回", { onDetail(null) }); Spacer(Modifier.width(4.dp)) } else Spacer(Modifier.width(12.dp))
+            Text(
+                text = detailTitle(detail) ?: section.label,
+                color = palette.textPrimary, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f),
+            )
+            if (onDismiss != null) DeskIconButton(Icons.Rounded.Close, "关闭设置", onDismiss)
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            when (detail) {
+                is SettingsDetail.Agent -> AgentSettingsSection(graph, onlyBackend = detail.backend.wire)
+                SettingsDetail.Runtime -> RuntimeSettingsSection(graph)
+                SettingsDetail.Providers -> ProviderSettingsSection(graph)
+                null -> when (section) {
+                    SettingsSection.GENERAL -> GeneralSettingsSection(graph, scrollMemory.stateFor(section.ordinal))
+                    SettingsSection.MODELS -> ModelsOverviewSection(graph, onDetail, scrollMemory.stateFor(section.ordinal))
+                    SettingsSection.ABOUT -> AboutSettingsSection(onDiagnostics = { onDetail(SettingsDetail.Runtime) }, scrollState = scrollMemory.stateFor(section.ordinal))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsPage(scrollState: ScrollState, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(scrollState).padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(4.dp), content = content)
 }
 
 @Composable
@@ -203,9 +363,9 @@ private fun CheckMark(selected: Boolean) {
 private fun ChevronMark() { Icon(Icons.Rounded.KeyboardArrowRight, contentDescription = null, tint = LocalDeskPalette.current.textMuted, modifier = Modifier.size(18.dp)) }
 
 @Composable
-private fun GeneralSettingsSection(graph: AppGraph) {
+private fun GeneralSettingsSection(graph: AppGraph, scrollState: ScrollState) {
     val theme by graph.settings.themeLight.collectAsState()
-    SettingsPage {
+    SettingsPage(scrollState) {
         SettingsGroupTitle("外观")
         SettingsCard {
             listOf<Pair<String, Boolean?>>("跟随系统" to null, "深色" to false, "浅色" to true).forEachIndexed { index, (label, value) ->
@@ -217,8 +377,8 @@ private fun GeneralSettingsSection(graph: AppGraph) {
 }
 
 @Composable
-private fun ModelsOverviewSection(graph: AppGraph, onDetail: (SettingsDetail?) -> Unit) {
-    SettingsPage {
+private fun ModelsOverviewSection(graph: AppGraph, onDetail: (SettingsDetail?) -> Unit, scrollState: ScrollState) {
+    SettingsPage(scrollState) {
         SettingsGroupTitle("服务商", Modifier.padding(top = 12.dp))
         SettingsCard {
             SettingsRow(
@@ -241,7 +401,7 @@ private fun RuntimeSettingsSection(graph: AppGraph) {
     val memory by graph.settings.memoryStatus.collectAsState()
     val message by graph.settings.statusMessage.collectAsState()
     val logs = remember(status.phase, status.error, status.recentLogs) { graph.settings.recentLogs(200).ifEmpty { status.recentLogs } }
-    SettingsPage {
+    SettingsPage(rememberScrollState()) {
         SettingsGroupTitle("Agent 主机")
         SettingsCard {
             SettingsRow(
@@ -305,10 +465,10 @@ private fun RuntimeSettingsSection(graph: AppGraph) {
 }
 
 @Composable
-private fun AboutSettingsSection(onDiagnostics: () -> Unit) {
+private fun AboutSettingsSection(onDiagnostics: () -> Unit, scrollState: ScrollState) {
     val palette = LocalDeskPalette.current
     val uriHandler = LocalUriHandler.current
-    SettingsPage {
+    SettingsPage(scrollState) {
         SettingsGroupTitle("DeskOne")
         SettingsCard {
             SettingsRow(title = "版本", trailing = { Text(BuildConfig.VERSION_NAME, color = palette.textMuted, fontSize = DeskType.detail) })

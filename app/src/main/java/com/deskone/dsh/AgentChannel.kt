@@ -1,5 +1,6 @@
 package com.deskone.dsh
 
+import com.deskone.core.model.ModelSourceRef
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.TimeoutCancellationException
@@ -158,10 +159,10 @@ class AgentChannel(private val client: DshClient, private val scope: CoroutineSc
 
     // ── 后端与安装 ───────────────────────────────────────────────────────────
 
-    suspend fun list(lang: String = "zh", refresh: Boolean = false, only: List<String>? = null): AgentBackendsSnapshot {
+    suspend fun list(lang: String = "zh", refresh: Boolean = false, only: List<String>? = null, timeoutMs: Long = 90_000L): AgentBackendsSnapshot {
         val args = JSONObject().put("lang", lang).put("refresh", refresh)
         if (only != null) args.put("only", JSONArray(only))
-        return AgentBackendsSnapshot.fromJson(request("list", args) ?: JSONObject())
+        return AgentBackendsSnapshot.fromJson(request("list", args, timeoutMs) ?: JSONObject())
     }
 
     suspend fun install(backend: String): AgentInstallResult =
@@ -200,20 +201,39 @@ class AgentChannel(private val client: DshClient, private val scope: CoroutineSc
     // ── 会话 ─────────────────────────────────────────────────────────────────
 
     /** 新建一个外部 Agent 会话并拿回它的日志。 */
-    suspend fun create(backend: String, cwd: String?, lang: String = "zh", mode: String? = null): AgentAttachment {
+    suspend fun create(
+        backend: String,
+        cwd: String?,
+        lang: String = "zh",
+        mode: String? = null,
+        source: ModelSourceRef? = null,
+        prepared: Boolean = false,
+        timeoutMs: Long = 90_000L,
+    ): AgentAttachment {
         val target = JSONObject().put("kind", "create")
         if (!cwd.isNullOrEmpty()) target.put("cwd", cwd)
         val args = JSONObject().put("backend", backend).put("target", target).put("lang", lang)
         if (!mode.isNullOrEmpty()) args.put("mode", mode)
-        return AgentAttachment.fromJson(request("open", args, 90_000L) ?: JSONObject())
+        if (source != null) args.put("source", source.toJson())
+        if (prepared) args.put("prepared", true)
+        return AgentAttachment.fromJson(request("open", args, timeoutMs) ?: JSONObject())
     }
 
-    suspend fun resume(backend: String, sessionId: String, cwd: String? = null, lang: String = "zh", mode: String? = null): AgentAttachment {
+    suspend fun resume(
+        backend: String,
+        sessionId: String,
+        cwd: String? = null,
+        lang: String = "zh",
+        mode: String? = null,
+        source: ModelSourceRef? = null,
+        timeoutMs: Long = 90_000L,
+    ): AgentAttachment {
         val target = JSONObject().put("kind", "resume").put("sessionId", sessionId)
         if (!cwd.isNullOrEmpty()) target.put("cwd", cwd)
         val args = JSONObject().put("backend", backend).put("target", target).put("lang", lang)
         if (!mode.isNullOrEmpty()) args.put("mode", mode)
-        return AgentAttachment.fromJson(request("open", args, 90_000L) ?: JSONObject())
+        if (source != null) args.put("source", source.toJson())
+        return AgentAttachment.fromJson(request("open", args, timeoutMs) ?: JSONObject())
     }
 
     suspend fun attach(key: String): AgentAttachment =
@@ -226,6 +246,10 @@ class AgentChannel(private val client: DshClient, private val scope: CoroutineSc
     suspend fun close(key: String) {
         request("close", JSONObject().put("key", key))
     }
+
+    /** 只回收主机确认仍未使用的预备会话；正式会话由主机拒绝。 */
+    suspend fun discardPrepared(key: String): Boolean =
+        request("prepared-discard", JSONObject().put("key", key), 30_000L)?.optBoolean("discarded", false) == true
 
     suspend fun closeAll(backend: String? = null): Int {
         val args = JSONObject()

@@ -1,24 +1,27 @@
 package com.deskone.state
 
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import com.deskone.core.model.AgentBackend
+import com.deskone.core.model.ChatHistoryMerge
 import com.deskone.core.model.ChatMessage
 import com.deskone.core.model.ChatThread
-import com.deskone.core.model.ChatHistoryMerge
-import com.deskone.core.model.ThreadTitle
 import com.deskone.core.model.MessageRole
+import com.deskone.core.model.ModelSource
+import com.deskone.core.model.ModelSourceRef
+import com.deskone.core.model.ModelLabels
+import com.deskone.core.model.NativeModelRouting
 import com.deskone.core.model.SendState
-import com.deskone.dsh.AgentAttachment
+import com.deskone.core.model.ThreadTitle
 import com.deskone.dsh.AgentApiKeys
+import com.deskone.dsh.AgentAttachment
 import com.deskone.dsh.AgentBackendAuthView
 import com.deskone.dsh.AgentBackendsSnapshot
 import com.deskone.dsh.AgentChannel
 import com.deskone.dsh.AgentChannelPush
 import com.deskone.dsh.AgentChannelTestResult
-import com.deskone.dsh.AgentInstallProgress
 import com.deskone.dsh.AgentInputImage
+import com.deskone.dsh.AgentInstallProgress
 import com.deskone.dsh.AgentModelChannels
+import com.deskone.dsh.AgentOption
 import com.deskone.dsh.AgentQuestionAnswer
 import com.deskone.dsh.AgentSessionCapabilities
 import com.deskone.dsh.AgentTranscript
@@ -26,14 +29,25 @@ import com.deskone.dsh.AgentTurnTarget
 import com.deskone.dsh.DshClient
 import com.deskone.dsh.DshRemoteException
 import com.deskone.engine.EngineHost
+import com.deskone.state.initialization.InitializationTimeouts
+import com.deskone.state.initialization.ModelSwitchCoordinator
+import com.deskone.state.initialization.PreparedSession
+import com.deskone.state.initialization.PreparedSessionManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -41,6 +55,8 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * agent-host 的统一会话与设置控制器：对话只走这一条通道，不再有 DSH 引擎会话。
  * 会话属于 Host：断线只重新 attach；输入结果未知时保持“未知”，绝不自动重发。
+ * 冷启动的真实初始化由 AgentInitializationController 驱动；新建草稿的预备会话由
+ * PreparedSessionManager 管理，模型切换的序号/互斥/回滚由 ModelSwitchCoordinator 管理。
  */
 class AgentChatController internal constructor(
     private val scope: CoroutineScope,
@@ -48,13 +64,30 @@ class AgentChatController internal constructor(
     private val engineHost: EngineHost,
     private val choices: SessionChoices,
     private val sentImages: SentImages,
+    val modelSources: ModelSourceStore,
+    val preparedManager: PreparedSessionManager,
+    val modelSwitch: ModelSwitchCoordinator,
 ) {
-    private class Runtime(val key: String, val backendId: String) {
+    enum class HostPhase { DISCONNECTED, CONNECTING, CONNECTED, FAILED }
+    data class HostState(val phase: HostPhase = HostPhase.DISCONNECTED, val error: String? = null)
+
+    private val _hostState = MutableStateFlow(HostState())
+    val hostState: StateFlow<HostState> = _hostState.asStateFlow()
+
+    private val _preparingThreads = MutableStateFlow<Set<String>>(emptySet())
+    val preparingThreads: StateFlow<Set<String>> = _preparingThreads.asStateFlow()
+
+    @Volatile private var initializationReady = false
+
+    private class Runtime(val key: String, val backendId: String, val source: ModelSourceRef?) {
         var capabilities = AgentSessionCapabilities()
         var turn: AgentTurnTarget? = null
         var lastClientMessageId: String? = null
         var lastOutcome: String? = null
         var closedReason: String? = null
+        var prepared: Boolean = false
+        /** 最近一次后端确认的请求模型 ID（Claude 渠道可能是槽位）。 */
+        var confirmedRequestModel: String? = null
     }
 
     private val _activeThreadId = MutableStateFlow<String?>(null)
@@ -91,6 +124,9 @@ class AgentChatController internal constructor(
     private val _threadCapabilities = MutableStateFlow<Map<String, AgentSessionCapabilities>>(emptyMap())
     val threadCapabilities: StateFlow<Map<String, AgentSessionCapabilities>> = _threadCapabilities.asStateFlow()
 
+    private val _sourceModels = MutableStateFlow<Map<String, List<AgentOption>>>(emptyMap())
+    val sourceModels: StateFlow<Map<String, List<AgentOption>>> = _sourceModels.asStateFlow()
+
     private var channel: AgentChannel? = null
     private var channelJob: Job? = null
     private var loginPollJob: Job? = null
@@ -99,12 +135,15 @@ class AgentChatController internal constructor(
     private var started = false
     private val transcripts = ConcurrentHashMap<String, AgentTranscript>()
     private val opening = Mutex()
+    private val prepareMutex = Mutex()
+    private val probeMutex = Mutex()
     private val runtimes = ConcurrentHashMap<String, Runtime>()
     private val keyToThread = ConcurrentHashMap<String, String>()
     /** 工具结束或回合变化后通知工作区、Office 与 Git 同步；主线程之外由消费者自行调度。 */
     var onWorkspaceChanged: ((String) -> Unit)? = null
     var reportAction: (String) -> Unit = {}
     private val pendingReplies = mutableSetOf<Pair<String, String>>()
+    internal var modelProfiles: () -> List<ProviderRecord> = { emptyList() }
 
     fun initialize() {
         if (started) return
@@ -114,9 +153,46 @@ class AgentChatController internal constructor(
                 if (status.ready) bindClient(status.baseUrl, status.token) else unbindClient()
             }
         }
+        // 初始化完成后，新建/切换草稿自动准备真实会话；切工作区、后端或来源时旧预备会话按所属关系释放。
+        scope.launch {
+            combine(threads.selectedThreadId, threads.threads, _hostState) { id, list, host ->
+                Triple(id, list.firstOrNull { it.id == id }, host)
+            }.collect { (id, thread, host) ->
+                if (!initializationReady || host.phase != HostPhase.CONNECTED || thread == null || !thread.isDraft) return@collect
+                if (modelSwitch.isSwitching(id) || id in _preparingThreads.value) return@collect
+                val desired = sourceForThread(thread)
+                val existing = preparedManager.currentFor(id)
+                if (existing?.remoteKey != null && existing.source == desired && runtimes.containsKey(id)) return@collect
+                scope.launch {
+                    runCatching { prepareDraftSession(id, desired) }
+                        .onFailure { _notice.value = "会话选项暂不可用：${it.message ?: "未知错误"}" }
+                }
+            }
+        }
     }
 
-    private suspend fun bindClient(baseUrl: String?, token: String?) {
+    /** 冷启动就绪后开启草稿自动准备；初始化阶段由 AgentInitializationController 显式驱动。 */
+    internal fun setInitializationReady(ready: Boolean) {
+        initializationReady = ready
+        if (ready) scope.launch {
+            val id = threads.selectedThreadId.value
+            val thread = threads.thread(id) ?: return@launch
+            if (thread.isDraft && !preparedManager.hasRemote(id)) {
+                val existing = preparedManager.snapshot()
+                if (existing != null && existing.threadId != id) releasePrepared(existing)
+                runCatching { prepareDraftSession(id, sourceForThread(thread)) }
+                    .onFailure { _notice.value = "会话选项暂不可用：${it.message ?: "未知错误"}" }
+            }
+        }
+    }
+
+    private val _snapshotReady = MutableStateFlow(false)
+    val snapshotReady: StateFlow<Boolean> = _snapshotReady.asStateFlow()
+
+    private val _officialAuth = MutableStateFlow<Map<String, AgentBackendAuthView>>(emptyMap())
+    val officialAuth: StateFlow<Map<String, AgentBackendAuthView>> = _officialAuth.asStateFlow()
+
+    private fun bindClient(baseUrl: String?, token: String?) {
         if (baseUrl.isNullOrBlank() || token.isNullOrBlank()) { unbindClient(); return }
         if (channel != null && activeUrl == baseUrl && activeToken == token) return
         unbindClient()
@@ -124,21 +200,117 @@ class AgentChatController internal constructor(
         activeToken = token
         val opened = AgentChannel(DshClient.create(baseUrl, token, scope = scope), scope)
         channel = opened
+        _hostState.value = HostState(HostPhase.CONNECTED)
         channelJob = scope.launch { opened.pushes.collect { push -> onPush(push) } }
-        runCatching { opened.list() }.onSuccess { snapshot ->
-            _snapshot.value = snapshot
-            threads.mergeAgentSessions(snapshot.live)
-            // 恢复主机上仍在运行的会话，只订阅，不重发输入。
-            snapshot.live.filter { it.running || it.turn != null }.forEach { live ->
-                val thread = threads.threads.value.firstOrNull { it.remoteSessionId == live.key } ?: return@forEach
-                opening.withLock {
-                    if (channel !== opened || runtimes.containsKey(thread.id)) return@withLock
-                    runCatching { opened.attach(live.key) }.onSuccess { attachment ->
-                        if (channel === opened) register(thread, attachment)
-                    }.onFailure { _notice.value = "未能恢复运行中的会话：${thread.title}" }
+        scope.launch {
+            runCatching {
+                withTimeout(InitializationTimeouts.BACKEND_STATUS_MS) { opened.list(timeoutMs = InitializationTimeouts.BACKEND_STATUS_MS) }
+            }.onSuccess { snapshot ->
+                if (channel !== opened) return@onSuccess
+                _snapshot.value = snapshot
+                threads.mergeAgentSessions(mergeableLive(snapshot.live))
+                restoreSourceFields(snapshot.live)
+                cleanupStalePrepared(opened)
+                // 恢复主机上仍在运行的会话，只订阅，不重发输入；预备会话不在此列。
+                snapshot.live.filter { (it.running || it.turn != null) && !it.prepared && it.key !in preparedManager.excludedKeys() }.forEach { live ->
+                    val thread = threads.threads.value.firstOrNull { it.remoteSessionId == live.key } ?: return@forEach
+                    scope.launch {
+                        opening.withLock {
+                            if (channel !== opened || runtimes.containsKey(thread.id)) return@withLock
+                            runCatching { opened.attach(live.key) }.onSuccess { attachment ->
+                                if (channel === opened) register(thread, attachment, prepared = false)
+                            }.onFailure { _notice.value = "未能恢复运行中的会话：${thread.title}" }
+                        }
+                    }
+                }
+                _snapshotReady.value = true
+            }.onFailure { error ->
+                if (channel !== opened) return@onFailure
+                _hostState.value = HostState(HostPhase.FAILED, error.message ?: "读取 Agent 列表失败")
+                _snapshotReady.value = true
+                _notice.value = "读取 Agent 列表失败：${error.message ?: "未知错误"}"
+            }
+        }
+    }
+
+    /** 初始化阶段读取主机真实服务商/兼容能力；失败时保留上一份快照供设置页使用。 */
+    internal suspend fun loadChannels(timeoutMs: Long = 5_000L): Result<AgentModelChannels> {
+        val opened = channelOrNull() ?: return Result.failure(IllegalStateException(unavailableMessage()))
+        val result = withTimeoutOrNull(timeoutMs) { runCatching { opened.channels() } }
+            ?: return Result.failure(IllegalStateException("读取服务商列表超时"))
+        result.onSuccess { _channels.value = it }
+        return result
+    }
+
+    /** 官方登录状态来自 CLI 自身的 auth status，不受全局服务商绑定影响。 */
+    internal suspend fun officialAuthStatus(backend: String, timeoutMs: Long = 15_000L): AgentBackendAuthView? {
+        val opened = channelOrNull() ?: return null
+        val view = withTimeoutOrNull(timeoutMs) { runCatching { opened.authStatus(backend) }.getOrNull() } ?: return null
+        _officialAuth.update { current -> current + (backend to view) }
+        return view
+    }
+
+    /**
+     * 设置页读取某个来源真实可用的模型列表：开一个预备会话取 capabilities 后立即安全回收，
+     * 不改动任何对话线程，也不提交模型请求。结果按 后端+来源 缓存。
+     */
+    suspend fun probeSourceModels(backend: AgentBackend, source: ModelSourceRef?, timeoutMs: Long = 45_000L): Result<List<AgentOption>> {
+        if (backend == AgentBackend.NONE) return Result.failure(IllegalStateException("还没有选择 Agent 后端"))
+        val key = backend.wire + "/" + (source?.storageKey ?: "legacy")
+        _sourceModels.value[key]?.let { return Result.success(it) }
+        return probeMutex.withLock {
+            _sourceModels.value[key]?.let { return@withLock Result.success(it) }
+            probeSourceModelsLocked(backend, source, key, timeoutMs)
+        }
+    }
+
+    private suspend fun probeSourceModelsLocked(backend: AgentBackend, source: ModelSourceRef?, key: String, timeoutMs: Long): Result<List<AgentOption>> {
+        val opened = ensureChannel() ?: return Result.failure(IllegalStateException(unavailableMessage()))
+        return try {
+            if (backend == AgentBackend.DSH) runCatching { choices.exportProfiles(modelProfiles()) }
+            val attachment = withTimeout(timeoutMs) { opened.create(backend.wire, null, source = source, prepared = true, timeoutMs = timeoutMs) }
+            val remoteKey = attachment.session.key
+            try {
+                val caps = withTimeoutOrNull(InitializationTimeouts.CAPABILITIES_MS) { runCatching { opened.capabilities(remoteKey) }.getOrNull() } ?: attachment.capabilities
+                _sourceModels.update { it + (key to caps.models) }
+                Result.success(caps.models)
+            } finally {
+                withTimeoutOrNull(5_000L) { runCatching { opened.discardPrepared(remoteKey) } }
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            Result.failure(IllegalStateException(error.message ?: "无法读取账号可用模型"))
+        }
+    }
+
+    private fun mergeableLive(live: List<com.deskone.dsh.AgentLiveSession>): List<com.deskone.dsh.AgentLiveSession> {
+        val excluded = preparedManager.excludedKeys()
+        return live.filterNot { it.prepared || it.key in excluded }
+    }
+
+    /** 主机上的旧会话没有本地来源字段时，把主机报告的来源补回线程，避免刷新后被新设置覆盖。 */
+    private fun restoreSourceFields(live: List<com.deskone.dsh.AgentLiveSession>) {
+        for (session in live) {
+            val source = session.source ?: continue
+            val sourceEnum = ModelSource.fromWire(source.source.wire) ?: continue
+            threads.threads.value.firstOrNull { it.remoteSessionId == session.key }?.let { thread ->
+                if (thread.modelSource == null) {
+                    threads.updateThread(thread.id) {
+                        it.copy(modelSource = sourceEnum, modelChannelId = source.channelId, modelChannelName = source.channelName)
+                    }
                 }
             }
-        }.onFailure { _notice.value = "读取 Agent 列表失败：${it.message ?: "未知错误"}" }
+        }
+    }
+
+    private suspend fun cleanupStalePrepared(opened: AgentChannel) {
+        val activeKey = preparedManager.snapshot()?.remoteKey
+        for (key in preparedManager.staleKeys()) {
+            if (key == activeKey) continue
+            val responded = withTimeoutOrNull(5_000L) { runCatching { opened.discardPrepared(key) }.isSuccess } ?: false
+            if (responded) preparedManager.forgetKey(key)
+        }
     }
 
     private fun unbindClient() {
@@ -147,8 +319,11 @@ class AgentChatController internal constructor(
         channel = null
         activeUrl = null; activeToken = null
         runtimes.clear(); keyToThread.clear(); transcripts.clear()
+        preparedManager.clearActive()
         _threadCapabilities.value = emptyMap()
         _runningThreads.value = emptySet()
+        _snapshotReady.value = false
+        _hostState.value = HostState(HostPhase.DISCONNECTED)
     }
 
     /** ProviderController 等同一通道的使用者复用这一个带鉴权的 WebSocket。 */
@@ -165,6 +340,7 @@ class AgentChatController internal constructor(
         activeUrl = base; activeToken = token
         channelJob?.cancel()
         channelJob = scope.launch { opened.pushes.collect { push -> onPush(push) } }
+        _hostState.value = HostState(HostPhase.CONNECTING)
         return opened
     }
 
@@ -219,10 +395,12 @@ class AgentChatController internal constructor(
     /** 通道断开：会话仍活在同一台 Host 上，重新 attach 拿回快照；不重发任何输入。 */
     private fun onChannelDown() {
         _notice.value = "Agent 通道已断开，正在重新连接…"
+        _hostState.value = HostState(HostPhase.CONNECTING)
         val keys = runtimes.mapValues { it.value.key }
         scope.launch {
             delay(800)
             val opened = ensureChannel() ?: return@launch
+            var failed: String? = null
             keys.forEach { (threadId, key) ->
                 if (key.isEmpty()) return@forEach
                 runCatching { opened.attach(key) }.onSuccess { attachment ->
@@ -235,8 +413,12 @@ class AgentChatController internal constructor(
                     }
                     publishCapabilities(threadId, attachment.capabilities)
                     updateThread(threadId, transcript)
-                }.onFailure { error -> _notice.value = "重新接上会话失败：${error.message ?: "未知错误"}" }
+                }.onFailure { error ->
+                    failed = error.message ?: "未知错误"
+                    _notice.value = "重新接上会话失败：$failed"
+                }
             }
+            _hostState.value = if (failed == null) HostState(HostPhase.CONNECTED) else HostState(HostPhase.FAILED, failed)
         }
     }
 
@@ -290,21 +472,249 @@ class AgentChatController internal constructor(
         )
     }
 
-    private fun providerOf(thread: ChatThread) = modelProfiles().firstOrNull {
-        it.available && thread.backend.wire in it.bindings && !it.pending
+    private fun publishCapabilities(threadId: String, capabilities: AgentSessionCapabilities) {
+        threads.thread(threadId)?.let { choices.drafts.store(it, capabilities) }
+        _threadCapabilities.update { it + (threadId to capabilities) }
     }
 
-    internal fun prepareDraft(thread: ChatThread, provider: ProviderRecord?) {
-        if (!thread.isDraft || threads.thread(thread.id)?.isDraft != true) return
-        val preview = choices.drafts.preview(thread, provider, choices)
-        _threadCapabilities.update { current ->
-            current.filterKeys { !it.startsWith("draft-") || threads.thread(it) != null } + (thread.id to preview)
+    // ── 来源与预备会话 ───────────────────────────────────────────────────────
+
+    /** 当前草稿的有效来源；显式服务商失效时退回有效默认，官方登录始终有效。 */
+    internal fun sourceForThread(thread: ChatThread): ModelSourceRef? {
+        if (!ModelSourceCatalog.supportsSource(thread.backend)) return null
+        val candidates = ModelSourceCatalog.candidatesFor(thread.backend, _channels.value.channels, modelProfiles())
+        val explicit = ModelSourceRef.fromThread(thread)
+        if (explicit != null) {
+            if (explicit.source == ModelSource.OFFICIAL_LOGIN) return explicit
+            val channel = candidates.firstOrNull { it.id == explicit.channelId }
+            if (channel != null) return explicit.copy(channelName = channel.name)
+        }
+        return ModelSourceCatalog.effectiveRef(
+            thread.backend,
+            modelSources.storedSource(thread.backend),
+            modelSources.selectedChannel(thread.backend),
+            _channels.value.channels,
+            modelProfiles(),
+        )
+    }
+
+    internal fun channelModelsFor(thread: ChatThread): List<String> {
+        val channelId = thread.modelChannelId
+        if (channelId != null) {
+            val host = _channels.value.channels.firstOrNull { it.id == channelId }?.models
+            if (!host.isNullOrEmpty()) return host
+            val local = modelProfiles().firstOrNull { it.id == channelId }?.models?.map { it.id.trim() }
+            if (!local.isNullOrEmpty()) return local
+        }
+        return emptyList()
+    }
+
+    private suspend fun releasePrepared(session: PreparedSession, unregister: Boolean = true) {
+        val key = session.remoteKey
+        if (key != null) {
+            val opened = channelOrNull()
+            if (opened != null) {
+                val responded = withTimeoutOrNull(6_000L) { runCatching { opened.discardPrepared(key) }.isSuccess } ?: false
+                if (responded) preparedManager.forgetKey(key)
+            }
+            val runtime = runtimes[session.threadId]
+            if (runtime != null && runtime.key == key) {
+                runtimes.remove(session.threadId)
+                keyToThread.remove(key)
+                _threadCapabilities.update { it - session.threadId }
+            }
+        }
+        if (unregister) preparedManager.remove(session.threadId)
+        threads.thread(session.threadId)?.takeIf { it.isDraft }?.let { thread ->
+            threads.updateThread(thread.id) { it.copy(prepared = false, remoteSessionId = null) }
         }
     }
 
-    private fun publishCapabilities(threadId: String, capabilities: AgentSessionCapabilities) {
-        threads.thread(threadId)?.let { choices.drafts.store(it, providerOf(it), capabilities) }
-        _threadCapabilities.update { it + (threadId to capabilities) }
+    /** 释放指定草稿的预备会话（切换工作区、后端、服务商或来源前调用）。 */
+    internal suspend fun releasePreparedFor(threadId: String) {
+        preparedManager.currentFor(threadId)?.let { releasePrepared(it) }
+        runtimes.remove(threadId)?.takeIf { it.prepared }?.let { keyToThread.remove(it.key) }
+    }
+
+    /** 草稿来源切换：保存选择后释放旧预备会话并按新来源重新初始化，不改动登录凭据或服务商记录。 */
+    fun setModelSource(backend: AgentBackend, source: ModelSource, channelId: String? = null, report: (String) -> Unit = {}) {
+        if (!ModelSourceCatalog.supportsSource(backend)) return
+        val previousStored = modelSources.storedSource(backend)
+        val previousChannel = modelSources.selectedChannel(backend)
+        modelSources.setSource(backend, source)
+        if (source == ModelSource.PROVIDER && !channelId.isNullOrBlank()) modelSources.selectChannel(backend, channelId)
+        val id = threads.selectedThreadId.value
+        val thread = threads.thread(id)
+        if (thread == null || !thread.isDraft || thread.backend != backend) {
+            // 其它尚未发送的同后端草稿不应继续沿用旧的显式来源，下一次选中时按新设置重新解析。
+            threads.threads.value.filter { it.isDraft && it.backend == backend && it.id != id }.forEach { stale ->
+                threads.updateThread(stale.id) { it.copy(prepared = false, remoteSessionId = null, modelSource = null, modelChannelId = null, modelChannelName = null) }
+            }
+            return
+        }
+        scope.launch {
+            val candidates = ModelSourceCatalog.candidatesFor(backend, _channels.value.channels, modelProfiles())
+            val ref = ModelSourceCatalog.effectiveRef(backend, source, channelId ?: modelSources.selectedChannel(backend), _channels.value.channels, modelProfiles())
+            if (source == ModelSource.PROVIDER && ref == null) {
+                _notice.value = "当前没有可用的服务商，请先在设置中配置"
+                return@launch
+            }
+            val previous = preparedManager.currentFor(id)
+            releasePreparedFor(id)
+            threads.threads.value.filter { it.isDraft && it.backend == backend && it.id != id }.forEach { stale ->
+                releasePreparedFor(stale.id)
+                threads.updateThread(stale.id) { it.copy(prepared = false, remoteSessionId = null, modelSource = null, modelChannelId = null, modelChannelName = null) }
+            }
+            threads.updateThread(id) {
+                it.copy(prepared = false, remoteSessionId = null, modelSource = ref?.source, modelChannelId = ref?.channelId, modelChannelName = ref?.channelName)
+            }
+            val result = prepareDraftSession(id, ref)
+            result.onFailure { error ->
+                _notice.value = "切换模型来源失败：${error.message ?: "无法准备会话"}"
+                // 回滚保存的选择，避免界面来源与实际不一致。
+                previousStored?.let { modelSources.setSource(backend, it) }
+                previousChannel?.let { modelSources.selectChannel(backend, it) }
+                previous?.let { old ->
+                    threads.updateThread(id) {
+                        it.copy(modelSource = old.source?.source, modelChannelId = old.source?.channelId, modelChannelName = old.source?.channelName)
+                    }
+                    runCatching { prepareDraftSession(id, old.source) }
+                }
+            }
+        }
+    }
+
+    /**
+     * 模型弹窗里切换服务商：未发送的草稿原地重建预备会话；已有消息的会话保持原来源和聊天记录，
+     * 在相同工作区创建新的预备草稿并选中，由界面把未发送文字带过去。
+     */
+    fun switchProvider(thread: ChatThread, providerId: String, modelId: String?, onDraft: (String) -> Unit = {}, report: (String) -> Unit = {}) {
+        scope.launch {
+            val backend = thread.backend
+            if (!ModelSourceCatalog.supportsSource(backend)) { report("当前后端不支持切换来源"); return@launch }
+            val choice = ModelSourceCatalog.candidatesFor(backend, _channels.value.channels, modelProfiles()).firstOrNull { it.id == providerId }
+                ?: run { report("该服务商与当前后端不兼容或没有可用密钥"); return@launch }
+            modelSources.setSource(backend, ModelSource.PROVIDER)
+            modelSources.selectChannel(backend, choice.id)
+            val ref = ModelSourceRef(ModelSource.PROVIDER, choice.id, choice.name)
+            val target: ChatThread
+            if (thread.isDraft) {
+                releasePreparedFor(thread.id)
+                threads.updateThread(thread.id) {
+                    it.copy(prepared = false, remoteSessionId = null, modelSource = ref.source, modelChannelId = ref.channelId, modelChannelName = ref.channelName)
+                }
+                target = threads.thread(thread.id) ?: return@launch
+            } else {
+                if (_runningThreads.value.isNotEmpty()) { report("请等待运行中的任务结束后再切换服务商"); return@launch }
+                // 新草稿会顶掉同项目旧的未使用草稿，先释放其预备会话。
+                threads.threads.value.filter { it.projectId == thread.projectId && it.isDraft }.forEach { releasePreparedFor(it.id) }
+                val created = threads.newInProject(thread.projectId, backend)
+                threads.updateThread(created.id) {
+                    it.copy(prepared = false, remoteSessionId = null, modelSource = ref.source, modelChannelId = ref.channelId, modelChannelName = ref.channelName)
+                }
+                onDraft(created.id)
+                target = threads.thread(created.id) ?: return@launch
+            }
+            val prepared = prepareDraftSession(target.id, ref)
+            prepared.onFailure { report("切换服务商失败：${it.message ?: "无法准备会话"}"); return@launch }
+            if (!modelId.isNullOrBlank() && prepared.getOrNull()?.model != modelId) setModel(target.id, modelId, report)
+        }
+    }
+
+    /**
+     * 为草稿建立真实预备会话并恢复该来源的模型/权限/推理默认值。
+     * 整个过程只读取 capabilities 和切换选项，不提交任何模型请求。
+     */
+    internal suspend fun prepareDraftSession(
+        threadId: String,
+        sourceOverride: ModelSourceRef? = null,
+        timeoutMs: Long = InitializationTimeouts.SESSION_PREPARE_MS,
+    ): Result<AgentSessionCapabilities> {
+        _preparingThreads.update { it + threadId }
+        try {
+            return prepareMutex.withLock {
+                val thread = threads.thread(threadId) ?: return@withLock Result.failure(IllegalStateException("对话不存在"))
+                if (!thread.isDraft) return@withLock Result.failure(IllegalStateException("当前会话已发送消息，不能作为预备会话"))
+                if (thread.backend == AgentBackend.NONE) return@withLock Result.failure(IllegalStateException("还没有选择 Agent 后端"))
+                val opened = ensureChannel() ?: return@withLock Result.failure(IllegalStateException(unavailableMessage()))
+                val source = if (ModelSourceCatalog.supportsSource(thread.backend)) sourceOverride ?: sourceForThread(thread) else null
+                preparedManager.snapshot()?.let { existing ->
+                    if (existing.threadId != threadId || existing.source != source || existing.backend != thread.backend) releasePrepared(existing)
+                }
+                val runtimeNow = runtimes[threadId]
+                val registered = preparedManager.currentFor(threadId)
+                if (runtimeNow != null && runtimeNow.prepared && registered?.remoteKey == runtimeNow.key && registered.source == source && registered.backend == thread.backend) {
+                    val caps = withTimeoutOrNull(InitializationTimeouts.CAPABILITIES_MS) { runCatching { opened.capabilities(runtimeNow.key) }.getOrNull() }
+                    if (caps != null) {
+                        runtimeNow.capabilities = caps
+                        runtimeNow.confirmedRequestModel = requestModelFor(thread, caps)
+                        publishCapabilities(threadId, caps)
+                        return@withLock Result.success(caps)
+                    }
+                }
+                // 清理同一草稿上可能残留的旧 runtime（不触碰正式会话）。
+                runtimeNow?.let { old ->
+                    if (old.prepared) runCatching { withTimeoutOrNull(4_000L) { opened.discardPrepared(old.key) } }
+                    runtimes.remove(threadId)
+                    keyToThread.remove(old.key)
+                }
+                transcripts.remove(threadId)
+                threads.updateThread(threadId) { cur ->
+                    if (!cur.isDraft) cur else cur.copy(
+                        prepared = false,
+                        remoteSessionId = null,
+                        modelSource = source?.source,
+                        modelChannelId = source?.channelId,
+                        modelChannelName = source?.channelName,
+                    )
+                }
+                val current = threads.thread(threadId) ?: return@withLock Result.failure(IllegalStateException("对话不存在"))
+                if (current.backend == AgentBackend.DSH) {
+                    runCatching { choices.exportProfiles(modelProfiles()) }.onFailure { _notice.value = "模型能力同步失败：" + it.message }
+                }
+                val cwd = threads.project(current.projectId)?.guestPath
+                val attachment = try {
+                    withTimeout(timeoutMs) {
+                        opened.create(current.backend.wire, cwd, source = source, prepared = true, timeoutMs = timeoutMs)
+                    }
+                } catch (error: TimeoutCancellationException) {
+                    return@withLock Result.failure(IllegalStateException("准备会话超时（${timeoutMs / 1000} 秒）"))
+                } catch (error: Throwable) {
+                    if (error is CancellationException) throw error
+                    return@withLock Result.failure(IllegalStateException(error.message ?: "无法打开 Agent 会话"))
+                }
+                val key = attachment.session.key
+                if (key.isBlank()) return@withLock Result.failure(IllegalStateException("主机没有返回会话标识"))
+                val latest = threads.thread(threadId)
+                if (latest == null || !latest.isDraft || latest.projectId != current.projectId || latest.backend != current.backend) {
+                    withTimeoutOrNull(5_000L) { runCatching { opened.discardPrepared(key) } }
+                    return@withLock Result.failure(IllegalStateException("对话已切换，预备会话已释放"))
+                }
+                val replaced = preparedManager.put(PreparedSession(threadId, current.projectId, current.backend, source, key))
+                replaced?.let { if (it.remoteKey != key) releasePrepared(it, unregister = false) }
+                val runtime = register(latest, attachment, prepared = true)
+                runtime.prepared = true
+                val verified = applyDraftPreferences(opened, threads.thread(threadId) ?: latest, runtime)
+                Result.success(verified)
+            }
+        } finally {
+            _preparingThreads.update { it - threadId }
+        }
+    }
+
+    /** 已有正式会话在冷启动时恢复真实能力：只 attach/resume，不改写它的模型和权限。 */
+    internal suspend fun attachFormalSession(threadId: String, timeoutMs: Long = InitializationTimeouts.SESSION_PREPARE_MS): Result<AgentSessionCapabilities> {
+        return runCatching {
+            val thread = threads.thread(threadId) ?: error("对话不存在")
+            if (thread.isDraft) error("不是正式会话")
+            val opened = ensureChannel() ?: error(unavailableMessage())
+            val runtime = withTimeout(timeoutMs) { openOrAttach(opened, thread, preparing = true) } ?: error("无法打开 Agent 会话")
+            val caps = withTimeout(InitializationTimeouts.CAPABILITIES_MS) { opened.capabilities(runtime.key) }
+            runtime.capabilities = caps
+            runtime.confirmedRequestModel = requestModelFor(thread, caps)
+            publishCapabilities(threadId, caps)
+            caps
+        }
     }
 
     // ── 对话 ─────────────────────────────────────────────────────────────────
@@ -319,7 +729,9 @@ class AgentChatController internal constructor(
             _notice.value = "先到 设置 → 模型与 Agent 选择并下载一个 Agent"
             return false
         }
+        if (threadId in _preparingThreads.value || modelSwitch.isSwitching(threadId)) return false
         val capabilities = _threadCapabilities.value[threadId]
+        if (thread.isDraft && capabilities == null) { _notice.value = "会话仍在初始化，请稍候"; return false }
         if (!thread.isDraft && images.isNotEmpty() && capabilities != null && capabilities.images == null) {
             _notice.value = "当前会话未开放图片输入，请确认模型支持图片后新建对话"
             return false
@@ -327,6 +739,18 @@ class AgentChatController internal constructor(
         // 连续点击、请求还没被主机受理时直接挡住，避免同一输入提交两次。
         if (threadId in _runningThreads.value || threadId in sessionActions) return false
         if (replaceMessageId != null) threads.removeMessage(threadId, replaceMessageId)
+        // 首条消息：预备会话原地提升为正式会话，复用同一个远端 session，不重复创建。
+        val promoted = if (thread.isDraft) preparedManager.promote(threadId) else null
+        if (thread.isDraft) {
+            runtimes[threadId]?.let { if (it.prepared) { it.prepared = false; it.confirmedRequestModel = it.confirmedRequestModel ?: requestModelFor(thread, it.capabilities) } }
+            threads.updateThread(threadId, persistNow = true) { it.copy(prepared = false) }
+            if (promoted == null) {
+                // 没赶上自动准备时，为这条新会话固定当前来源再创建。
+                sourceForThread(thread)?.let { ref ->
+                    threads.updateThread(threadId) { it.copy(modelSource = ref.source, modelChannelId = ref.channelId, modelChannelName = ref.channelName) }
+                }
+            }
+        }
         val clientMessageId = UUID.randomUUID().toString()
         val text = rawText.ifBlank { "请查看并描述所附图片。" }
         val prefix = if (thread.messages.none { it.role == MessageRole.USER && it.id != replaceMessageId }) thread.editContext.orEmpty() else ""
@@ -402,26 +826,31 @@ class AgentChatController internal constructor(
         return send(threadId, message.content, attachments, replaceMessageId = messageId)
     }
 
-    internal var modelProfiles: () -> List<ProviderRecord> = { emptyList() }
+    private fun sourceForOpen(thread: ChatThread): ModelSourceRef? {
+        if (!ModelSourceCatalog.supportsSource(thread.backend)) return null
+        if (thread.isDraft) return sourceForThread(thread)
+        return ModelSourceRef.fromThread(thread)
+    }
 
     private suspend fun openOrAttach(opened: AgentChannel, thread: ChatThread, preparing: Boolean = false): Runtime? = opening.withLock {
         runtimes[thread.id]?.let { return@withLock it }
+        val source = sourceForOpen(thread)
         if (thread.backend == AgentBackend.DSH) runCatching { choices.exportProfiles(modelProfiles()) }
             .onFailure { _notice.value = "模型能力同步失败：" + it.message }
         suspend fun open() = thread.remoteSessionId?.takeIf { it.isNotEmpty() }
-            ?.let { key -> attachOrResume(opened, thread, key) }
-            ?: opened.create(thread.backend.wire, threads.project(thread.projectId)?.guestPath)
+            ?.let { key -> attachOrResume(opened, thread, key, source) }
+            ?: opened.create(thread.backend.wire, threads.project(thread.projectId)?.guestPath, source = source)
         try {
             val attachment = try {
                 open()
             } catch (error: DshRemoteException) {
                 if (error.code != "agent-backends/too-many-sessions") throw error
                 // 仅释放本客户端空闲订阅，由主机决定能否回收，绝不关闭正在执行的会话。
-                val idle = opened.list().live.filter { it.status == "idle" && it.turn == null }
+                val idle = opened.list().live.filter { it.status == "idle" && it.turn == null && !it.prepared }
                     .sortedBy { it.lastActive }.firstOrNull { session ->
                         val id = keyToThread[session.key]
                         id != null && id != thread.id && id != _activeThreadId.value &&
-                            runtimes[id]?.key == session.key && runtimes[id]?.turn == null
+                            runtimes[id]?.key == session.key && runtimes[id]?.turn == null && runtimes[id]?.prepared != true
                     } ?: throw error
                 opened.detach(idle.key)
                 keyToThread.remove(idle.key)?.let { runtimes.remove(it) }
@@ -429,30 +858,21 @@ class AgentChatController internal constructor(
             }
             val current = threads.thread(thread.id)
             if (current?.projectId != thread.projectId || current.backend != thread.backend) {
-                opened.detach(attachment.session.key)
+                if (attachment.session.prepared) opened.discardPrepared(attachment.session.key) else opened.detach(attachment.session.key)
                 return@withLock null
             }
-            val runtime = register(thread, attachment)
+            val runtime = register(current, attachment, prepared = attachment.session.prepared)
             if (runtime.turn == null) {
-                if (thread.remoteSessionId == null && thread.messages.isEmpty()) {
-                    val model = choices.default(thread, "model")
-                    val mode = choices.default(thread, "mode")
-                    if (model != null && model != runtime.capabilities.model &&
-                        runtime.capabilities.models.any { it.id == model }) runCatching {
-                        opened.setModel(runtime.key, model)
-                        runtime.capabilities = opened.capabilities(runtime.key)
-                    }.onFailure { _notice.value = "未能恢复模型，沿用平台当前设置" }
-                    if (mode != null && mode != runtime.capabilities.mode &&
-                        runtime.capabilities.platformModes().any { it.id == mode }) runCatching {
-                        opened.setMode(runtime.key, mode)
-                        runtime.capabilities = opened.capabilities(runtime.key)
-                    }.onFailure { _notice.value = "未能恢复权限，沿用平台当前设置" }
-                    publishCapabilities(thread.id, runtime.capabilities)
+                if (thread.isDraft && !runtime.prepared) {
+                    // 兜底：未预初始化就发送时也按该来源的默认值先对齐再提交。
+                    applyDraftPreferences(opened, current, runtime)
+                } else if (!runtime.prepared) {
+                    restoreEffort(opened, current, runtime)
                 }
-                restoreEffort(opened, thread, runtime)
             }
             runtime
         } catch (error: Throwable) {
+            if (error is CancellationException) throw error
             val reason = if (error is DshRemoteException && error.code == "agent-backends/too-many-sessions")
                 "会话名额已满，请等待运行中的任务结束后重试" else error.message ?: "未知错误"
             if (preparing) _notice.value = "会话选项暂不可用：$reason"
@@ -461,30 +881,40 @@ class AgentChatController internal constructor(
         }
     }
 
-    private suspend fun attachOrResume(opened: AgentChannel, thread: ChatThread, key: String): AgentAttachment {
+    private suspend fun attachOrResume(opened: AgentChannel, thread: ChatThread, key: String, source: ModelSourceRef?): AgentAttachment {
         return try {
             opened.attach(key)
         } catch (error: Throwable) {
             val sessionId = key.substringAfter('/', "")
             if (sessionId.isEmpty()) throw error
-            opened.resume(key.substringBefore('/'), sessionId, threads.project(thread.projectId)?.guestPath)
+            opened.resume(key.substringBefore('/'), sessionId, threads.project(thread.projectId)?.guestPath, source = source)
         }
     }
 
-    private fun register(thread: ChatThread, attachment: AgentAttachment): Runtime {
+    private fun register(thread: ChatThread, attachment: AgentAttachment, prepared: Boolean = false): Runtime {
         val key = attachment.session.key.ifEmpty { thread.remoteSessionId.orEmpty() }
-        val runtime = Runtime(key, key.substringBefore('/'))
+        val source = attachment.capabilities.source ?: attachment.session.source ?: ModelSourceRef.fromThread(thread)
+        val runtime = Runtime(key, key.substringBefore('/'), source)
         runtime.capabilities = attachment.capabilities
         runtime.turn = attachment.session.turn
+        runtime.prepared = prepared
+        runtime.confirmedRequestModel = requestModelFor(thread, attachment.capabilities)
         runtimes[thread.id] = runtime
         if (key.isNotEmpty()) keyToThread[key] = thread.id
         val transcript = transcripts.getOrPut(thread.id) { AgentTranscript() }
         transcript.reset(attachment.events)
         setThreadRunning(thread.id, attachment.session.turn != null || transcript.running)
         publishCapabilities(thread.id, attachment.capabilities)
-        threads.updateThread(thread.id, persistNow = true) { current ->
+        if (source?.source == ModelSource.OFFICIAL_LOGIN) {
+            _sourceModels.update { it + ("${runtime.backendId}/official" to attachment.capabilities.models) }
+        }
+        threads.updateThread(thread.id, persistNow = !thread.isDraft) { current ->
             current.copy(
                 remoteSessionId = key.ifEmpty { current.remoteSessionId },
+                prepared = prepared,
+                modelSource = source?.source ?: current.modelSource,
+                modelChannelId = source?.channelId ?: current.modelChannelId,
+                modelChannelName = source?.channelName ?: current.modelChannelName,
                 title = transcript.title?.takeIf { it.isNotBlank() } ?: current.title,
                 contextTrayVisible = false,
             )
@@ -516,7 +946,7 @@ class AgentChatController internal constructor(
                     report("已请求压缩上下文")
                 }
             } catch (error: Exception) {
-                if (error is kotlinx.coroutines.CancellationException) throw error
+                if (error is CancellationException) throw error
                 report("会话操作未确认，请检查主机连接和会话列表")
             } finally {
                 sessionActions.remove(threadId)
@@ -566,7 +996,7 @@ class AgentChatController internal constructor(
                     updateThread(threadId, transcript)
                 }
             } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
+                if (e is CancellationException) throw e
                 reportAction("未收到主机确认，请核对会话状态")
             } finally {
                 pendingReplies.remove(id)
@@ -604,6 +1034,17 @@ class AgentChatController internal constructor(
         val transcript = transcripts.remove(threadId)
         runtime?.let { keyToThread.remove(it.key) }
         _threadCapabilities.update { it - threadId }
+        preparedManager.currentFor(threadId)?.let { prepared ->
+            preparedManager.remove(threadId)
+            prepared.remoteKey?.let { key ->
+                scope.launch {
+                    val opened = ensureChannel()
+                    val responded = opened != null && withTimeoutOrNull(5_000L) { runCatching { opened.discardPrepared(key) }.isSuccess } == true
+                    if (responded) preparedManager.forgetKey(key)
+                }
+            }
+        }
+        modelSwitch.clearThread(threadId)
         if (_activeThreadId.value == threadId) _activeThreadId.value = null
         if (runtime != null) scope.launch {
             runCatching { ensureChannel()?.close(runtime.key) }.onFailure { error -> _notice.value = "关闭会话失败：${error.message}" }
@@ -612,6 +1053,83 @@ class AgentChatController internal constructor(
     }
 
     // ── 会话选项：权限模式、模型、思考强度全部来自 capabilities ─────────────────
+
+    private suspend fun applyDraftPreferences(opened: AgentChannel, thread: ChatThread, runtime: Runtime): AgentSessionCapabilities {
+        suspend fun refresh(): AgentSessionCapabilities =
+            withTimeout(InitializationTimeouts.CAPABILITIES_MS) { opened.capabilities(runtime.key) }
+
+        var caps = runtime.capabilities
+        val savedModel = choices.default(thread, "model")
+        if (!savedModel.isNullOrBlank() && savedModel != caps.model && caps.models.any { it.id == savedModel }) {
+            runCatching {
+                withTimeout(InitializationTimeouts.MODEL_SWITCH_MS) { opened.setModel(runtime.key, savedModel) }
+                caps = refresh()
+            }.onSuccess { runtime.capabilities = caps; runtime.confirmedRequestModel = savedModel }
+                .onFailure { _notice.value = "未能恢复上次模型，沿用平台当前设置" }
+        } else {
+            caps = runCatching { refresh() }.getOrDefault(caps)
+            runtime.capabilities = caps
+        }
+        val savedMode = choices.default(thread, "mode")
+        val modes = caps.platformModes()
+        if (!savedMode.isNullOrBlank() && savedMode != caps.mode && modes.any { it.id == savedMode }) {
+            runCatching {
+                withTimeout(InitializationTimeouts.CAPABILITIES_MS) { opened.setMode(runtime.key, savedMode) }
+                caps = refresh()
+            }.onSuccess { runtime.capabilities = caps }
+                .onFailure { _notice.value = "未能恢复权限模式，沿用平台当前设置" }
+        }
+        val preferred = choices.preferred(thread, caps)
+        if (preferred != null && preferred != caps.effort) {
+            runCatching {
+                withTimeout(InitializationTimeouts.CAPABILITIES_MS) { opened.setEffort(runtime.key, preferred) }
+                caps = refresh()
+            }.onSuccess { runtime.capabilities = caps }
+                .onFailure { _notice.value = "未能恢复思考等级，沿用平台当前设置" }
+        }
+        // 最终以模型确定后的真实能力为准再核对一次。
+        withTimeoutOrNull(InitializationTimeouts.CAPABILITIES_MS) { runCatching { opened.capabilities(runtime.key) }.getOrNull() }?.let { fresh ->
+            caps = fresh
+            runtime.capabilities = fresh
+        }
+        runtime.confirmedRequestModel = requestModelFor(thread, caps, savedModel)
+        publishCapabilities(thread.id, caps)
+        caps.model?.takeIf { it.isNotBlank() }?.let { choices.saveDefault(thread, "model", runtime.confirmedRequestModel ?: it) }
+        caps.mode?.takeIf { it.isNotBlank() && caps.platformModes().any { mode -> mode.id == it } }?.let { choices.saveDefault(thread, "mode", it) }
+        if (caps.validEffort(caps.effort) != null) choices.remember(thread, caps)
+        return caps
+    }
+
+    private fun requestModelFor(thread: ChatThread, caps: AgentSessionCapabilities, preferredRequest: String? = null): String? {
+        val models = caps.models
+        val actual = caps.model ?: return preferredRequest
+        if (preferredRequest != null && models.any { it.id == preferredRequest } && equivalentModel(thread, caps, preferredRequest)) return preferredRequest
+        if (models.any { it.id == actual }) {
+            // Claude 渠道可能把槽位解析成真实模型 ID：若只有一个槽位对应该真实 ID，用它做请求值。
+            if (thread.backend == AgentBackend.CLAUDE_CODE) {
+                val channelModels = channelModelsFor(thread)
+                val slotMap = NativeModelRouting.claudeSlotMap(channelModels)
+                val slot = slotMap.entries.firstOrNull { it.value == actual }?.key
+                if (slot != null && models.any { it.id == slot }) return slot
+            }
+            return actual
+        }
+        return if (thread.backend == AgentBackend.CLAUDE_CODE) {
+            val channelModels = channelModelsFor(thread)
+            NativeModelRouting.claudeSlotMap(channelModels).entries.firstOrNull { it.value == ModelLabels.extractModelId(actual) }?.key ?: actual
+        } else actual
+    }
+
+    /** Claude 渠道：请求的槽位在能力里可能回报真实模型 ID；两者都算切换成功。 */
+    private fun equivalentModel(thread: ChatThread, caps: AgentSessionCapabilities, request: String): Boolean {
+        val actual = caps.model ?: return false
+        if (actual == request) return true
+        if (thread.backend != AgentBackend.CLAUDE_CODE) return false
+        val channelModels = channelModelsFor(thread)
+        val slotMap = NativeModelRouting.claudeSlotMap(channelModels)
+        val mapped = slotMap[request] ?: return false
+        return mapped == ModelLabels.extractModelId(actual) || mapped == actual
+    }
 
     private suspend fun restoreEffort(opened: AgentChannel, thread: ChatThread, runtime: Runtime) {
         val level = choices.preferred(thread, runtime.capabilities) ?: return
@@ -624,38 +1142,29 @@ class AgentChatController internal constructor(
     }
 
     fun setMode(threadId: String, mode: String) {
-        val draft = threads.thread(threadId)
-        if (draft?.isDraft == true) {
-            choices.saveDefault(draft,"mode",mode)
-            prepareDraft(draft, providerOf(draft))
-            return
-        }
-        val runtime = runtimes[threadId] ?: return
+        val thread = threads.thread(threadId) ?: return
         scope.launch {
-            val opened = ensureChannel() ?: return@launch
+            val opened = ensureChannel() ?: return@launch reportAction(unavailableMessage())
+            val runtime = runtimes[threadId] ?: run { reportAction("会话尚未就绪，请稍候"); return@launch }
             if (runtime.capabilities.platformModes().none { it.id == mode }) return@launch
-            runCatching { opened.setMode(runtime.key, mode) }
-                .onSuccess { (actual, synthetic) ->
-                    runtime.capabilities = runtime.capabilities.copy(mode = actual, syntheticBypass = synthetic)
-                    if (!synthetic && actual == mode) threads.thread(threadId)?.let { choices.saveDefault(it, "mode", mode) }
-                    if (synthetic) _notice.value = "当前由主机代为确认权限"
-                    publishCapabilities(threadId, runtime.capabilities)
-                }
-                .onFailure { _notice.value = "切换权限模式失败：${it.message}" }
+            runCatching {
+                val result = opened.setMode(runtime.key, mode)
+                val fresh = opened.capabilities(runtime.key)
+                runtime.capabilities = fresh
+                publishCapabilities(threadId, fresh)
+                val actual = result.first
+                if (!result.second && fresh.mode == mode) choices.saveDefault(thread, "mode", mode)
+                if (result.second) _notice.value = "当前由主机代为确认权限"
+                if (fresh.mode != mode && !result.second) _notice.value = "平台未确认该权限模式，已显示实际设置"
+            }.onFailure { _notice.value = "切换权限模式失败：${it.message}" }
         }
     }
 
     fun setEffort(threadId: String, effort: String, report: (String) -> Unit) {
         val thread = threads.thread(threadId) ?: return
-        if (thread.isDraft) {
-            val preview = _threadCapabilities.value[threadId] ?: return
-            choices.remember(thread, preview.copy(effort = effort))
-            prepareDraft(thread,providerOf(thread))
-            return
-        }
         scope.launch {
             val opened = ensureChannel() ?: return@launch report(unavailableMessage())
-            val runtime = runtimes[threadId] ?: openOrAttach(opened, thread) ?: return@launch report("无法打开 Agent 会话")
+            val runtime = runtimes[threadId] ?: run { report("会话尚未就绪，请稍候"); return@launch }
             runCatching {
                 val fresh = opened.capabilities(runtime.key)
                 runtime.capabilities = fresh
@@ -667,7 +1176,11 @@ class AgentChatController internal constructor(
                 publishCapabilities(threadId, confirmed)
                 if (confirmed.effort == effort) choices.remember(thread, confirmed)
                 else report("平台未确认该档位，已显示实际设置")
-            }.onFailure { report("平台未接受此档位，已保留原设置") }
+            }.onFailure {
+                val actual = withTimeoutOrNull(InitializationTimeouts.CAPABILITIES_MS) { runCatching { opened.capabilities(runtime.key) }.getOrNull() }
+                if (actual != null) { runtime.capabilities = actual; publishCapabilities(threadId, actual) }
+                report("平台未接受此档位，已保留原设置")
+            }
         }
     }
 
@@ -679,71 +1192,91 @@ class AgentChatController internal constructor(
 
     fun loadModels(threadId: String, report: (String) -> Unit) {
         val thread = threads.thread(threadId) ?: return
-        if (thread.isDraft) {
-            prepareDraft(thread, providerOf(thread))
-            return report("发送首条消息后获取平台会话选项")
-        }
         scope.launch {
+            if (thread.isDraft) {
+                prepareDraftSession(threadId, sourceForThread(thread))
+                    .onSuccess { report("会话选项已更新") }
+                    .onFailure { report("无法加载会话选项：${it.message ?: "未知错误"}") }
+                return@launch
+            }
             val opened = ensureChannel() ?: return@launch report(unavailableMessage())
             val runtime = openOrAttach(opened, thread, preparing = true) ?: return@launch report("无法加载可用模型")
             val caps = runCatching { opened.capabilities(runtime.key) }.getOrNull() ?: runtime.capabilities
             runtime.capabilities = caps
+            runtime.confirmedRequestModel = requestModelFor(thread, caps)
             publishCapabilities(threadId, caps)
             report("会话选项已更新")
         }
     }
 
-    internal fun switchProvider(thread: ChatThread, provider: String, model: String, onDraft: (String) -> Unit, report: (String) -> Unit) {
-        if (_runningThreads.value.isNotEmpty()) return report("请等待运行中的任务结束后再切换服务商")
+    /** 切换模型：全部走后端确认、能力刷新与推理等级恢复；失败回滚到最近一次确认成功的模型。 */
+    fun setModel(threadId: String, model: String, report: (String) -> Unit) {
+        val thread = threads.thread(threadId) ?: return
+        if (thread.backend == AgentBackend.NONE) return report("先选择并下载一个 Agent")
         scope.launch {
-            val opened = ensureChannel() ?: return@launch report(unavailableMessage())
-            runCatching {
-                opened.channelUse(provider, thread.backend.wire, true)
-                _channels.value = opened.channels()
-                refreshBackends()
-                choices.saveDefault(thread, "model", model)
-                val target = if (thread.messages.isEmpty()) {
-                    runtimes.remove(thread.id)?.let { runtime ->
-                        keyToThread.remove(runtime.key)
-                        opened.detach(runtime.key)
-                    }
-                    _threadCapabilities.update { it - thread.id }
-                    threads.updateThread(thread.id) { it.copy(remoteSessionId = null) }
-                    threads.thread(thread.id) ?: return@launch
-                } else threads.newInProject(thread.projectId, thread.backend).also { onDraft(it.id) }
-                if (target.isDraft) {
-                    prepareDraft(target, modelProfiles().firstOrNull { it.id == provider })
-                    return@launch
-                }
-                val runtime = openOrAttach(opened, target) ?: return@launch
-                if (runtime.capabilities.model != model) setModel(target.id, model, report)
-            }.onFailure { report("切换服务商失败：" + it.message) }
+            val result = modelSwitch.switchModel(threadId, model) { performModelSwitch(threadId, model) }
+            result?.onFailure { error -> report(error.message ?: "切换模型失败，已恢复原模型") }
         }
     }
 
-    fun setModel(threadId: String, model: String, report: (String) -> Unit) {
-        val thread = threads.thread(threadId) ?: return
-        if (thread.isDraft) {
-            choices.saveDefault(thread, "model", model)
-            prepareDraft(thread, providerOf(thread))
-            return
-        }
-        scope.launch {
-            val opened = ensureChannel() ?: return@launch report(unavailableMessage())
-            val runtime = runtimes[threadId] ?: openOrAttach(opened, thread) ?: return@launch report("无法打开 Agent 会话")
-            runCatching { opened.setModel(runtime.key, model) }
-                .onSuccess { switched ->
-                    val caps = runCatching { opened.capabilities(runtime.key) }.getOrNull()
-                    val confirmed = caps ?: if (switched) runtime.capabilities.copy(model = model) else runtime.capabilities
-                    runtime.capabilities = confirmed
-                    publishCapabilities(threadId, confirmed)
-                    if (confirmed.model == model) {
-                        choices.saveDefault(thread, "model", model)
-                        restoreEffort(opened, thread, runtime)
-                    }
-                    if (confirmed.model != model) report("Agent 未切换到 $model，可在服务商中设为默认后新建会话")
+    private suspend fun performModelSwitch(threadId: String, target: String): Result<String> {
+        val opened = ensureChannel() ?: return Result.failure(IllegalStateException(unavailableMessage()))
+        val thread = threads.thread(threadId) ?: return Result.failure(IllegalStateException("对话不存在"))
+        val runtime = runtimes[threadId] ?: run { reportAction("会话尚未就绪，请稍候"); return Result.failure(IllegalStateException("会话尚未就绪")) }
+        val previousRequest = runtime.confirmedRequestModel ?: requestModelFor(thread, runtime.capabilities)
+        suspend fun refresh(): AgentSessionCapabilities =
+            withTimeout(InitializationTimeouts.CAPABILITIES_MS) { opened.capabilities(runtime.key) }
+        var caps = runtime.capabilities
+        try {
+            if (!equivalentModel(thread, caps, target)) {
+                val switched = withTimeout(InitializationTimeouts.MODEL_SWITCH_MS) { opened.setModel(runtime.key, target) }
+                if (!switched) error("后端拒绝了模型切换")
+                caps = refresh()
+                // Claude 官方登录会把别名槽位解析成规范模型 ID；后端已确认 switched 且选项仍存在即视为生效。
+                val claudeAccepted = thread.backend == AgentBackend.CLAUDE_CODE && !caps.model.isNullOrBlank() &&
+                    caps.models.any { it.id == target }
+                if (!equivalentModel(thread, caps, target) && !claudeAccepted) error("后端未确认切换到 $target")
+            }
+            runtime.capabilities = caps
+            runtime.confirmedRequestModel = target
+            // 模型确定后恢复该模型对应的推理等级，再以最终能力确认权限模式和图片能力。
+            val preferred = choices.preferred(thread, caps)
+            if (preferred != null && preferred != caps.effort && caps.validEffort(preferred) != null) {
+                runCatching {
+                    withTimeout(InitializationTimeouts.CAPABILITIES_MS) { opened.setEffort(runtime.key, preferred) }
+                    caps = refresh()
+                    runtime.capabilities = caps
+                }.onFailure { _notice.value = "未能恢复该模型的推理等级，已显示平台当前档位" }
+            }
+            // 权限模式与图片能力以最终能力为准；若后端因模型变化调整了模式，不虚构仍生效。
+            publishCapabilities(threadId, caps)
+            choices.saveDefault(thread, "model", target)
+            if (caps.validEffort(caps.effort) != null) choices.remember(thread, caps)
+            return Result.success(target)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            // 回滚到最近一次确认成功的请求；无论回滚是否成功都重新读取真实能力并更新界面。
+            var rollbackNote = "已恢复原模型"
+            if (previousRequest != null) {
+                val rolled = runCatching {
+                    withTimeout(InitializationTimeouts.MODEL_SWITCH_MS) { opened.setModel(runtime.key, previousRequest) }
+                    refresh()
                 }
-                .onFailure { report("切换模型失败：${it.message}") }
+                rolled.onSuccess { actual ->
+                    runtime.capabilities = actual
+                    runtime.confirmedRequestModel = previousRequest
+                    publishCapabilities(threadId, actual)
+                }.onFailure {
+                    rollbackNote = "回滚结果未确认，已显示后端实际配置"
+                    withTimeoutOrNull(InitializationTimeouts.CAPABILITIES_MS) { runCatching { opened.capabilities(runtime.key) }.getOrNull() }?.let { actual ->
+                        runtime.capabilities = actual
+                        runtime.confirmedRequestModel = requestModelFor(thread, actual)
+                        publishCapabilities(threadId, actual)
+                    }
+                }
+            }
+            return Result.failure(IllegalStateException("${error.message ?: "切换模型失败"}，$rollbackNote"))
         }
     }
 
@@ -754,7 +1287,7 @@ class AgentChatController internal constructor(
             val opened = ensureChannel()
             if (opened == null) { _notice.value = unavailableMessage(); return@launch }
             runCatching { opened.list(refresh = refresh) }
-                .onSuccess { snapshot -> _snapshot.value = snapshot; threads.mergeAgentSessions(snapshot.live) }
+                .onSuccess { snapshot -> _snapshot.value = snapshot; threads.mergeAgentSessions(mergeableLive(snapshot.live)) }
                 .onFailure { _notice.value = "读取 Agent 列表失败：${it.message ?: "未知错误"}" }
         }
     }
@@ -811,6 +1344,7 @@ class AgentChatController internal constructor(
                     finishLogin(view)
                 }
             } catch (error: Throwable) {
+                if (error is CancellationException) throw error
                 _authView.update { current ->
                     (current ?: AgentBackendAuthView(backend = backend)).copy(state = "failed", error = error.message ?: "登录失败")
                 }
@@ -824,7 +1358,7 @@ class AgentChatController internal constructor(
             while (true) {
                 delay(1000)
                 val view = runCatching { opened.authStatus(backend, loginId) }.getOrElse { error ->
-                    if (error is kotlinx.coroutines.CancellationException) throw error
+                    if (error is CancellationException) throw error
                     _authView.update { if (it?.loginId == loginId) it.copy(error = error.message ?: "查询登录状态失败") else it }
                     return@launch
                 }
@@ -838,6 +1372,8 @@ class AgentChatController internal constructor(
     private fun isTerminal(state: String?): Boolean = state in setOf("completed", "failed", "timed-out", "cancelled", "error")
 
     private fun finishLogin(view: AgentBackendAuthView) {
+        _sourceModels.update { current -> current.filterKeys { !it.startsWith(view.backend + "/") } }
+        if (view.backend.isNotBlank()) refreshOfficialAuth(view.backend)
         if (!view.error.isNullOrBlank()) _notice.value = "登录失败：${view.tail.lastOrNull() ?: view.error}"
         if (view.state == "completed") {
             _notice.value = "登录成功"
@@ -876,15 +1412,31 @@ class AgentChatController internal constructor(
         }
     }
 
-    /** 目前主机仅 acp:pi 支持登出；其他 Agent 返回 unsupported，界面不会假装成功。 */
+    /** Claude Code / Codex 退出官方登录；其他 Agent 返回 unsupported，界面不会假装成功。 */
     fun logoutProvider(backend: String, provider: String = "") {
         scope.launch {
             val opened = ensureChannel() ?: return@launch
             runCatching { opened.logoutBackendProvider(backend, provider) }
-                .onSuccess { _authView.value = it; refreshBackends(refresh = true) }
+                .onSuccess { view ->
+                    _sourceModels.update { current -> current.filterKeys { !it.startsWith(backend + "/") } }
+                    _authView.value = view.copy(state = "completed", message = if (view.error == null) "已退出登录" else "退出登录失败")
+                    _notice.value = if (view.error == null) "已退出登录" else "退出登录未确认，请检查官方登录状态"
+                    refreshBackends(refresh = true)
+                    refreshOfficialAuth(backend)
+                }
                 .onFailure { _notice.value = "退出登录失败：${it.message}" }
         }
     }
+
+    /** 读取官方登录状态（不受全局服务商绑定影响）。 */
+    fun refreshOfficialAuth(backend: String) {
+        scope.launch {
+            val opened = ensureChannel() ?: return@launch
+            runCatching { opened.authStatus(backend) }
+                .onSuccess { view -> _officialAuth.update { current -> current + (backend to view) } }
+        }
+    }
+
 
     // ── API Key 与模型渠道 ───────────────────────────────────────────────────
 

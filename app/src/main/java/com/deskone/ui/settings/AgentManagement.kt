@@ -26,6 +26,7 @@ import com.deskone.AppGraph
 import com.deskone.core.model.AgentBackend
 import com.deskone.dsh.AgentBackendInfo
 import com.deskone.state.ToolchainCatalog
+import com.deskone.state.ModelSourceCatalog
 import com.deskone.state.ToolchainPhase
 import com.deskone.state.ToolchainStatus
 import com.deskone.theme.DeskType
@@ -95,6 +96,12 @@ internal fun AgentRows(graph: AppGraph) {
                         val fraction = when (progress.stage) { "complete" -> 1f; "starting" -> 0.12f; "retrying" -> 0.45f; "output" -> 0.65f; else -> 0.25f }
                         Box(Modifier.fillMaxWidth(fraction).height(4.dp).background(if (progress.stage == "failed") palette.danger else palette.accent))
                     }
+                }
+                if (ModelSourceCatalog.supportsSource(backend)) {
+                    Spacer(Modifier.height(10.dp))
+                    SettingsCardDivider()
+                    Spacer(Modifier.height(6.dp))
+                    ModelSourceSection(graph, backend)
                 }
             }
         }

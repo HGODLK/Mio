@@ -39,20 +39,38 @@ internal fun WindowScene(modifier: Modifier, body: @Composable BoxScope.() -> Un
     }
 }
 
+/**
+ * 悬浮玻璃的统一入口：采样 WindowScene 录下的真实工作台内容，按档位叠加统一底色与描边。
+ * 默认圆角 22dp（普通对话框）；工作台主窗口 20dp（deskPanel）、侧栏 20dp、设置主窗口 24dp、
+ * 模型菜单 18dp 等由调用方按 [DeskGlassDefaults] 中的统一常量传入。
+ * 普通玻璃不透明度浅 0.68 / 深 0.64、模糊半径 30dp；侧栏、输入框、设置页通过 [tone] 选择各自的不透明度。
+ */
 @Composable
 internal fun WindowGlass(
     modifier: Modifier = Modifier,
-    shape: RoundedCornerShape = RoundedCornerShape(24.dp),
-    priority: Int = 18,
+    shape: RoundedCornerShape = RoundedCornerShape(DeskGlassDefaults.DialogCornerRadius),
+    priority: Int = DeskGlassPriority.Floating,
+    tone: GlassTone = GlassTone.Regular,
+    readabilityBoost: Float = 0f,
     content: @Composable BoxScope.() -> Unit
 ) {
     val scene = LocalScene.current
     val palette = LocalDeskPalette.current
     val light = palette.base.luminance() > .5f
-    DeskBackdropGlass(scene?.layer, { scene?.bounds ?: Rect.Zero },modifier,shape,
-        blurRadius = 28.dp, containerColor = palette.base.copy(alpha = if (light) .78f else .74f),
-        fallbackColor = palette.container, border = BorderStroke(1.dp,palette.textPrimary.copy(alpha=.12f)),
-        priority = priority, screenCoordinates = true, content = content)
+    DeskBackdropGlass(
+        backdropLayer = scene?.layer,
+        backdropBounds = { scene?.bounds ?: Rect.Zero },
+        modifier = modifier,
+        shape = shape,
+        blurRadius = DeskGlassDefaults.BlurRadius,
+        containerColor = DeskGlassDefaults.containerColor(tone, light, readabilityBoost),
+        fallbackColor = DeskGlassDefaults.fallbackColor(light),
+        border = BorderStroke(DeskGlassDefaults.BorderWidth, DeskGlassDefaults.borderColor(light)),
+        shadowElevation = 0.dp,
+        priority = priority,
+        screenCoordinates = true,
+        content = content,
+    )
 }
 
 @Composable

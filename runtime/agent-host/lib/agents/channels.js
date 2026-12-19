@@ -18,7 +18,7 @@ import { AgentError } from './errors.js';
 import {
   activeApiKey, apiKeyRows, backupPiOAuth, checkedKey, checkedUrl, credentialScopeOf,
   deactivateApiKey, piFile, piHasOAuth, piKey, putApiKey, putPiEndpoint, readPiJson,
-  removeApiKey, restorePiOAuth, storeFailed, writeJson,
+  removeApiKey, restorePiOAuth, storeFailed, writeJson, buildNativeChannelRow,
 } from './api-keys.js';
 import { syncAcpChannelFiles } from './acp-env.js';
 
@@ -626,6 +626,56 @@ export class ModelChannels {
     const key = this.#key(channel);
     if (!key) return null;
     return this.#resolvedEntry(channel, key, store.channels);
+  }
+
+  /** 只解析指定渠道，不读取全局绑定；会话级来源隔离用它构造独立路由。 */
+  resolveSource(channelId) {
+    const store = this.#readStore();
+    const channel = store.channels.find(each => each.id === channelId);
+    if (!channel) return null;
+    const key = this.#key(channel);
+    if (!key) return null;
+    return this.#resolvedEntry(channel, key, store.channels);
+  }
+
+  /**
+   * DeskOne：为 Claude Code / Codex 的一个独立来源目录生成渠道行。
+   * tokenRef 写入的是该来源实际使用的凭据（网关回环令牌或真实 Key），不触碰全局绑定。
+   */
+  nativeSourceRow(backendId, channelId, gatewayEndpoint) {
+    if (backendId !== 'claude' && backendId !== 'codex') {
+      throw new AgentError('source-unsupported', 'only Claude Code and Codex support a per-session model source');
+    }
+    const store = this.#readStore();
+    const channel = this.#find(store.channels, channelId);
+    const key = this.#key(channel);
+    if (typeof key !== 'string' || !key) throw new AgentError('missing-key', 'this channel has no saved API key on this host; save a key first');
+    const fits = fitsOf(channel, undefined, [backendId], undefined);
+    if (!fits.includes(backendId)) throw new AgentError('channel-unfit', `${backendId} cannot use this channel`);
+    const gateway = (channel.transport ?? 'direct') === 'gateway';
+    let url;
+    let effectiveKey = key;
+    if (gateway) {
+      if (!gatewayEndpoint) throw new AgentError('gateway-unavailable', 'local channel gateway is not available');
+      url = backendId === 'codex' ? gatewayEndpoint.v1Url : gatewayEndpoint.rootUrl;
+      effectiveKey = gatewayEndpoint.token;
+    } else {
+      const protocol = ROUTE[backendId];
+      url = channel.endpoints[protocol] || OFFICIAL_BASE[protocol];
+    }
+    const tokenRef = this.#module.channelTokenRef(`dsk-source-${this.#scope}-${backendId}-${channel.id}`);
+    this.#tokens.write(tokenRef, effectiveKey);
+    if (this.#tokens.read(tokenRef) !== effectiveKey) throw storeFailed();
+    const row = buildNativeChannelRow(this.#module, backendId, {
+      id: 'source', name: channel.name, key: effectiveKey, url, model: primaryModelOf(channel),
+      models: channel.models, modelSlots: channel.modelSlots, headers: channel.headers,
+      extraEnv: channel.extraEnv, gateway,
+    }, tokenRef);
+    return {
+      row,
+      gateway,
+      source: { kind: 'provider', channelId: channel.id, channelName: channel.name },
+    };
   }
 
   /** Resolves a per-channel Pi gateway route when Pi has multiple gateway providers in models.json. */

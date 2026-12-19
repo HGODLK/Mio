@@ -123,7 +123,11 @@ class BrowserRequests {
         state.value = state.value?.copy(action = "正在$label", pending = false)
         return supervisorScope {
             val task = async {
-                withTimeout(15000) {
+                val timeout = when (action) {
+                    "viewport", "screenshot", "open" -> 30000L
+                    else -> 15000L
+                }
+                withTimeout(timeout) {
                     while (!session.visible()) delay(80)
                     session.execute(args)
                 }
@@ -135,10 +139,11 @@ class BrowserRequests {
                     validate(graph)
                     if (!withContext(Dispatchers.IO) { file.isFile }) stop()
                 }
-                val result = task.await()
+                val reply = task.await()
                 check(session.enabled)
                 state.value = state.value?.copy(action = "已$label")
-                JSONObject().put(if (action == "screenshot") "image" else "result", result)
+                // reply 已是协议对象：普通动作 {"result": "..."}，截图 {"image": base64, "meta": {...}}。
+                reply
             } finally { operation = null }
         }
     }

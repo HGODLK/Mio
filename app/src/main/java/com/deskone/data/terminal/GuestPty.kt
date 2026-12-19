@@ -1,139 +1,580 @@
 package com.deskone.data.terminal
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.util.Log
 import com.deskone.core.model.Project
 import com.deskone.engine.runtime.AgentHostLaunch
 import com.deskone.engine.runtime.RuntimeManifest
+import com.termux.terminal.TerminalEmulator
+import com.termux.terminal.TerminalColors
+import com.termux.terminal.TerminalIo
+import com.termux.terminal.TerminalSession
+import com.termux.terminal.TerminalSessionClient
+import com.termux.terminal.TextStyle
+import java.io.BufferedOutputStream
 import java.io.File
-import kotlinx.coroutines.*
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
-/** 会话按工作区隔离，抽屉收起不关闭进程，显式退出才回收。 */
+/** UI 视图挂到 GuestPty 会话上的最小回调，避免 data 层依赖具体 View 类型。 */
+interface TerminalViewBinding {
+    /** 模拟器追加终端字节后请求重绘。 */
+    fun onScreenUpdated()
+
+    /** 终端程序通过 DECTCEM 开关光标显示。 */
+    fun onCursorEnabledChanged(enabled: Boolean)
+}
+
+/**
+ * Guest 内真实 PTY 终端管理器。
+ *
+ * - 每个工作区（project.id）拥有独立会话与终端模拟器；切换窗口/隐藏卡片不会结束进程。
+ * - PTY 由 PRoot Guest 内的 Python 桥通过 `pty.fork()` 创建并 exec 真实交互式 bash，本类只通过
+ *   帧协议向桥的 stdin 写输入/resize，从 stdout 读取原始终端字节送入 Termux [TerminalSession]。
+ * - `TerminalSession` 的持久 emulator（transcript 10000 行）保留屏幕与回滚内容，重新打开卡片时直接恢复。
+ * - 只有当前选中且代际匹配的会话能接收输入与尺寸变更（[TerminalOwnerGuard]），不会跨工作区串输入。
+ *
+ * 除 [select]/[start]/[restart]/[terminate]/[setFontSize]/[bind]/[unbind] 等由界面在主线程调用外，
+ * 输出读取、输入写入与退出回收都在 IO 协程里完成。
+ */
 class GuestPty(private val context: Context, private val scope: CoroutineScope) {
-    data class State(val output: String = "", val alive: Boolean = true)
-    private class Session(val owner: String) {
-        val input = Channel<String>(32)
-        val state = MutableStateFlow(State())
-        lateinit var job: Job
+
+    enum class Status { IDLE, STARTING, RUNNING, EXITED, FAILED }
+
+    data class State(
+        val workspaceId: String = "",
+        val workspaceName: String = "",
+        val guestPath: String = "",
+        val status: Status = Status.IDLE,
+        /** 会话是否处于 STARTING/RUNNING（可接受输入）。 */
+        val alive: Boolean = false,
+        /** 进程退出码；尚未退出时为 null。 */
+        val exitCode: Int? = null,
+        /** 启动失败原因（仅 FAILED）。 */
+        val error: String? = null,
+        /** 最近一次请求的 PTY 行列（真实窗口尺寸在 80ms 防抖后通知 Guest）。 */
+        val rows: Int = TerminalConfig.DEFAULT_ROWS,
+        val cols: Int = TerminalConfig.DEFAULT_COLS,
+        /** 每次启动/重启递增；UI 据此重建视图并绑定到新的 TerminalSession。 */
+        val generation: Long = 0L,
+        /** 当前工作区的终端字号（sp），默认 13，范围 10..24。 */
+        val fontSizeSp: Int = TerminalConfig.DEFAULT_FONT_SP,
+    )
+
+    private inner class WorkspaceTerminal(project: Project) {
+        val id: String = project.id
+        var workspaceName: String = project.name.ifBlank { "工作区" }
+        var guestPath: String = guestPathOf(project)
+        val state = MutableStateFlow(
+            State(workspaceId = id, workspaceName = workspaceName, guestPath = guestPath),
+        )
+
+        @Volatile var run: Run? = null
+        @Volatile var generation: Long = 0L
     }
-    private val sessions = mutableMapOf<String, Session>()
-    private val selected = MutableStateFlow<Session?>(null)
-    private var project: Project? = null
+
+    private val records = LinkedHashMap<String, WorkspaceTerminal>()
+    private val selectedRecord = MutableStateFlow<WorkspaceTerminal?>(null)
+
+    @Volatile private var selectedId: String? = null
+
     @OptIn(ExperimentalCoroutinesApi::class)
-    val state = selected.flatMapLatest { it?.state ?: flowOf(null) }
-        .stateIn(scope, SharingStarted.Eagerly, null)
+    val state: StateFlow<State> = selectedRecord
+        .flatMapLatest { record -> record?.state ?: flowOf(State()) }
+        .stateIn(scope, SharingStarted.Eagerly, State())
 
-    fun select(next: Project) {
-        project = next
-        selected.value = sessions[next.id]
+    /** 当前选中的工作区 id；无工作区时为 null。 */
+    val selectedWorkspaceId: String? get() = selectedId
+
+    /** 切换当前工作区：只切换“当前可见/可输入”的会话，其他工作区的进程与内容保持运行。 */
+    fun select(project: Project) {
+        val record = records.getOrPut(project.id) { WorkspaceTerminal(project) }
+        val name = project.name.ifBlank { "工作区" }
+        val guest = guestPathOf(project)
+        if (record.workspaceName != name || record.guestPath != guest) {
+            record.workspaceName = name
+            record.guestPath = guest
+            record.state.update { it.copy(workspaceName = name, guestPath = guest) }
+        }
+        selectedId = project.id
+        selectedRecord.value = record
     }
 
-    fun start() {
-        val owner = project ?: return
-        if (sessions[owner.id]?.state?.value?.alive == true) return
-        val session = Session(owner.id)
-        sessions[owner.id] = session
-        selected.value = session
-        session.job = scope.launch(Dispatchers.IO) {
-            try {
-                val process = launchShell(owner.guestPath ?: "/root/workspace")
-                try {
-                    coroutineScope {
-                        val reader = launch(Dispatchers.IO) {
-                            val buffer = CharArray(4096)
-                            process.inputStream.bufferedReader().use { stream ->
-                                while (isActive) {
-                                    val count = stream.read(buffer)
-                                    if (count < 0) break
-                                    val chunk = String(buffer, 0, count)
-                                    session.state.update { it.copy(output = (it.output + chunk).takeLast(100_000)) }
-                                }
-                            }
-                        }
-                        val writer = launch(Dispatchers.IO) {
-                            for (chunk in session.input) {
-                                process.outputStream.write(chunk.toByteArray())
-                                process.outputStream.flush()
-                            }
-                        }
-                        try {
-                            reader.join()
-                        } finally {
-                            writer.cancel()
-                            process.destroy()
-                        }
-                    }
-                } finally {
-                    process.destroyForcibly()
+    /** 首次打开终端卡片时自动启动；只有从未启动过的会话会自动启动，exit/手动结束/失败后等待用户显式重试。 */
+    fun ensureStarted(projectId: String? = selectedId) {
+        val record = recordOf(projectId) ?: return
+        if (record.state.value.status != Status.IDLE) return
+        launchRun(record)
+    }
+
+    /** 启动或重建终端（对应标题栏 ＋）；运行中不重复启动，结束时重新创建会话。 */
+    fun start(projectId: String? = selectedId) {
+        val record = recordOf(projectId) ?: return
+        val status = record.state.value.status
+        if (status == Status.STARTING || status == Status.RUNNING) return
+        launchRun(record)
+    }
+
+    /** 重启终端（对应更多菜单“重启终端”）：结束旧进程并换用新一代 TerminalSession，清屏重开 bash。 */
+    fun restart(projectId: String? = selectedId) {
+        val record = recordOf(projectId) ?: return
+        launchRun(record)
+    }
+
+    /** 结束会话（对应更多菜单“结束会话”）：关闭 stdin 触发 Guest 侧挂断，超时后强制回收进程。 */
+    fun terminate(projectId: String? = selectedId) {
+        val record = recordOf(projectId) ?: return
+        record.run?.requestStop()
+    }
+
+    /** 兼容旧入口：结束当前选中工作区的会话。 */
+    fun close() = terminate(selectedId)
+
+    /** 取得某工作区当前代际的 TerminalSession（由 AndroidView 挂载 TerminalView）。 */
+    fun terminalSession(owner: String, generation: Long): TerminalSession? {
+        val record = records[owner] ?: return null
+        val run = record.run ?: return null
+        if (run.generation != generation || record.generation != generation) return null
+        return run.session
+    }
+
+    /** 绑定视图刷新回调；返回是否绑定成功（代际不匹配的旧视图会被拒绝）。 */
+    fun bind(owner: String, generation: Long, binding: TerminalViewBinding?): Boolean {
+        val record = records[owner] ?: return false
+        val run = record.run ?: return false
+        if (run.generation != generation || record.generation != generation) return false
+        run.binding = binding
+        return binding != null
+    }
+
+    /** 解除视图绑定（卡片关闭/视图销毁时调用，不结束进程）。 */
+    fun unbind(owner: String, generation: Long, binding: TerminalViewBinding?) {
+        val record = records[owner] ?: return
+        val run = record.run ?: return
+        if (run.generation != generation) return
+        if (binding == null || run.binding === binding) run.binding = null
+    }
+
+    /** 写入用户输入字节；仅当前选中工作区、当前代际的存活会话可接收。 */
+    fun write(owner: String, data: ByteArray, offset: Int, count: Int): Boolean {
+        if (count <= 0) return false
+        val record = records[owner] ?: return false
+        return record.run?.enqueueInput(record, data, offset, count) ?: false
+    }
+
+    /** 写入 UTF-8 文本（终端视图一次提交的字符/控制字符）。 */
+    fun send(owner: String, text: String): Boolean {
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        return write(owner, bytes, 0, bytes.size)
+    }
+
+    /**
+     * 请求调整真实 PTY 的行列（由 TerminalSession.updateSize 驱动）。立即更新模拟器绘制尺寸，
+     * 对 Guest 的 TIOCSWINSZ 通知经过 80ms 防抖。
+     */
+    fun resize(owner: String, rows: Int, cols: Int): Boolean {
+        val record = records[owner] ?: return false
+        return record.run?.requestResize(record, rows, cols) ?: false
+    }
+
+    /** 设置工作区终端字号（sp），自动收敛到 10..24。 */
+    fun setFontSize(owner: String, sp: Int) {
+        val record = records[owner] ?: return
+        val next = TerminalConfig.clampFontSp(sp)
+        record.state.update { if (it.fontSizeSp == next) it else it.copy(fontSizeSp = next) }
+    }
+
+    /** 纯文本滚动镜像快照（最近 10000 行），用于诊断/导出；屏幕回滚由模拟器 transcript 负责。 */
+    fun transcript(owner: String): String = records[owner]?.run?.scrollback?.snapshot().orEmpty()
+
+    fun isAlive(owner: String): Boolean = records[owner]?.state?.value?.alive == true
+
+    private fun recordOf(projectId: String?): WorkspaceTerminal? =
+        projectId?.let { records[it] } ?: selectedId?.let { records[it] }
+
+    private fun guestPathOf(project: Project): String =
+        project.guestPath?.takeIf { it.isNotBlank() } ?: TerminalConfig.DEFAULT_GUEST_PATH
+
+    /** 创建新一代 Run：先请求结束旧进程（不阻塞新会话），再同步创建 TerminalSession 并异步启动 Guest 进程。 */
+    private fun launchRun(record: WorkspaceTerminal) {
+        val previous = record.run
+        if (previous != null) {
+            record.run = null
+            previous.requestStop()
+        }
+        val nextGeneration = record.generation + 1
+        record.generation = nextGeneration
+        val snapshot = record.state.value
+        val run = Run(record, nextGeneration, snapshot.rows, snapshot.cols)
+        record.run = run
+        record.state.update {
+            it.copy(
+                status = Status.STARTING,
+                alive = true,
+                exitCode = null,
+                error = null,
+                generation = nextGeneration,
+            )
+        }
+        run.start()
+    }
+
+    /**
+     * 一代终端进程 + 对应模拟器会话。generation 防止旧进程/旧视图的迟到事件污染新会话。
+     */
+    private inner class Run(
+        val record: WorkspaceTerminal,
+        val generation: Long,
+        initialRows: Int,
+        initialCols: Int,
+    ) {
+        private val lock = Any()
+        private val outgoing = Channel<ByteArray>(Channel.UNLIMITED)
+        val scrollback = TerminalScrollback(TerminalConfig.SCROLLBACK_LINES)
+        private val startRows = TerminalConfig.clampRows(initialRows)
+        private val startCols = TerminalConfig.clampCols(initialCols)
+        private val resizeDebouncer = TerminalSizeDebouncer(
+            scope = scope,
+            delayMs = TerminalConfig.SIZE_DEBOUNCE_MS,
+            initial = startRows to startCols,
+        ) { rows, cols -> enqueueResize(rows, cols) }
+
+        @Volatile var binding: TerminalViewBinding? = null
+        @Volatile private var closed = false
+        @Volatile private var finished = false
+        @Volatile private var process: Process? = null
+        private var job: Job? = null
+
+        val session: TerminalSession
+
+        init {
+            applyTerminalColors()
+            val io = object : TerminalIo {
+                override fun write(data: ByteArray, offset: Int, count: Int) {
+                    enqueueInput(record, data, offset, count)
                 }
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                session.state.update { it.copy(output = it.output + "\n终端异常：${e.message}") }
-            } finally {
-                session.input.close()
-                session.state.update { it.copy(alive = false, output = it.output + "\n[会话已结束]") }
+
+                override fun resize(columns: Int, rows: Int, cellWidthPixels: Int, cellHeightPixels: Int) {
+                    requestResize(record, rows, columns)
+                }
+
+                override fun finish() {
+                    requestStop()
+                }
+            }
+            val client = object : TerminalSessionClient {
+                override fun onTextChanged(changedSession: TerminalSession) {
+                    binding?.onScreenUpdated()
+                }
+
+                override fun onTitleChanged(changedSession: TerminalSession) = Unit
+
+                override fun onSessionFinished(finishedSession: TerminalSession) = Unit
+
+                override fun onCopyTextToClipboard(session: TerminalSession, text: String) {
+                    copyToClipboard(text)
+                }
+
+                override fun onPasteTextFromClipboard(session: TerminalSession?) {
+                    if (session != null) pasteFromClipboard(session)
+                }
+
+                override fun onBell(session: TerminalSession) = Unit
+
+                override fun onColorsChanged(session: TerminalSession) = Unit
+
+                override fun onTerminalCursorStateChange(state: Boolean) {
+                    binding?.onCursorEnabledChanged(state)
+                }
+
+                override fun setTerminalShellPid(session: TerminalSession, pid: Int) = Unit
+
+                override fun getTerminalCursorStyle(): Int = TerminalEmulator.TERMINAL_CURSOR_STYLE_BLOCK
+
+                override fun logError(tag: String, message: String) {
+                    Log.w(TAG, "$tag: $message")
+                }
+
+                override fun logWarn(tag: String, message: String) {
+                    Log.w(TAG, "$tag: $message")
+                }
+
+                override fun logInfo(tag: String, message: String) = Unit
+                override fun logDebug(tag: String, message: String) = Unit
+                override fun logVerbose(tag: String, message: String) = Unit
+
+                override fun logStackTraceWithMessage(tag: String, message: String, e: Exception) {
+                    Log.w(TAG, "$tag: $message", e)
+                }
+
+                override fun logStackTrace(tag: String, e: Exception) {
+                    Log.w(TAG, tag, e)
+                }
+            }
+            session = TerminalSession(
+                "DeskOne-${record.id}-$generation",
+                io,
+                TerminalConfig.SCROLLBACK_LINES,
+                client,
+            )
+            // 视图挂载前先建立模拟器，保证最早输出（含启动错误）不会丢失；TerminalView 挂载后会 resize 到实际尺寸。
+            session.initializeExternalEmulator(startCols, startRows)
+        }
+
+        fun start() {
+            job = scope.launch(Dispatchers.IO) {
+                var exitCode = -1
+                try {
+                    val launched = launchShell(record.guestPath, startRows, startCols)
+                    var stopImmediately = false
+                    synchronized(lock) {
+                        if (closed) stopImmediately = true else process = launched
+                    }
+                    if (stopImmediately) {
+                        launched.destroyForcibly()
+                        runCatching { launched.waitFor() }
+                        finishRun(-1)
+                        return@launch
+                    }
+                    updateRunState { it.copy(status = Status.RUNNING, alive = true) }
+                    coroutineScope {
+                        val reader = launch(Dispatchers.IO) { pumpOutput(launched) }
+                        val writer = launch(Dispatchers.IO) { pumpInput(launched) }
+                        exitCode = launched.waitFor()
+                        // 进程已退出：关闭控制通道让 writer 收尾，并等待输出读取排空（最多 2 秒）。
+                        outgoing.close()
+                        withTimeoutOrNull(OUTPUT_DRAIN_MS) { reader.join() }
+                        reader.cancel()
+                        writer.cancel()
+                    }
+                    finishRun(exitCode)
+                } catch (e: CancellationException) {
+                    process?.let { if (it.isAlive) it.destroyForcibly() }
+                    throw e
+                } catch (t: Throwable) {
+                    handleLaunchFailure(t)
+                } finally {
+                    outgoing.close()
+                    resizeDebouncer.cancel()
+                }
             }
         }
-    }
 
-    fun send(owner: String, text: String): Boolean {
-        val session = selected.value ?: return false
-        return session.owner == owner && session.input.trySend(text).isSuccess
-    }
-
-    fun close() {
-        val owner = project ?: return
-        sessions.remove(owner.id)?.job?.cancel()
-        selected.value = null
-    }
-
-    private fun launchShell(directory: String): Process {
-        val root = File(context.filesDir, "runtime/rootfs")
-        require(root.isDirectory) { "请等待运行时就绪" }
-        val tmp = File(context.cacheDir, "proot-tmp").apply { mkdirs() }
-        val native = context.applicationInfo.nativeLibraryDir
-        val manifest = RuntimeManifest.load(context)
-        val argv = AgentHostLaunch.prootArgv(native, root, tmp.path, manifest,
-            extraEnv = mapOf("TERM" to "dumb", "HISTFILE" to "/dev/null", "PS1" to "\\w > "),
-            guestArgv = listOf("/usr/bin/python3", "-I", "-u", "-c", BRIDGE, directory))
-        val builder = ProcessBuilder(argv).directory(context.filesDir).redirectErrorStream(true)
-        builder.environment().apply {
-            clear()
-            putAll(AgentHostLaunch.hostEnv(manifest, root, tmp.path, native))
+        private suspend fun pumpOutput(proc: Process) {
+            val buffer = ByteArray(16 * 1024)
+            try {
+                proc.inputStream.use { input ->
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        if (count == 0) continue
+                        val chunk = buffer.copyOf(count)
+                        scrollback.append(chunk, 0, count)
+                        if (!finished) session.appendOutput(chunk, 0, count)
+                    }
+                }
+            } catch (_: IOException) {
+                // 进程结束或通道关闭，由 waitFor 统一收尾。
+            }
         }
-        return builder.start()
+
+        private suspend fun pumpInput(proc: Process) {
+            try {
+                BufferedOutputStream(proc.outputStream, 16 * 1024).use { out ->
+                    while (true) {
+                        val first = outgoing.receiveCatching().getOrNull() ?: break
+                        out.write(first)
+                        // 把队列里已有的帧一起写出后 flush，避免逐键 flush 带来的延迟。
+                        while (true) {
+                            val next = outgoing.tryReceive().getOrNull() ?: break
+                            out.write(next)
+                        }
+                        out.flush()
+                    }
+                }
+            } catch (_: IOException) {
+                // 进程已退出，控制通道随即关闭。
+            }
+        }
+
+        fun enqueueInput(record: WorkspaceTerminal, data: ByteArray, offset: Int, count: Int): Boolean {
+            if (count <= 0) return false
+            val accepts = TerminalOwnerGuard.accepts(
+                selectedOwner = selectedId,
+                sessionOwner = record.id,
+                currentGeneration = record.generation,
+                eventGeneration = generation,
+                running = !closed && !finished && record.run === this,
+            )
+            if (!accepts) return false
+            // 输入前先发送待定的窗口尺寸，保证随后键入的 `stty size` 等命令看到最终尺寸。
+            resizeDebouncer.flush()
+            return outgoing.trySend(TerminalProtocol.encodeInput(data, offset, count)).isSuccess
+        }
+
+        fun requestResize(record: WorkspaceTerminal, rows: Int, cols: Int): Boolean {
+            val accepts = TerminalOwnerGuard.accepts(
+                selectedOwner = selectedId,
+                sessionOwner = record.id,
+                currentGeneration = record.generation,
+                eventGeneration = generation,
+                running = !closed && !finished && record.run === this,
+            )
+            if (!accepts) return false
+            val safeRows = TerminalConfig.clampRows(rows)
+            val safeCols = TerminalConfig.clampCols(cols)
+            updateRunState { it.copy(rows = safeRows, cols = safeCols) }
+            resizeDebouncer.request(safeRows, safeCols)
+            return true
+        }
+
+        private fun enqueueResize(rows: Int, cols: Int) {
+            if (closed || finished) return
+            outgoing.trySend(TerminalProtocol.encodeResize(rows, cols))
+        }
+
+        /** 请求结束本代进程：先关 stdin 让 Guest 收到挂断，宽限后依次 destroy/destroyForcibly。 */
+        fun requestStop() {
+            synchronized(lock) {
+                if (closed) return
+                closed = true
+            }
+            resizeDebouncer.cancel()
+            outgoing.close()
+            val proc = process
+            scope.launch(Dispatchers.IO) {
+                if (proc == null) return@launch
+                try {
+                    if (!proc.waitFor(STOP_GRACE_MS, TimeUnit.MILLISECONDS)) {
+                        proc.destroy()
+                        if (!proc.waitFor(STOP_KILL_MS, TimeUnit.MILLISECONDS)) proc.destroyForcibly()
+                    }
+                } catch (_: InterruptedException) {
+                    proc.destroyForcibly()
+                    Thread.currentThread().interrupt()
+                }
+            }
+        }
+
+        private fun finishRun(exitCode: Int) {
+            synchronized(lock) {
+                if (finished) return
+                finished = true
+            }
+            resizeDebouncer.cancel()
+            outgoing.close()
+            updateRunState {
+                it.copy(status = Status.EXITED, alive = false, exitCode = exitCode, error = null)
+            }
+            // 旧代际也要通知它自己的模拟器收尾，释放队列并显示结束提示。
+            session.notifyProcessExited(exitCode)
+        }
+
+        private fun handleLaunchFailure(error: Throwable) {
+            synchronized(lock) {
+                if (finished) return
+                finished = true
+                closed = true
+            }
+            resizeDebouncer.cancel()
+            outgoing.close()
+            val message = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
+            val text = "\r\n终端启动失败：$message\r\n".toByteArray(Charsets.UTF_8)
+            scrollback.append(text, 0, text.size)
+            session.appendOutput(text, 0, text.size)
+            session.notifyProcessExited(-1)
+            updateRunState {
+                it.copy(status = Status.FAILED, alive = false, exitCode = -1, error = message)
+            }
+        }
+
+        private fun updateRunState(transform: (State) -> State) {
+            if (record.run !== this || record.generation != generation) return
+            record.state.update { if (it.generation == generation) transform(it) else it }
+        }
+
+        private fun launchShell(directory: String, rows: Int, cols: Int): Process {
+            val root = File(context.filesDir, "runtime/rootfs")
+            require(root.isDirectory) { "请等待运行时就绪" }
+            val tmp = File(context.cacheDir, "proot-tmp").apply { mkdirs() }
+            val native = context.applicationInfo.nativeLibraryDir
+            val manifest = RuntimeManifest.load(context)
+            val argv = AgentHostLaunch.prootArgv(
+                nativeLibDir = native,
+                rootfs = root,
+                tmpDir = tmp.path,
+                manifest = manifest,
+                extraEnv = mapOf(
+                    "TERM" to "xterm-256color",
+                    "COLORTERM" to "truecolor",
+                    "LANG" to "C.UTF-8",
+                ),
+                guestArgv = listOf(
+                    "/usr/bin/python3", "-I", "-u", "-c", GuestPtyBridge.SCRIPT,
+                    directory, rows.toString(), cols.toString(),
+                ),
+            )
+            val builder = ProcessBuilder(argv).directory(context.filesDir).redirectErrorStream(true)
+            builder.environment().apply {
+                clear()
+                putAll(AgentHostLaunch.hostEnv(manifest, root, tmp.path, native))
+            }
+            return builder.start()
+        }
     }
 
-    // 行模式交互，终端驱动负责回显、控制字符和前台进程组。
+    private fun copyToClipboard(text: String) {
+        if (text.isEmpty()) return
+        runCatching {
+            val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return@runCatching
+            clipboard.setPrimaryClip(ClipData.newPlainText("DeskOne 终端", text))
+        }
+    }
+
+    /** 终端正文固定深色主题：背景 #0E1014、前景 #DDE3EB、方块光标同前景色（不随全局明暗主题变化）。 */
+    private fun applyTerminalColors() {
+        synchronized(GuestPty::class.java) {
+            val colors = TerminalColors.COLOR_SCHEME.mDefaultColors
+            colors[TextStyle.COLOR_INDEX_FOREGROUND] = TerminalConfig.TERMINAL_FOREGROUND
+            colors[TextStyle.COLOR_INDEX_BACKGROUND] = TerminalConfig.TERMINAL_BACKGROUND
+            colors[TextStyle.COLOR_INDEX_CURSOR] = TerminalConfig.TERMINAL_CURSOR
+        }
+    }
+
+    private fun pasteFromClipboard(session: TerminalSession) {
+        val text = runCatching {
+            val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return@runCatching null
+            val clip = clipboard.primaryClip ?: return@runCatching null
+            if (clip.itemCount <= 0) return@runCatching null
+            clip.getItemAt(0).coerceToText(context)?.toString()
+        }.getOrNull()
+        if (text.isNullOrEmpty()) return
+        val emulator = session.emulator
+        if (emulator != null) emulator.paste(text) else session.write(text)
+    }
+
     private companion object {
-        const val BRIDGE = """
-import os, pty, select, sys, termios
-os.chdir(sys.argv[1])
-pid, master = pty.fork()
-if pid == 0:
-    termios.tcsetwinsize(0, (32, 120))
-    os.execv('/bin/bash', ['bash', '--noprofile', '--norc', '--noediting', '-i'])
-try:
-    while True:
-        ready, _, _ = select.select([0, master], [], [])
-        for fd in ready:
-            try:
-                data = os.read(fd, 8192)
-            except OSError:
-                sys.exit()
-            if not data:
-                sys.exit()
-            dest = master if fd == 0 else 1
-            while data:
-                data = data[os.write(dest, data):]
-finally:
-    os.close(master)
-"""
+        const val TAG = "DeskTerminal"
+        const val OUTPUT_DRAIN_MS = 2_000L
+        const val STOP_GRACE_MS = 1_200L
+        const val STOP_KILL_MS = 800L
     }
 }

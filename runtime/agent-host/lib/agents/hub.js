@@ -27,7 +27,7 @@
 // prompt at a time, so the hub keeps that queue for it (#hold, #drain) and
 // announces it with the same `pending.changed` events the native queues emit.
 import { createHash, randomUUID } from 'node:crypto';
-import { accessSync, constants, statSync } from 'node:fs';
+import { accessSync, constants, mkdirSync, statSync } from 'node:fs';
 import { mkdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
@@ -38,7 +38,7 @@ import { WslScanner, indexWslMatches } from './wsl-scan.js';
 import { installationOf, installAgent, versionMismatch } from './agent-install.js';
 import { CustomAcpAgents, customAgentRow } from './custom-acp.js';
 import { cleanAgentDiagnostic } from './diagnostics.js';
-import { activeApiKey, agyApiKeyEnv, API_KEY_BACKENDS, listApiKeys, removeApiKey, saveApiKey, useApiKey } from './api-keys.js';
+import { activeApiKey, agyApiKeyEnv, API_KEY_BACKENDS, listApiKeys, removeApiKey, saveApiKey, useApiKey, writeJson } from './api-keys.js';
 import { attachCustomAcpEnv, attachPresetAcpChannel, channelHomeSlug, cleanChannelHome, resolveAcpChannelEnv, resolveDshArgs, resolveQwenArgs, dshModelId, dshModelKey, selectDshModel } from './acp-env.js';
 import { detectOAuth, nativeProtocolOf } from './oauth-detect.js';
 import { Asks, permissionOf } from './asks.js';
@@ -113,6 +113,12 @@ const withTimeout = (promise, ms, fallback) => {
   return Promise.race([promise, new Promise(resolve => { timer = setTimeout(() => resolve(fallback), ms); })])
     .finally(() => clearTimeout(timer));
 };
+
+// DeskOne：来源隔离会话只接收官方登录或指定渠道自己的路由，清掉可能盖过它的第三方环境变量。
+const PROVIDER_ENV = /^(?:ANTHROPIC_(?:API_KEY|AUTH_TOKEN|BASE_URL|CUSTOM_HEADERS|MODEL|DEFAULT_[A-Z0-9_]+)|CLAUDE_CODE_(?:API_BASE_URL|OAUTH_TOKEN|CUSTOM_OAUTH_URL|USE_[A-Z0-9_]+|GATEWAY[A-Z0-9_]*)|OPENAI_(?:API_KEY|BASE_URL|ORGANIZATION|PROJECT)|CODEX_API_KEY|CODEX_BASE_URL)$/i;
+function withoutProviderEnv(env) {
+  return Object.fromEntries(Object.entries(env ?? {}).filter(([key]) => !PROVIDER_ENV.test(key)));
+}
 
 const kindOf = id => (id.startsWith('acp:') ? 'acp' : 'native');
 const optional = (name, value) => (value === undefined ? {} : { [name]: value });
@@ -203,6 +209,7 @@ export class AgentHub {
   #gatewayModule;
   #gateway;
   #pinnedGatewayRoutes = new Map(); // backendId -> pre-switch gateway route snapshot kept alive for running gateway sessions
+  #sourceRoutes = new Map(); // DeskOne：slug -> { backendId, channelId }，会话级来源的独立网关路由
   #backendMap;
   #specs = new Map();
   #baseCommands = new Map();
@@ -411,7 +418,7 @@ export class AgentHub {
 
   #debug = message => this.#logger?.debug?.(`agents: ${cleanAgentDiagnostic(message)}`);
 
-  #host(backendId, cwd, locale, mcpServers, { envSnapshot } = {}) {
+  #host(backendId, cwd, locale, mcpServers, { envSnapshot, dataDir, isolateSource = false } = {}) {
     const logger = this.#logger;
     const hub = this;
     const overridePath = this.#cliPaths.getSync(backendId);
@@ -425,6 +432,7 @@ export class AgentHub {
         else if (backendId === 'codex') overrides.CODEX_EXECUTABLE = overridePath;
       }
       env = Object.keys(overrides).length > 0 ? normalizeEnv(baseEnv, overrides) : baseEnv;
+      if (isolateSource) env = withoutProviderEnv(env);
     }
     return {
       cwd,
@@ -436,7 +444,7 @@ export class AgentHub {
       ...(overridePath ? { executableOverride: overridePath } : {}),
       // proot has neither bubblewrap nor Landlock.
       ...(this.#phone ? { sandboxAvailable: false } : {}),
-      dataDir: this.#dataDir(backendId),
+      dataDir: dataDir ?? this.#dataDir(backendId),
       appVersion: this.#appVersion,
       locale: () => (locale === 'en' ? 'en' : 'zh'),
       // The DSH credential store, opened when a backend asks: Codex reads an API key's token (api-keys.js) here.
@@ -904,9 +912,76 @@ export class AgentHub {
     return endpointBackendId ? this.#gateway.endpointFor(endpointBackendId) : this.#gateway;
   }
 
+  /** DeskOne：为指定渠道启动/复用一个独立回环网关 slug，不改变后端的全局绑定。 */
+  async #ensureSourceGateway(backendId, slug) {
+    const gwModule = await this.#loadGatewayModule();
+    if (!this.#gateway) {
+      const slugOf = gwModule.backendSlugFor ?? channelHomeSlug;
+      this.#gateway = gwModule.createChannelGateway({
+        resolveRoute: slugKey => this.#resolveGatewayRoute(slugKey, slugOf),
+        log: this.#debug,
+      });
+    }
+    await this.#gateway.ensureStarted();
+    return this.#gateway.endpointFor(backendId, slug);
+  }
+
+  /**
+   * DeskOne：把一次会话的模型来源固化成独立 dataDir。
+   * 官方登录目录不含任何渠道；服务商目录只含所选渠道且指向独立网关路由。
+   */
+  async #prepareSource(backendId, source) {
+    if (source === undefined || source === null) return { source: undefined, home: undefined, gateway: false };
+    if (backendId !== 'claude' && backendId !== 'codex') {
+      throw new AgentError('source-unsupported', 'only Claude Code and Codex support a per-session model source');
+    }
+    if (typeof source !== 'object' || Array.isArray(source)) throw new AgentError('bad-request', 'source must be an object');
+    const homeOf = slug => join(this.#dataDir(backendId), 'sources', slug);
+    if (source.kind === 'official') {
+      const home = homeOf('official');
+      await mkdir(home, { recursive: true });
+      writeJson(join(home, 'channels.json'), { channels: [] });
+      return { source: { kind: 'official' }, home, gateway: false };
+    }
+    if (source.kind === 'provider') {
+      const channelId = typeof source.channelId === 'string' ? source.channelId.trim() : '';
+      if (!channelId || channelId.length > 128) throw new AgentError('bad-request', 'source.channelId is required');
+      const { module } = await this.#backends();
+      const channels = this.#getChannels(module);
+      const entry = channels.resolveSource(channelId);
+      if (!entry) throw new AgentError('unknown-channel', 'no such channel on this host or it has no key');
+      let gatewayEndpoint;
+      if ((entry.channel.transport ?? 'direct') === 'gateway') {
+        const gwModule = await this.#loadGatewayModule();
+        const backendSlug = gwModule.backendSlugFor?.(backendId) ?? backendId.replace(/[^a-z0-9-]/gi, '').toLowerCase();
+        const slug = `${backendSlug}-src-${createHash('sha256').update(channelId).digest('hex').slice(0, 8)}`;
+        this.#sourceRoutes.set(slug, { backendId, channelId });
+        gatewayEndpoint = await this.#ensureSourceGateway(backendId, slug);
+        if (!gatewayEndpoint) throw new AgentError('gateway-unavailable', 'local channel gateway is not available');
+      }
+      const profile = channels.nativeSourceRow(backendId, channelId, gatewayEndpoint);
+      const home = homeOf(`provider-${channelId.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 64)}-${createHash('sha256').update(channelId).digest('hex').slice(0, 6)}`);
+      await mkdir(home, { recursive: true });
+      writeJson(join(home, 'channels.json'), { channels: [profile.row], active: profile.row.id });
+      return { source: profile.source, home, gateway: profile.gateway };
+    }
+    throw new AgentError('bad-request', 'source.kind must be official or provider');
+  }
+
   #resolveGatewayRoute(slug, slugOf) {
     if (!this.#vendor || typeof this.#vendor.fileChannelTokens !== 'function') return null;
     const channels = this.#getChannels(this.#vendor);
+    const source = this.#sourceRoutes.get(slug);
+    if (source !== undefined) {
+      const resolved = channels.resolveSource(source.channelId);
+      return resolved ? {
+        backendId: source.backendId,
+        channel: resolved.channel,
+        token: resolved.token,
+        fallbacks: resolved.fallbacks,
+        nativeProtocol: nativeProtocolOf(source.backendId),
+      } : null;
+    }
     for (const backendId of targetIdsOf(this.#backendMap)) {
       if (slugOf(backendId) !== slug) continue;
       const resolved = channels.resolveForBackend(backendId);
@@ -1238,7 +1313,7 @@ export class AgentHub {
     }
   }
 
-  async #start({ backendId, target, locale, mode, waitForSlot = false, requesterKey }) {
+  async #start({ backendId, target, locale, mode, waitForSlot = false, requesterKey, source, prepared = false }) {
     // Removing a registration only prevents future processes, not reattachment.
     const requestedKey = target.kind === 'resume' ? `${backendId}/${target.sessionId}` : undefined;
     if (this.#live.has(requestedKey)) {
@@ -1248,6 +1323,7 @@ export class AgentHub {
     await this.settings();
     const backend = (await this.#backends()).backends.get(backendId);
     if (backend === undefined) throw new AgentError('unknown-backend', `unknown backend ${backendId}`);
+    const sourceInfo = await this.#prepareSource(backendId, source);
     // 启动前检查已安装版本，避免升级 DeskOne 后悄悄沿用不兼容的 CLI。
     const pin = installationOf(backendId, this.#vendor);
     if (pin && ['claude', 'codex', 'acp:dsh', 'acp:agy'].includes(backendId)) {
@@ -1284,9 +1360,11 @@ export class AgentHub {
     }
     if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
     let viaGateway = false;
-    if (typeof this.#vendor?.fileChannelTokens === 'function') {
+    if (sourceInfo.home === undefined && typeof this.#vendor?.fileChannelTokens === 'function') {
       viaGateway = await this.#channelOp(channels =>
         channels.syncGatewayForBackend(backendId, target => this.#ensureGateway(target)));
+    } else if (sourceInfo.home !== undefined) {
+      viaGateway = sourceInfo.gateway;
     }
     const cwd = target.kind === 'create' ? target.cwd : target.cwd ?? process.cwd();
     const mcpKey = this.#mcpKeys.get(requestedKey) ?? randomUUID();
@@ -1299,7 +1377,13 @@ export class AgentHub {
     await this.#cliPaths.all().catch(() => {});
     const envSnapshot = await this.#cliEnv.resolve().catch(() => undefined);
     let session;
-    try { session = await backend.open(target, this.#host(backendId, cwd, locale, servers, { envSnapshot })); }
+    try {
+      session = await backend.open(target, this.#host(backendId, cwd, locale, servers, {
+        envSnapshot,
+        dataDir: sourceInfo.home,
+        isolateSource: sourceInfo.home !== undefined,
+      }));
+    }
     catch (error) { lent?.end(); throw error; }
     const key = `${backendId}/${session.ref.sessionId}`;
     lent?.bind(key);
@@ -1324,7 +1408,7 @@ export class AgentHub {
     const startedAt = Date.now();
     const live = {
       dshChannel,
-      key, backendId, label: backend.descriptor?.label ?? backendId, session, viaGateway, feed: this.node.feed(`s/${key}`, { maxEntries: MAX_LOG }), awaited: 0, claiming: Boolean(waitForSlot), settled: new Map(), lent, images: new Map(), submissions: new Map(), clients: new Set(), lastActive: startedAt, startedAt,
+      key, backendId, label: backend.descriptor?.label ?? backendId, session, viaGateway, source: sourceInfo.source, prepared: prepared === true, feed: this.node.feed(`s/${key}`, { maxEntries: MAX_LOG }), awaited: 0, claiming: Boolean(waitForSlot), settled: new Map(), lent, images: new Map(), submissions: new Map(), clients: new Set(), lastActive: startedAt, startedAt,
       staged: new StagedImages(), inputImages: new Map(), cost: new SessionCost(), asks: new Asks(() => this.#peers?.asking()),
       instructionFiles: new Map(),
       queue: [], // ACP only: inputs waiting for the turn to end, oldest first ({input, staged, sent})
@@ -1427,6 +1511,7 @@ export class AgentHub {
       modes = { current: live.desiredMode, options: [DEFAULT_MODE_OPTION] };
     }
     return {
+      ...(live.source === undefined ? {} : { source: live.source }),
       ...(process.env.DESKONE_BROWSER === '1' ? { browserKey: this.#mcpKeys.get(key) } : {}),
       ...Object.fromEntries(FLAGS.map(name => [name, capabilities[name] !== undefined])),
       ...Object.fromEntries(Object.entries(METHODS).map(([flag, [name, method]]) => [flag, typeof capabilities[name]?.[method] === 'function'])),
@@ -1477,6 +1562,8 @@ export class AgentHub {
   async submit(key, input, placement = 'turn') {
     const live = this.#require(key);
     live.lastActive = Date.now();
+    // 第一条输入起就是正式会话：预备标记在主机侧也立即清除，discard 不再能关闭它。
+    live.prepared = false;
     const fingerprint = createHash('sha256').update(JSON.stringify([placement, input.text, input.images])).digest('hex');
     const previous = live.submissions.get(input.clientMessageId);
     if (previous) {
@@ -1907,6 +1994,19 @@ export class AgentHub {
     this.#notifySlot();
   }
 
+  /** DeskOne：只回收本客户端创建且尚未收到任何输入的预备会话，正式会话永不在此关闭。 */
+  async discard(key) {
+    const live = this.#live.get(key);
+    if (live === undefined) return { discarded: false, reason: 'not-live' };
+    if (live.prepared !== true) return { discarded: false, reason: 'not-prepared' };
+    if (live.submissions.size > 0) {
+      live.prepared = false;
+      return { discarded: false, reason: 'has-input' };
+    }
+    await this.close(key);
+    return { discarded: true };
+  }
+
   async closeAll(backendId) {
     const lives = [...this.#live.values()]
       .filter(live => backendId === undefined || live.backendId === backendId);
@@ -1949,6 +2049,8 @@ export class AgentHub {
       status: live.session.status,
       model: live.model,
       title: live.title,
+      ...(live.prepared === true ? { prepared: true } : {}),
+      ...(live.source === undefined ? {} : { source: live.source }),
       ...(live.syntheticBypass ? { syntheticBypass: true } : {}),
     };
   }

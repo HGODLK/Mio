@@ -10,10 +10,13 @@ import android.view.DragEvent as AndroidDragEvent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -50,7 +53,9 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -63,6 +68,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draganddrop.DragAndDropEvent
 import androidx.compose.ui.draganddrop.DragAndDropTarget
@@ -75,7 +81,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.isShiftPressed
@@ -92,6 +97,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -102,12 +108,12 @@ import com.deskone.data.image.CompressedImage
 import com.deskone.data.image.ImageCompressor
 import com.deskone.dsh.AgentInputImage
 import com.deskone.dsh.AgentSessionCapabilities
+import com.deskone.motion.deskTween
 import com.deskone.state.SettingsSection
-import com.deskone.state.platformModes
 import com.deskone.state.VisualPolicy
+import com.deskone.state.platformModes
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
-import com.deskone.motion.deskTween
 import com.deskone.ui.components.AnchoredPopup
 import com.deskone.ui.components.DeskBackdropGlass
 import com.deskone.ui.components.DeskGlassDefaults
@@ -119,8 +125,9 @@ import java.util.UUID
 private data class PendingImage(val id: String, val image: CompressedImage)
 
 /**
- * 输入框底部：左边是 +（文件引用、选图、粘贴图片）与当前 Agent 的权限模式，
- * 右边是 Agent · 模型 · 思考强度。图片在加入时压缩，按当前模型声明判断是否允许发送。
+ * 输入框底部：左边是 +（文件引用、选图、粘贴图片）与当前 Agent 的真实权限模式，
+ * 右边是真实模型 ID 与推理等级。所有选项来自后端确认的 capabilities；
+ * 模型切换期间只让底部控制区进入加载状态，保留文字、图片和光标并禁止提交。
  */
 @Composable
 fun ComposerPane(
@@ -143,21 +150,14 @@ fun ComposerPane(
     val caps = allCaps[thread.id]
     val snapshot by graph.agent.snapshot.collectAsState()
     val providers by graph.providers.providers.collectAsState()
+    val preparingThreads by graph.agent.preparingThreads.collectAsState()
+    val switchState by graph.agent.modelSwitch.state.collectAsState()
     val info = snapshot.backends.firstOrNull { it.id == thread.backend.wire }
     val activeRecord = providers.firstOrNull { thread.backend.wire in it.bindings && it.available && !it.pending }
-    val engine by graph.engine.status.collectAsState()
-    LaunchedEffect(engine.ready, thread.id, thread.backend, info?.installed, info?.stale, info?.auth, activeRecord, thread.isDraft) {
-        if (thread.isDraft) graph.agent.prepareDraft(thread,activeRecord)
-        if (!engine.ready || thread.backend == AgentBackend.NONE) return@LaunchedEffect
-        if (info?.stale == true) {
-            graph.agent.refreshBackends(refresh = true)
-        } else if (info?.installed == true && caps == null && !streaming &&
-            (activeRecord != null || info.authOk || thread.backend == AgentBackend.DSH || thread.remoteSessionId != null)) {
-            graph.agent.loadModels(thread.id) {}
-        }
-    }
-    val loggedInAccount = info?.authOk == true && info.activeChannel == null
-    val supportsImages = VisualPolicy.supportsImages(activeRecord, caps?.model, loggedInAccount, caps?.images != null)
+    val switching = switchState.switching && switchState.threadId == thread.id
+    val preparing = thread.id in preparingThreads
+    val busyOptions = switching || preparing
+    val supportsImages = VisualPolicy.supportsImages(activeRecord, caps?.model, info?.authOk == true && info.activeChannel == null, caps?.images != null)
     val maxImages = (caps?.images?.maxImagesPerMessage ?: 0).takeIf { it > 0 } ?: 4
     val targetBytes = minOf(5L * 1024 * 1024, (caps?.images?.maxImageBytes ?: 0L).takeIf { it > 0 } ?: (2L * 1024 * 1024))
     val pendingImages = remember(thread.id) { mutableStateListOf<PendingImage>() }
@@ -227,10 +227,9 @@ fun ComposerPane(
     }
 
     var field by remember(thread.id) {
-        mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(draft, androidx.compose.ui.text.TextRange(draft.length)))
+        mutableStateOf(TextFieldValue(draft, androidx.compose.ui.text.TextRange(draft.length)))
     }
-    val displayField = if (field.text == draft) field else
-        androidx.compose.ui.text.input.TextFieldValue(draft, androidx.compose.ui.text.TextRange(draft.length))
+    val displayField = if (field.text == draft) field else TextFieldValue(draft, androidx.compose.ui.text.TextRange(draft.length))
     androidx.compose.runtime.SideEffect { if (field != displayField) field = displayField }
     val inputFocus = remember { FocusRequester() }
     var mention by remember(thread.id) { mutableStateOf<androidx.compose.ui.text.TextRange?>(null) }
@@ -238,12 +237,12 @@ fun ComposerPane(
         com.deskone.ui.FileChooser(graph, { mention = null; inputFocus.requestFocus() }) { path ->
             val reference = if (path.any { it.isWhitespace() }) "@\"$path\" " else "@$path "
             val updated = draft.replaceRange(range.min, range.max, reference)
-            field = androidx.compose.ui.text.input.TextFieldValue(updated, androidx.compose.ui.text.TextRange(range.min + reference.length))
+            field = TextFieldValue(updated, androidx.compose.ui.text.TextRange(range.min + reference.length))
             onDraftChange(updated)
         }
     }
     val shell by graph.shell.state.collectAsState()
-    LaunchedEffect(shell.composerFocus) {
+    androidx.compose.runtime.LaunchedEffect(shell.composerFocus) {
         if (shell.composerFocus > 0) inputFocus.requestFocus()
     }
     val setupHint = when {
@@ -251,8 +250,8 @@ fun ComposerPane(
         info != null && !info.stale && !info.installed -> "请在设置中下载所选后端"
         else -> null
     }
-    val canSend = setupHint == null && !streaming && !imageBusy && (draft.isNotBlank() || pendingImages.isNotEmpty()) &&
-        supportsOrNoImages(pendingImages.size, supportsImages)
+    val canSend = setupHint == null && caps != null && !streaming && !busyOptions && !imageBusy &&
+        (draft.isNotBlank() || pendingImages.isNotEmpty()) && supportsOrNoImages(pendingImages.size, supportsImages)
     fun submit() {
         if (!canSend) return
         val images = pendingImages.map { AgentInputImage(it.image.mediaType, it.image.base64, it.image.name) }
@@ -263,10 +262,11 @@ fun ComposerPane(
     }
 
     val lightSurface = palette.base.luminance() > 0.5f
-    DeskBackdropGlass(
-        backdropLayer = backdropLayer,
-        backdropBounds = backdropBounds,
-        modifier = modifier.fillMaxWidth().padding(horizontal = 14.dp)
+    val controlsAlpha by animateFloatAsState(if (busyOptions) 0.55f else 1f, deskTween(160), label = "输入控制区")
+    Column(
+        modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp)
             .onPreviewKeyEvent { event ->
                 if ((event.key == Key.Enter || event.key == Key.NumPadEnter) && !event.isShiftPressed && !event.isAltPressed && field.composition == null) {
                     if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) submit()
@@ -280,112 +280,139 @@ fun ComposerPane(
                 shouldStartDragAndDrop = { event -> !imageBusy && imageUris(event.toAndroidDragEvent().clipData).isNotEmpty() },
                 target = dropTarget,
             ),
-        shape = RoundedCornerShape(DeskGlassDefaults.CornerRadius),
-        blurRadius = DeskGlassDefaults.BlurRadius,
-        containerColor = if (lightSurface) Color.White.copy(alpha = 0.42f) else palette.container.copy(alpha = DeskGlassDefaults.DarkContainerAlpha),
-        fallbackColor = if (lightSurface) Color(0xFFF6F7F8) else palette.container,
-        border = BorderStroke(1.dp, if (lightSurface) Color(0xFFE0E2E6) else Color.White.copy(alpha = 0.14f)),
-        shadowElevation = 0.dp,
-        priority = 5,
     ) {
-        Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 10.dp, top = 12.dp, bottom = 8.dp)) {
-            if (pendingImages.isNotEmpty()) {
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    pendingImages.forEach { item ->
-                        Box(Modifier.size(60.dp)) {
-                            val bitmap = remember(item.id) {
-                                runCatching {
-                                    val raw = Base64.decode(item.image.base64, Base64.NO_WRAP)
-                                    BitmapFactory.decodeByteArray(raw, 0, raw.size).asImageBitmap()
-                                }.getOrNull()
-                            }
-                            if (bitmap != null) Image(bitmap = bitmap, contentDescription = item.image.name ?: "待发送图片", contentScale = ContentScale.Crop, modifier = Modifier.size(60.dp).clip(RoundedCornerShape(12.dp)))
-                            Box(Modifier.align(Alignment.TopEnd).size(20.dp).clip(CircleShape).background(palette.highest).clickable {
-                                pendingImages.removeAll { it.id == item.id }; imageMessage = null
-                            }, contentAlignment = Alignment.Center) {
-                                Icon(Icons.Rounded.Close, contentDescription = "移除图片", tint = palette.textPrimary, modifier = Modifier.size(12.dp))
-                            }
-                        }
-                    }
-                }
-            }
-            if (dropHover.value) Text("松开以添加图片", color = palette.accent, fontSize = DeskType.caption, modifier = Modifier.padding(bottom = 6.dp))
-            if (imageBusy) Text("正在压缩图片（长边 2048）…", color = palette.accent, fontSize = DeskType.caption, modifier = Modifier.padding(bottom = 6.dp))
-            if (pendingImages.isNotEmpty() && !supportsImages) Text("当前模型不支持图片，已选图片不允许发送，请先移除。", color = palette.danger, fontSize = DeskType.caption, modifier = Modifier.padding(bottom = 6.dp))
-            imageMessage?.let { Text(it, color = palette.approval, fontSize = DeskType.caption, modifier = Modifier.padding(bottom = 6.dp)) }
-
-            BasicTextField(
-                value = displayField,
-                onValueChange = { next ->
-                    field = next
-                    if (next.text != draft) {
-                        val cursor = next.selection.end
-                        if (next.composition == null && next.text.length == draft.length + 1 &&
-                            next.text.getOrNull(cursor - 1) == '@' && (cursor == 1 || next.text.getOrNull(cursor - 2)?.isWhitespace() == true)
-                        ) mention = androidx.compose.ui.text.TextRange(cursor - 1, cursor)
-                        onDraftChange(next.text)
-                    }
-                },
-                textStyle = TextStyle(color = palette.textPrimary, fontSize = DeskType.body, lineHeight = 22.sp),
-                cursorBrush = SolidColor(palette.accent),
-                maxLines = 8,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { submit() }),
-                modifier = Modifier.focusRequester(inputFocus).fillMaxWidth().heightIn(min = 24.dp, max = 176.dp).animateContentSize(deskTween(210)),
-                decorationBox = { inner ->
-                    Box {
-                        if (draft.isEmpty()) {
-                            Text(
-                                setupHint ?: if (thread.messages.isEmpty()) "说说要做什么，@ 可以引用文件" else "继续说，或者让它改点什么",
-                                color = palette.textMuted, fontSize = DeskType.body,
-                            )
-                        }
-                        inner()
-                    }
-                },
-            )
-            Spacer(Modifier.height(10.dp))
-            Row(Modifier.fillMaxWidth().height(34.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.onGloballyPositioned { plusAnchor = it.boundsInWindow() }) {
-                    ComposerIconButton(Icons.Rounded.Add, "添加图片或引用文件") { addExpanded = true }
-                }
-                AnchoredPopup(expanded = addExpanded, onDismiss = { addExpanded = false }, anchorBounds = plusAnchor, alignEnd = false, modifier = Modifier.width(210.dp)) {
-                    PopupCard {
-                        PopupOption("引用文件", null, false) { mention = displayField.selection; addExpanded = false }
-                        val imageDisabledReason = when {
-                            !supportsImages -> "当前模型不支持图片"
-                            imageBusy -> "正在处理上一张图片"
-                            pendingImages.size >= maxImages -> "最多 $maxImages 张图片"
-                            else -> null
-                        }
-                        PopupOption("选择图片", imageDisabledReason, false, enabled = imageDisabledReason == null) {
-                            addExpanded = false
-                            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                        }
-                        PopupOption("粘贴图片", imageDisabledReason, false, enabled = imageDisabledReason == null) {
-                            addExpanded = false
-                            val uris = clipboardImageUris()
-                            if (uris.isEmpty()) imageMessage = "剪贴板里没有图片" else addUris(uris)
-                        }
-                    }
-                }
-                Spacer(Modifier.width(4.dp))
-                Box(Modifier.weight(0.42f), contentAlignment = Alignment.CenterStart) {
-                    if (setupHint == null) PermissionModeChip(graph, thread, caps)
-                    else Text("前往设置", Modifier.clip(RoundedCornerShape(10.dp)).clickable {
-                        graph.shell.openSettings(SettingsSection.MODELS)
-                    }.padding(7.dp), color = palette.accent, fontSize = DeskType.detail, maxLines = 1)
-                }
-                Box(Modifier.weight(0.58f), contentAlignment = Alignment.CenterEnd) {
-                    AgentModelPicker(graph, thread, caps, activeRecord, setupHint)
-                }
-                Spacer(Modifier.width(6.dp))
-                SendActionButton(
-                    streaming = streaming,
-                    enabled = streaming || canSend,
-                    onStop = { graph.agent.stop(thread.id) },
-                    onSend = ::submit,
+        // 模型切换：输入框上方 2dp 细进度条；完成或失败后底部控制区用 160ms 淡入恢复。
+        AnimatedVisibility(visible = switching, enter = fadeIn(deskTween(100)), exit = fadeOut(deskTween(160))) {
+            Box(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 4.dp)) {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth().height(2.dp).clip(RoundedCornerShape(99.dp)),
+                    color = palette.accent,
+                    trackColor = palette.high.copy(alpha = 0.6f),
                 )
+            }
+        }
+        DeskBackdropGlass(
+            backdropLayer = backdropLayer,
+            backdropBounds = backdropBounds,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(DeskGlassDefaults.ComposerCornerRadius),
+            blurRadius = DeskGlassDefaults.BlurRadius,
+            containerColor = if (lightSurface) DeskGlassDefaults.LightBase.copy(alpha = DeskGlassDefaults.ComposerLightAlpha)
+                else DeskGlassDefaults.DarkBase.copy(alpha = DeskGlassDefaults.ComposerDarkAlpha),
+            fallbackColor = if (lightSurface) DeskGlassDefaults.LightBase.copy(alpha = DeskGlassDefaults.FallbackLightAlpha)
+                else DeskGlassDefaults.DarkBase.copy(alpha = DeskGlassDefaults.FallbackDarkAlpha),
+            border = BorderStroke(
+                1.dp,
+                if (lightSurface) Color.Black.copy(alpha = DeskGlassDefaults.LightBorderAlpha) else Color.White.copy(alpha = DeskGlassDefaults.DarkBorderAlpha),
+            ),
+            shadowElevation = 0.dp,
+            priority = 5,
+        ) {
+            Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 10.dp, top = 12.dp, bottom = 8.dp)) {
+                if (pendingImages.isNotEmpty()) {
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        pendingImages.forEach { item ->
+                            Box(Modifier.size(60.dp)) {
+                                val bitmap = remember(item.id) {
+                                    runCatching {
+                                        val raw = Base64.decode(item.image.base64, Base64.NO_WRAP)
+                                        BitmapFactory.decodeByteArray(raw, 0, raw.size).asImageBitmap()
+                                    }.getOrNull()
+                                }
+                                if (bitmap != null) Image(bitmap = bitmap, contentDescription = item.image.name ?: "待发送图片", contentScale = ContentScale.Crop, modifier = Modifier.size(60.dp).clip(RoundedCornerShape(12.dp)))
+                                Box(Modifier.align(Alignment.TopEnd).size(20.dp).clip(CircleShape).background(palette.highest).clickable {
+                                    pendingImages.removeAll { it.id == item.id }; imageMessage = null
+                                }, contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "移除图片", tint = palette.textPrimary, modifier = Modifier.size(12.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+                if (dropHover.value) Text("松开以添加图片", color = palette.accent, fontSize = DeskType.caption, modifier = Modifier.padding(bottom = 6.dp))
+                if (imageBusy) Text("正在压缩图片（长边 2048）…", color = palette.accent, fontSize = DeskType.caption, modifier = Modifier.padding(bottom = 6.dp))
+                if (pendingImages.isNotEmpty() && !supportsImages) Text("当前模型不支持图片，已选图片不允许发送，请先移除。", color = palette.danger, fontSize = DeskType.caption, modifier = Modifier.padding(bottom = 6.dp))
+                imageMessage?.let { Text(it, color = palette.approval, fontSize = DeskType.caption, modifier = Modifier.padding(bottom = 6.dp)) }
+
+                BasicTextField(
+                    value = displayField,
+                    onValueChange = { next ->
+                        field = next
+                        if (next.text != draft) {
+                            val cursor = next.selection.end
+                            if (next.composition == null && next.text.length == draft.length + 1 &&
+                                next.text.getOrNull(cursor - 1) == '@' && (cursor == 1 || next.text.getOrNull(cursor - 2)?.isWhitespace() == true)
+                            ) mention = androidx.compose.ui.text.TextRange(cursor - 1, cursor)
+                            onDraftChange(next.text)
+                        }
+                    },
+                    textStyle = TextStyle(color = palette.textPrimary, fontSize = DeskType.body, lineHeight = 22.sp),
+                    cursorBrush = SolidColor(palette.accent),
+                    maxLines = 8,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { submit() }),
+                    modifier = Modifier.focusRequester(inputFocus).fillMaxWidth().heightIn(min = 24.dp, max = 176.dp).animateContentSize(deskTween(210)),
+                    decorationBox = { inner ->
+                        Box {
+                            if (draft.isEmpty()) {
+                                Text(
+                                    setupHint ?: "继续说，或者让它改点什么",
+                                    color = palette.textMuted, fontSize = DeskType.body,
+                                )
+                            }
+                            inner()
+                        }
+                    },
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(Modifier.fillMaxWidth().height(34.dp).alpha(controlsAlpha), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.onGloballyPositioned { plusAnchor = it.boundsInWindow() }) {
+                        ComposerIconButton(Icons.Rounded.Add, "添加图片或引用文件") { addExpanded = true }
+                    }
+                    AnchoredPopup(expanded = addExpanded, onDismiss = { addExpanded = false }, anchorBounds = plusAnchor, alignEnd = false, modifier = Modifier.width(210.dp)) {
+                        PopupCard {
+                            PopupOption("引用文件", null, false) { mention = displayField.selection; addExpanded = false }
+                            val imageDisabledReason = when {
+                                !supportsImages -> "当前模型不支持图片"
+                                imageBusy -> "正在处理上一张图片"
+                                pendingImages.size >= maxImages -> "最多 $maxImages 张图片"
+                                else -> null
+                            }
+                            PopupOption("选择图片", imageDisabledReason, false, enabled = imageDisabledReason == null) {
+                                addExpanded = false
+                                picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            }
+                            PopupOption("粘贴图片", imageDisabledReason, false, enabled = imageDisabledReason == null) {
+                                addExpanded = false
+                                val uris = clipboardImageUris()
+                                if (uris.isEmpty()) imageMessage = "剪贴板里没有图片" else addUris(uris)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    Box(Modifier.weight(0.42f), contentAlignment = Alignment.CenterStart) {
+                        if (setupHint == null) PermissionModeChip(graph, thread, caps, busyOptions)
+                        else Text("前往设置", Modifier.clip(RoundedCornerShape(10.dp)).clickable {
+                            graph.shell.openSettings(SettingsSection.MODELS)
+                        }.padding(7.dp), color = palette.accent, fontSize = DeskType.detail, maxLines = 1)
+                    }
+                    Box(Modifier.weight(0.58f), contentAlignment = Alignment.CenterEnd) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (switching) {
+                                CircularProgressIndicator(color = palette.accent, strokeWidth = 1.5.dp, modifier = Modifier.size(13.dp))
+                                Spacer(Modifier.width(5.dp))
+                            }
+                            AgentModelPicker(graph, thread, caps, setupHint, busyOptions)
+                        }
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    SendActionButton(
+                        streaming = streaming,
+                        enabled = streaming || canSend,
+                        onStop = { graph.agent.stop(thread.id) },
+                        onSend = ::submit,
+                    )
+                }
             }
         }
     }
@@ -433,27 +460,27 @@ private fun SendActionButton(streaming: Boolean, enabled: Boolean, onStop: () ->
 }
 
 @Composable
-private fun PermissionModeChip(graph: AppGraph, thread: ChatThread, caps: AgentSessionCapabilities?) {
+private fun PermissionModeChip(graph: AppGraph, thread: ChatThread, caps: AgentSessionCapabilities?, busy: Boolean) {
     val palette = LocalDeskPalette.current
     var expanded by remember { mutableStateOf(false) }
     var anchor by remember { mutableStateOf(Rect.Zero) }
     val modes = caps?.platformModes().orEmpty()
     val current = modes.firstOrNull { it.id == caps?.mode }
+    // 只显示平台真实报告的权限模式；不再出现“平台默认权限/连接会话”等临时占位。
     val title = when {
-        caps?.syntheticBypass == true -> "主机自动确认"
+        caps == null -> return
+        caps.syntheticBypass && current == null -> "主机自动确认"
         current != null -> current.label
-        caps == null -> "连接会话…"
-        else -> caps.mode ?: "平台默认权限"
+        !caps.mode.isNullOrBlank() -> caps.mode
+        modes.isEmpty() -> return
+        else -> modes.first().label
     }
-    val icon = if (caps?.mode?.contains("bypass", ignoreCase = true) == true || caps?.mode in setOf("full-access", "danger-full-access")) Icons.Rounded.LockOpen else Icons.Rounded.Shield
-    val enabled = modes.isNotEmpty() || caps == null
+    val icon = if (caps.mode?.contains("bypass", ignoreCase = true) == true || caps.mode in setOf("full-access", "danger-full-access")) Icons.Rounded.LockOpen else Icons.Rounded.Shield
+    val enabled = modes.isNotEmpty() && !busy
 
     Box(Modifier.onGloballyPositioned { anchor = it.boundsInWindow() }) {
         Row(
-            modifier = Modifier.height(30.dp).clip(RoundedCornerShape(10.dp)).clickable(enabled = enabled) {
-                if (caps == null) graph.agent.loadModels(thread.id, graph.shell::showToast)
-                expanded = true
-            }.padding(horizontal = 8.dp),
+            modifier = Modifier.height(30.dp).clip(RoundedCornerShape(10.dp)).clickable(enabled = enabled) { expanded = true }.padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             Icon(icon, contentDescription = null, tint = if (enabled) palette.textSecondary else palette.textMuted, modifier = Modifier.size(15.dp))
@@ -478,11 +505,10 @@ private fun PermissionModeChip(graph: AppGraph, thread: ChatThread, caps: AgentS
 
 @Composable
 internal fun PopupCard(content: @Composable () -> Unit) {
-    val palette = LocalDeskPalette.current
     val maxPopupHeight = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.72f).coerceIn(220f, 560f).dp
     com.deskone.ui.components.WindowGlass(
         modifier = Modifier.fillMaxWidth().padding(2.dp),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(DeskGlassDefaults.MenuCornerRadius),
     ) {
         Column(Modifier.fillMaxWidth().heightIn(max = maxPopupHeight).verticalScroll(rememberScrollState()).padding(6.dp)) { content() }
     }
@@ -502,8 +528,8 @@ internal fun PopupDivider() {
 internal fun PopupOption(title: String, subtitle: String?, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
     val palette = LocalDeskPalette.current
     Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 38.dp).clip(RoundedCornerShape(10.dp))
-            .background(if (selected) palette.high.copy(alpha = 0.75f) else Color.Transparent)
+        modifier = Modifier.fillMaxWidth().heightIn(min = 38.dp).clip(RoundedCornerShape(DeskGlassDefaults.MenuRowCornerRadius))
+            .background(if (selected) palette.selected else Color.Transparent)
             .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

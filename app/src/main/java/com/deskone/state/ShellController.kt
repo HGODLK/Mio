@@ -29,7 +29,10 @@ data class ShellUiState(
     val terminalOpen: Boolean = false,
     val settingsOpen: Boolean = false,
     val settingsSection: SettingsSection = SettingsSection.GENERAL,
+    /** 左右分栏比例：左侧列占（可用宽度 - 间隙）的归一化比例。 */
     val splitRatio: Float = 0.44f,
+    /** 上下分栏比例：上方行占（可用高度 - 间隙）的归一化比例。 */
+    val rowRatio: Float = 0.5f,
     val composerFocus: Long = 0,
     val reviewOpen: Boolean = false,
     val tasksOpen: Boolean = false,
@@ -45,7 +48,7 @@ class ShellController(
     private val prefs: AppPreferences,
     private val scope: CoroutineScope,
 ) {
-    private val _state = MutableStateFlow(ShellUiState(splitRatio = prefs.splitRatio))
+    private val _state = MutableStateFlow(ShellUiState(splitRatio = prefs.splitRatio, rowRatio = prefs.rowSplitRatio))
     val state: StateFlow<ShellUiState> = _state.asStateFlow()
     private var toastCounter = 0L
 
@@ -102,10 +105,35 @@ class ShellController(
         if (open) selectTab(WorkbenchTab.TERMINAL) else closePane(WorkbenchTab.TERMINAL)
     }
     fun toggleTerminal() = toggleTerminalPanel()
-    fun setSplitRatio(ratio: Float) {
-        val clamped = ratio.coerceIn(0.32f, 0.62f)
-        prefs.splitRatio = clamped
-        _state.update { it.copy(splitRatio = clamped) }
+    /** 拖动过程中的实时预览：只更新内存状态，不逐帧写偏好。 */
+    fun previewSplitRatio(ratio: Float) {
+        val next = normalizePaneRatio(ratio)
+        if (_state.value.splitRatio == next) return
+        _state.update { it.copy(splitRatio = next) }
+    }
+
+    /** 拖动结束或双击复位时保存左右比例。 */
+    fun commitSplitRatio(ratio: Float) {
+        val next = normalizePaneRatio(ratio)
+        prefs.splitRatio = next
+        if (_state.value.splitRatio != next) _state.update { it.copy(splitRatio = next) }
+    }
+
+    /** 兼容旧调用：保存左右比例。 */
+    fun setSplitRatio(ratio: Float) = commitSplitRatio(ratio)
+
+    /** 拖动过程中的实时预览：只更新内存状态，不逐帧写偏好。 */
+    fun previewRowRatio(ratio: Float) {
+        val next = normalizePaneRatio(ratio)
+        if (_state.value.rowRatio == next) return
+        _state.update { it.copy(rowRatio = next) }
+    }
+
+    /** 拖动结束或双击复位时保存上下比例。 */
+    fun commitRowRatio(ratio: Float) {
+        val next = normalizePaneRatio(ratio)
+        prefs.rowSplitRatio = next
+        if (_state.value.rowRatio != next) _state.update { it.copy(rowRatio = next) }
     }
 
     fun openSettings(section: SettingsSection = SettingsSection.GENERAL) =

@@ -34,6 +34,7 @@ import com.deskone.theme.*
 import com.deskone.ui.chat.PopupCard
 import com.deskone.ui.chat.PopupOption
 import com.deskone.ui.components.*
+import com.deskone.ui.storage.DeviceWorkspaceFlow
 
 @Composable
 internal fun Explorer(graph: AppGraph, state: WorkspaceUiState, onOperation: (FileOp, String) -> Unit,
@@ -43,6 +44,7 @@ internal fun Explorer(graph: AppGraph, state: WorkspaceUiState, onOperation: (Fi
     var open by remember { mutableStateOf(emptySet<String>()) }
     var cursor by remember { mutableStateOf(state.selectedPath) }
     var menu by remember { mutableStateOf<Rect?>(null) }
+    var deviceWorkspaceOpen by remember { mutableStateOf(false) }
     var anchor by remember { mutableStateOf(Rect.Zero) }
     val focus = remember { FocusRequester() }
     val list = rememberLazyListState()
@@ -95,6 +97,7 @@ internal fun Explorer(graph: AppGraph, state: WorkspaceUiState, onOperation: (Fi
         val dir = if (current?.folder == true) path.orEmpty() else path?.substringBeforeLast('/', "").orEmpty()
         when (name) {
             "导入文件" -> onImport()
+            "设备文件" -> deviceWorkspaceOpen = true
             "删除" -> path?.let(onDelete)
             "新建文件", "新建文件夹" -> {
                 if (dir.isNotEmpty()) open = open + dir
@@ -121,12 +124,22 @@ internal fun Explorer(graph: AppGraph, state: WorkspaceUiState, onOperation: (Fi
         }
         AnchoredPopup(menu != null, { menu = null }, anchorBounds = menu ?: anchor, alignEnd = false, modifier = Modifier.width(222.dp)) {
             PopupCard {
-                val options = listOf("新建文件", "新建文件夹", "导入文件") + if (current == null) emptyList()
+                val options = listOf("新建文件", "新建文件夹", "导入文件", "设备文件") + if (current == null) emptyList()
                     else listOf("重命名", "复制到（相对路径）", "移动到（相对路径）", "删除")
                 options.forEach { name -> PopupOption(name, null, false) { action(name) } }
             }
         }
-        if (rows.isEmpty()) Text(if (state.loading) "加载中…" else "空文件夹", Modifier.padding(12.dp), color = palette.textMuted, fontSize = DeskType.caption)
+        if (rows.isEmpty()) Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(if (state.loading) "加载中…" else "空文件夹", color = palette.textMuted, fontSize = DeskType.caption)
+            if (!state.loading) {
+                DeskPill(
+                    "设备文件",
+                    color = palette.accent,
+                    background = palette.accentSoft,
+                    onClick = { deviceWorkspaceOpen = true },
+                )
+            }
+        }
         LazyColumn(Modifier.fillMaxSize().focusRequester(focus).onPreviewKeyEvent { event ->
             if (event.type != KeyEventType.KeyDown || rows.isEmpty() || event.isCtrlPressed || event.isAltPressed) return@onPreviewKeyEvent false
             val index = rows.indexOf(current)
@@ -151,6 +164,10 @@ internal fun Explorer(graph: AppGraph, state: WorkspaceUiState, onOperation: (Fi
                     { focus.requestFocus(); activate(row) }, { cursor = row.path; menu = it })
             }
         }
+    }
+    // 设备文件入口：未授权先展示权限说明，选定目录后复用现有工作副本/同步并切换工作区，不改变文件树本身。
+    if (deviceWorkspaceOpen) {
+        DeviceWorkspaceFlow(graph = graph, onClose = { deviceWorkspaceOpen = false }, onBound = { deviceWorkspaceOpen = false })
     }
 }
 

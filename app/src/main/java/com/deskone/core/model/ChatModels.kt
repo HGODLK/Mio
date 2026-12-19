@@ -105,10 +105,16 @@ data class ChatThread(
     val updatedAt: Long = System.currentTimeMillis(),
     val backend: AgentBackend = AgentBackend.NONE,
     val remoteSessionId: String? = null,
+    /** 客户端已建立但尚未发送首条消息的预备会话；发送后清除，不写入正式历史。 */
+    val prepared: Boolean = false,
+    /** 该会话固定的模型来源；旧会话为 null，表示沿用平台默认，不被新对话设置覆盖。 */
+    val modelSource: ModelSource? = null,
+    val modelChannelId: String? = null,
+    val modelChannelName: String? = null,
     val editContext: String? = null,
     val archived: Boolean = false,
 ) {
-    val isDraft: Boolean get() = remoteSessionId.isNullOrBlank() && messages.isEmpty() && !archived
+    val isDraft: Boolean get() = !archived && messages.isEmpty() && (prepared || id.startsWith("draft-"))
 }
 
 data class Project(

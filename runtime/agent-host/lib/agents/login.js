@@ -247,6 +247,27 @@ async function checkStatus(backend, [file, ...args], signal, job, env) {
   });
 }
 
+/** DeskOne：Claude Code / Codex 退出官方登录，只调用它们自己的 auth logout / logout。 */
+async function logoutOfficial(backend, [file, ...args], signal, env) {
+  const argv = backend === 'codex' ? ['logout'] : ['auth', 'logout'];
+  const spawnEnv = injectNodeDir(env ?? process.env);
+  return new Promise(resolve => {
+    let child;
+    try {
+      child = spawn(file, [...args, ...argv], { detached: GROUPED, stdio: ['ignore', 'ignore', 'ignore'], windowsHide: true, env: spawnEnv });
+    } catch {
+      resolve(false);
+      return;
+    }
+    const stopping = stopOnAbort(child, signal, 15_000);
+    child.once('error', () => { stopping.stop(); resolve(false); });
+    child.once('close', async code => {
+      await stopping.done;
+      resolve(!stopping.stopped && code === 0);
+    });
+  });
+}
+
 /** The link and code from Codex's device prompt, once both lines are complete. */
 function deviceChallenge(output) {
   const text = stripVTControlCharacters(output);
@@ -372,7 +393,17 @@ export class AgentLogin {
   async auth(backend, action, loginId, force = false, code = undefined, provider = undefined, type = undefined) {
     if (!VIEWS[backend]) throw new AgentError('unsupported', 'this backend has no host login');
     if (backend === 'acp:pi') return this.#pi(action, loginId, code, provider, type);
-    if (action === 'logout') throw new AgentError('unsupported', 'this backend signs out in its own CLI');
+    if (action === 'logout') {
+      if (backend !== 'claude' && backend !== 'codex') throw new AgentError('unsupported', 'this backend signs out in its own CLI');
+      const current = this.#jobs.get(backend);
+      if (unfinished(current)) throw new AgentError('auth-busy', `${backend} is already signing in`);
+      const options = this.#options(backend);
+      let ok = false;
+      try {
+        ok = await logoutOfficial(backend, commandOf(backend, this.#bundledClaude, options), this.#stop.signal, options.env);
+      } catch { ok = false; }
+      return { ...VIEWS[backend], auth: ok ? 'missing' : 'unknown', ...(ok ? {} : { error: 'logout-failed' }) };
+    }
     if (loginId !== undefined || action === 'cancel' || action === 'submit') {
       const job = this.#jobs.get(backend);
       if (job === undefined || job.id !== loginId) throw new AgentError('auth-flow-not-found', 'this login is no longer current');

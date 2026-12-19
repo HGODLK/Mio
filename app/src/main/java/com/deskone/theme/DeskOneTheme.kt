@@ -24,8 +24,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * DeskOne 配色。深色沿用 MusicOne 的石墨灰与中性强调色，浅色沿用 MusicOne 的白底、珊瑚红与薄荷绿。
- * [accent] 是唯一强调色，压在它上面的文字与图标统一用 [onAccent]。
+ * DeskOne 配色：统一偏冷蓝灰色体系。
+ * 浅色为冷白底配蓝灰强调色，深色为石墨底配浅蓝灰强调色；[accent] 是唯一强调色，
+ * 压在它上面的文字与图标统一用 [onAccent]。语义色（danger、approval、diffAddBg 等）保持独立。
  */
 @Immutable
 data class DeskPalette(
@@ -47,6 +48,12 @@ data class DeskPalette(
     val accent: Color,
     val accentSoft: Color,
     val onAccent: Color,
+    /** 选中背景：浅色 #E5EAF1，深色 #30353E。 */
+    val selected: Color,
+    /** 通用描边。 */
+    val border: Color,
+    /** 悬停叠层：浅色黑 4%，深色白 5%，使用时再乘以淡入淡出进度。 */
+    val hover: Color,
     val dshAccent: Color,
     val claudeAccent: Color,
     val agyAccent: Color,
@@ -59,30 +66,32 @@ data class DeskPalette(
     val sendFg: Color,
 )
 
-private val DarkPalette = DeskPalette(
-    lowest = Color(0xFF0D0E0F), base = Color(0xFF121314), low = Color(0xFF191A1B),
-    container = Color(0xFF202123), high = Color(0xFF292B2D), highest = Color(0xFF343638),
-    sidebar = Color(0xFF0F1011), tray = Color(0xFF1D1E20), composer = Color(0xFF202123),
-    textPrimary = Color(0xFFF1F1F1), textEmph = Color(0xFFE3E3E3), textSecondary = Color(0xFFBCC0C3),
-    textMuted = Color(0xFF858A8E), subtle = Color(0x22858A8E), strong = Color(0x57858A8E),
-    accent = Color(0xFFE3E3E3), accentSoft = Color(0x1FE3E3E3), onAccent = Color(0xFF202124),
+internal val DarkPalette = DeskPalette(
+    lowest = Color(0xFF101114), base = Color(0xFF141619), low = Color(0xFF191C20),
+    container = Color(0xFF202328), high = Color(0xFF292D33), highest = Color(0xFF343941),
+    sidebar = Color(0xFF111317), tray = Color(0xFF1C1F24), composer = Color(0xFF202328),
+    textPrimary = Color(0xFFE8EBF0), textEmph = Color(0xFFDCE2EB), textSecondary = Color(0xFFBBC3CF),
+    textMuted = Color(0xFF909BAA), subtle = Color(0x22909BAA), strong = Color(0x57909BAA),
+    accent = Color(0xFFA3B8D4), accentSoft = Color(0x20A3B8D4), onAccent = Color(0xFF172230),
+    selected = Color(0xFF30353E), border = Color(0xFF30343B), hover = Color.White.copy(alpha = 0.05f),
     dshAccent = Color(0xFF7EA8FF),
     claudeAccent = Color(0xFFE2A878), agyAccent = Color(0xFF6BD5B1), cdp = Color(0xFF5FD38D),
     approval = Color(0xFFD9794A), danger = Color(0xFFE06C75), diffAddBg = Color(0x2A5FD38D),
-    diffDelBg = Color(0x2AE06C75), sendBg = Color(0xFFF1F1F1), sendFg = Color(0xFF121314),
+    diffDelBg = Color(0x2AE06C75), sendBg = Color(0xFFE8EBF0), sendFg = Color(0xFF141619),
 )
 
-private val LightPalette = DeskPalette(
-    lowest = Color(0xFFF7F8FA), base = Color(0xFFFFFFFF), low = Color(0xFFF7F8FA),
-    container = Color(0xFFF3F4F6), high = Color(0xFFECEEF2), highest = Color(0xFFE5E8ED),
-    sidebar = Color(0xFFF7F8FA), tray = Color(0xFFF3F4F6), composer = Color(0xFFF3F4F6),
-    textPrimary = Color(0xFF19202C), textEmph = Color(0xFF242B38), textSecondary = Color(0xFF4A5262),
-    textMuted = Color(0xFF8A92A0), subtle = Color(0x1419202C), strong = Color(0x2919202C),
-    accent = Color(0xFFFF7867), accentSoft = Color(0x24FF7867), onAccent = Color(0xFF321416),
+internal val LightPalette = DeskPalette(
+    lowest = Color(0xFFF7F8FA), base = Color(0xFFFFFFFF), low = Color(0xFFF4F6F8),
+    container = Color(0xFFF1F3F6), high = Color(0xFFE9EDF2), highest = Color(0xFFDFE5EC),
+    sidebar = Color(0xFFF7F8FA), tray = Color(0xFFF1F3F6), composer = Color(0xFFF1F3F6),
+    textPrimary = Color(0xFF19212E), textEmph = Color(0xFF242D3B), textSecondary = Color(0xFF485568),
+    textMuted = Color(0xFF758195), subtle = Color(0x1419212E), strong = Color(0x2919212E),
+    accent = Color(0xFF405F85), accentSoft = Color(0x16405F85), onAccent = Color(0xFFFFFFFF),
+    selected = Color(0xFFE5EAF1), border = Color(0xFFE1E5EA), hover = Color.Black.copy(alpha = 0.04f),
     dshAccent = Color(0xFF3568C8),
     claudeAccent = Color(0xFFB35F2A), agyAccent = Color(0xFF2E9C82), cdp = Color(0xFF2E9C82),
     approval = Color(0xFFC45D2C), danger = Color(0xFFC83645), diffAddBg = Color(0x265ABFA7),
-    diffDelBg = Color(0x26E06C75), sendBg = Color(0xFF19202C), sendFg = Color(0xFFFFFFFF),
+    diffDelBg = Color(0x26E06C75), sendBg = Color(0xFF19212E), sendFg = Color(0xFFFFFFFF),
 )
 
 val LocalDeskPalette = staticCompositionLocalOf { DarkPalette }
@@ -134,19 +143,27 @@ private val DeskTypography = Typography(
     labelSmall = TextStyle(fontSize = 11.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium),
 )
 
-private val DarkScheme = darkColorScheme(
-    primary = Color(0xFFE3E3E3), onPrimary = Color(0xFF202124), primaryContainer = Color(0xFF353739), onPrimaryContainer = Color(0xFFF1F1F1),
-    secondary = Color(0xFFCECECE), onSecondary = Color(0xFF202124), secondaryContainer = Color(0xFF353739), onSecondaryContainer = Color(0xFFF1F1F1),
-    background = Color(0xFF121314), onBackground = Color(0xFFF1F1F1), surface = Color(0xFF121314), onSurface = Color(0xFFF1F1F1),
-    surfaceVariant = Color(0xFF292B2D), onSurfaceVariant = Color(0xFFBCC0C3), outline = Color(0xFF858A8E), outlineVariant = Color(0xFF424548),
+internal val DarkScheme = darkColorScheme(
+    primary = DarkPalette.accent, onPrimary = DarkPalette.onAccent,
+    primaryContainer = DarkPalette.selected, onPrimaryContainer = DarkPalette.textPrimary,
+    secondary = DarkPalette.textSecondary, onSecondary = DarkPalette.onAccent,
+    secondaryContainer = DarkPalette.highest, onSecondaryContainer = DarkPalette.textPrimary,
+    background = DarkPalette.base, onBackground = DarkPalette.textPrimary,
+    surface = DarkPalette.base, onSurface = DarkPalette.textPrimary,
+    surfaceVariant = DarkPalette.high, onSurfaceVariant = DarkPalette.textSecondary,
+    outline = DarkPalette.border, outlineVariant = DarkPalette.highest,
     surfaceTint = Color.Transparent,
 )
 
-private val LightScheme = lightColorScheme(
-    primary = Color(0xFFFF7867), onPrimary = Color(0xFF321416), primaryContainer = Color(0xFFFFE4DE), onPrimaryContainer = Color(0xFF5D2021),
-    secondary = Color(0xFF5ABFA7), onSecondary = Color.White, secondaryContainer = Color(0xFFE5E8ED), onSecondaryContainer = Color(0xFF19202C),
-    background = Color.White, onBackground = Color(0xFF19202C), surface = Color.White, onSurface = Color(0xFF19202C),
-    surfaceVariant = Color(0xFFF4F5F7), onSurfaceVariant = Color(0xFF687181), outline = Color(0xFFDCE0E6), outlineVariant = Color(0xFFE4E7ED),
+internal val LightScheme = lightColorScheme(
+    primary = LightPalette.accent, onPrimary = LightPalette.onAccent,
+    primaryContainer = LightPalette.selected, onPrimaryContainer = LightPalette.textPrimary,
+    secondary = LightPalette.textSecondary, onSecondary = LightPalette.onAccent,
+    secondaryContainer = LightPalette.highest, onSecondaryContainer = LightPalette.textPrimary,
+    background = LightPalette.base, onBackground = LightPalette.textPrimary,
+    surface = LightPalette.base, onSurface = LightPalette.textPrimary,
+    surfaceVariant = LightPalette.low, onSurfaceVariant = LightPalette.textSecondary,
+    outline = LightPalette.border, outlineVariant = LightPalette.highest,
     surfaceTint = Color.Transparent,
 )
 

@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.Density
@@ -36,7 +37,10 @@ import kotlin.math.ceil
 /**
  * 参考 MusicOne Mio 实现的实时背景采样悬浮毛玻璃：
  * 从后方真实内容图层（backdropLayer）局部采样、1/4 降采样后执行 BlurEffect，
- * 前景文字与控件保持清晰；API 26–30 或模糊预算已满时平滑退化为纯色底板。
+ * 前景文字与控件保持清晰；API 26–30 或模糊预算已满时平滑退化为高不透明度底板。
+ *
+ * 采样位置在绘制阶段读取：侧栏/弹层做位移、缩放动画时 `onGloballyPositioned` 不会因 graphicsLayer
+ * 变换重新触发，必须在每次绘制时按当前坐标重新取表面矩形，才能让模糊内容跟着玻璃一起移动。
  */
 @Composable
 fun DeskBackdropGlass(
@@ -54,20 +58,21 @@ fun DeskBackdropGlass(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val blurredLayer = rememberGraphicsLayer()
-    var surfaceBounds by remember { mutableStateOf(Rect.Zero) }
+    var surfaceCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val slotAllowed = rememberBlurSlot(priority)
     val hasBackdrop = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
         slotAllowed &&
         backdropLayer != null
-    val resolvedTint = if (hasBackdrop) containerColor else fallbackColor
+    // 有实时采样时用不透明底板兜底（模糊层自身铺满）；降级时 Surface 直接画高不透明度底板。
+    val surfaceColor = if (hasBackdrop) fallbackColor.copy(alpha = 1f) else fallbackColor
 
     Box(
-        modifier = modifier.onGloballyPositioned { surfaceBounds = if (screenCoordinates) it.screenRect() else it.boundsInRoot() },
+        modifier = modifier.onGloballyPositioned { surfaceCoordinates = it },
         propagateMinConstraints = true,
     ) {
         Surface(
             shape = shape,
-            color = fallbackColor,
+            color = surfaceColor,
             border = border,
             shadowElevation = shadowElevation,
         ) {
@@ -93,7 +98,10 @@ fun DeskBackdropGlass(
                                 val sampleDensity = Density(density, fontScale)
                                 val sampleDirection = layoutDirection
                                 onDrawBehind {
-                                    // 分栏动画只改变采样位置，绘制阶段读取坐标，避免逐帧重组整个输入框。
+                                    // 绘制阶段读取表面当前矩形：坐标包含正在播放的位移/缩放，不再使用布局阶段的旧值。
+                                    val surfaceBounds = surfaceCoordinates?.let { coordinates ->
+                                        if (screenCoordinates) coordinates.screenRect() else coordinates.boundsInRoot()
+                                    } ?: Rect.Zero
                                     val bounds = backdropBounds()
                                     if (surfaceBounds.width > 0f && bounds.width > 0f && bounds.height > 0f) {
                                         blurredLayer.record(
@@ -121,7 +129,10 @@ fun DeskBackdropGlass(
                             },
                     )
                 }
-                Box(Modifier.matchParentSize().clip(shape).background(resolvedTint))
+                // 有实时采样时叠加半透明容器色；降级时只用 Surface 的高不透明度底板，避免叠两层变全不透明。
+                if (hasBackdrop) {
+                    Box(Modifier.matchParentSize().clip(shape).background(containerColor))
+                }
                 content()
             }
         }

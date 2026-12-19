@@ -2,48 +2,41 @@ package com.deskone.state
 
 import android.content.Context
 import androidx.core.content.edit
-import com.deskone.core.model.*
+import com.deskone.core.model.ChatThread
+import com.deskone.core.model.ModelSourceRef
 import com.deskone.dsh.AgentOption
 import com.deskone.dsh.AgentSessionCapabilities
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** 草稿不创建远端会话，只复用同一后端和渠道最近一次返回的选项。 */
+/**
+ * 仅作草稿选项的本地缓存，用于加快空对话框首帧的文字与宽度估算。
+ * 初始化完成前不得把这里推测的结果当成会话已就绪的真实能力。
+ */
 internal class DraftOptions(context: Context) {
     private val cache = context.getSharedPreferences("composer_capabilities", Context.MODE_PRIVATE)
-    private fun key(thread: ChatThread, provider: ProviderRecord?) = thread.backend.wire + "/" + (provider?.id ?: "account")
 
-    fun store(thread: ChatThread, provider: ProviderRecord?, caps: AgentSessionCapabilities) {
+    private fun key(thread: ChatThread) =
+        thread.backend.wire + "/" + (ModelSourceRef.fromThread(thread)?.storageKey ?: "legacy")
+
+    fun store(thread: ChatThread, caps: AgentSessionCapabilities) {
         fun options(items: List<AgentOption>) = JSONArray().apply {
-            items.forEach { put(JSONObject().put("id",it.id).put("label",it.label)) }
+            items.forEach { put(JSONObject().put("id", it.id).put("label", it.label).put("description", it.description ?: JSONObject.NULL)) }
         }
         val data = JSONObject().put("model", caps.model).put("mode", caps.mode).put("effort", caps.effort)
             .put("models", options(caps.models)).put("modes", options(caps.platformModes())).put("efforts", options(caps.efforts))
-        cache.edit { putString(key(thread,provider), data.toString()) }
+            .put("images", caps.images?.let { images ->
+                JSONObject().put("maxImagesPerMessage", images.maxImagesPerMessage)
+                    .put("maxImageBytes", images.maxImageBytes)
+                    .put("maxMessageImageBytes", images.maxMessageImageBytes)
+                    .put("maxImageDimension", images.maxImageDimension)
+            } ?: JSONObject.NULL)
+        cache.edit { putString(key(thread), data.toString()) }
     }
 
-    fun preview(thread: ChatThread, provider: ProviderRecord?, choices: SessionChoices): AgentSessionCapabilities {
-        val data = JSONObject(cache.getString(key(thread,provider), "{}") ?: "{}")
-        fun options(name: String): List<AgentOption> {
-            val items = data.optJSONArray(name) ?: return emptyList()
-            return List(items.length()) { AgentOption.fromJson(items.getJSONObject(it)) }
-        }
-        val models = VisualPolicy.modelOptions(provider, options("models"))
-        val ids = models.map { it.id }
-        val model = listOfNotNull(choices.default(thread,"model"), data.optString("model")).firstOrNull {
-            it.isNotBlank() && (it in ids || thread.backend == AgentBackend.CLAUDE_CODE && provider != null && it in NativeModelRouting.claudeSlots)
-        } ?: models.firstOrNull()?.id
-        val modes = options("modes").ifEmpty {
-            if (thread.backend == AgentBackend.DSH) listOf(AgentOption("read-only","仅可查看"),
-                AgentOption("workspace-write","工作区内修改"), AgentOption("danger-full-access","完全权限")) else emptyList()
-        }
-        val mode = choices.default(thread,"mode")?.takeIf { id -> modes.any { it.id == id } }
-            ?: data.optString("mode").takeIf { it.isNotBlank() }
-        val config = provider?.models?.find { it.id.trim() == model }
-        val efforts = if (thread.backend == AgentBackend.DSH && config != null)
-            config.tiers.filter { config.reasoningEnabled }.map { AgentOption(it.level, effortTitle(it.level)) }
-            else options("efforts").takeIf { model == data.optString("model") }.orEmpty()
-        val caps = AgentSessionCapabilities(model=model,models=models,modes=modes,mode=mode,efforts=efforts)
-        return caps.copy(effort = choices.preferred(thread,caps) ?: caps.validEffort(data.optString("effort")))
+    fun cachedModels(thread: ChatThread): List<AgentOption> {
+        val data = runCatching { JSONObject(cache.getString(key(thread), "{}") ?: "{}") }.getOrNull() ?: return emptyList()
+        val items = data.optJSONArray("models") ?: return emptyList()
+        return List(items.length()) { AgentOption.fromJson(items.getJSONObject(it)) }
     }
 }

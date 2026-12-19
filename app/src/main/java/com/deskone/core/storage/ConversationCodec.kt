@@ -9,6 +9,7 @@ import com.deskone.core.model.FileDiff
 import com.deskone.core.model.GateStatus
 import com.deskone.core.model.MessageContentBlock
 import com.deskone.core.model.MessageRole
+import com.deskone.core.model.ModelSource
 import com.deskone.core.model.QuestionGateState
 import com.deskone.core.model.QuestionOptionState
 import com.deskone.core.model.ReasoningBlock
@@ -45,6 +46,10 @@ internal object ConversationCodec {
         .put("updatedAt", thread.updatedAt)
         .put("backend", thread.backend.name)
         .put("remoteSessionId", thread.remoteSessionId)
+        .put("prepared", thread.prepared)
+        .put("modelSource", thread.modelSource?.wire ?: JSONObject.NULL)
+        .put("modelChannelId", thread.modelChannelId ?: JSONObject.NULL)
+        .put("modelChannelName", thread.modelChannelName ?: JSONObject.NULL)
         .put("editContext", thread.editContext)
         .put("archived", thread.archived)
         .put("messages", JSONArray().apply { thread.messages.forEach { put(messageToJson(it)) } })
@@ -63,6 +68,10 @@ internal object ConversationCodec {
             updatedAt = json.optLong("updatedAt"),
             backend = runCatching { AgentBackend.valueOf(json.optString("backend")) }.getOrDefault(AgentBackend.DSH),
             remoteSessionId = json.optNullableString("remoteSessionId"),
+            prepared = json.optBoolean("prepared", false),
+            modelSource = ModelSource.fromWire(json.optNullableString("modelSource")),
+            modelChannelId = json.optNullableString("modelChannelId"),
+            modelChannelName = json.optNullableString("modelChannelName"),
             editContext = json.optNullableString("editContext"),
             archived = json.optBoolean("archived", false),
         )

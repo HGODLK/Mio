@@ -2,6 +2,7 @@ package com.deskone.data.browser
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.SharedPreferences
 import android.graphics.Color
 import android.net.Uri
 import android.os.Handler
@@ -13,9 +14,6 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import com.deskone.cdp.CdpLoopbackProxy
 import com.deskone.core.model.BrowserLoadState
 import com.deskone.core.model.BrowserTab
@@ -26,8 +24,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.util.UUID
+import kotlin.math.roundToInt
 
-/** 唯一 System WebView 的宿主控制。多标签共享这一个渲染实例。 */
+/** 浏览器卡片可见区域的真实像素尺寸与密度，由 Compose 布局回调上报。 */
+data class DisplayArea(val width: Int, val height: Int, val density: Float)
+
+/** 唯一 System WebView 的宿主控制。多标签共享这一个渲染实例，窗口拖动/视口调整只重排不重建。 */
 @SuppressLint("SetJavaScriptEnabled")
 class BrowserController(private val cdpProxy: CdpLoopbackProxy) {
     private val main = Handler(Looper.getMainLooper())
@@ -35,19 +37,30 @@ class BrowserController(private val cdpProxy: CdpLoopbackProxy) {
     val state: StateFlow<BrowserUiState> = _state.asStateFlow()
     val cdpState: StateFlow<CdpProxyState> = cdpProxy.state
 
-    private val _viewport = MutableStateFlow(DesktopViewport())
-    val viewport = _viewport.asStateFlow()
+    private val _viewport = MutableStateFlow(DesktopViewport.DEFAULT)
+    val viewport: StateFlow<DesktopViewport> = _viewport.asStateFlow()
 
-    fun setViewport(next: DesktopViewport) {
-        val previous = _viewport.value
-        _viewport.value = next
-        val view = webView ?: return
-        view.context.getSharedPreferences("browser_view", 0).edit()
-            .putInt("desktopWidth", next.width).putInt("desktopHeight", next.height).putInt("zoom", next.zoom).apply()
-        view.setInitialScale(next.zoom)
-        if (previous.zoom != next.zoom) view.zoomBy(next.zoom.toFloat() / previous.zoom)
-    }
+    private val _display = MutableStateFlow<DisplayArea?>(null)
+    val display: StateFlow<DisplayArea?> = _display.asStateFlow()
 
+    /** 当前纯逻辑布局（渲染尺寸、原生缩放、偏移、初始缩放、坐标版本）。 */
+    private val _layout = MutableStateFlow<ViewportLayout?>(null)
+    val layout: StateFlow<ViewportLayout?> = _layout.asStateFlow()
+
+    private val _coordinateVersion = MutableStateFlow(0)
+    val coordinateVersion: StateFlow<Int> = _coordinateVersion.asStateFlow()
+
+    private val versionTracker = CoordinateVersionTracker()
+    private var panX = 0f
+    private var panY = 0f
+
+    @Volatile
+    private var appliedVersion = -1
+
+    private var prefs: SharedPreferences? = null
+    private var prefsLoaded = false
+    private var desktopUa: String = ""
+    private var mobileUa: String = ""
     private var webView: WebView? = null
     private var clearHistoryOnFinish = false
 
@@ -57,6 +70,18 @@ class BrowserController(private val cdpProxy: CdpLoopbackProxy) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             main.post { attach(activity) }
             return
+        }
+        val shared = activity.getSharedPreferences(PREFS_NAME, 0)
+        prefs = shared
+        if (!prefsLoaded) {
+            _viewport.value = DesktopViewport.restore(
+                width = shared.getInt(KEY_WIDTH, DesktopViewport.DEFAULT.width),
+                height = shared.getInt(KEY_HEIGHT, DesktopViewport.DEFAULT.height),
+                zoom = shared.getInt(KEY_ZOOM, DesktopViewport.DEFAULT.zoom),
+                fitMode = shared.getString(KEY_FIT_MODE, null),
+                desktop = shared.getBoolean(KEY_DESKTOP, true),
+            )
+            prefsLoaded = true
         }
         if (webView == null) createWebView(activity)
         if (_state.value.tabs.isEmpty()) {
@@ -74,10 +99,103 @@ class BrowserController(private val cdpProxy: CdpLoopbackProxy) {
             runCatching { webView?.loadUrl("about:blank") }
             runCatching { webView?.destroy() }
             webView = null
+            appliedVersion = -1
         }
     }
 
     fun requireWebView(): WebView = checkNotNull(webView) { "WebView 尚未附加到 Activity" }
+
+    /** Compose 上报浏览器卡片可见区域尺寸；拖动分隔线只会走这里重算布局，不触发网页重载。 */
+    fun setDisplayArea(width: Int, height: Int, density: Float) {
+        if (width <= 0 || height <= 0 || density <= 0f) return
+        val next = DisplayArea(width, height, density)
+        if (_display.value == next) return
+        _display.value = next
+        recomputeLayout()
+    }
+
+    /**
+     * 更新视口设置（用户界面或 Agent）。分辨率/缩放/显示方式变化只重排 WebView，
+     * 不清 Cookie、不重建 WebView；只有切换桌面/移动 UA 时才刷新当前网页。
+     */
+    fun setViewport(next: DesktopViewport) {
+        val previous = _viewport.value
+        if (previous == next) return
+        if (previous.fitMode != next.fitMode || previous.width != next.width ||
+            previous.height != next.height || previous.desktop != next.desktop
+        ) {
+            panX = 0f
+            panY = 0f
+        }
+        _viewport.value = next
+        persist(next)
+        if (previous.desktop != next.desktop) switchUserAgent(next.desktop)
+        recomputeLayout()
+    }
+
+    /** ACTUAL_SIZE 下平移可见窗口（内容相对卡片的滚动偏移），自动夹取到有效范围。 */
+    fun panBy(dx: Float, dy: Float) {
+        if (_viewport.value.fitMode != BrowserFitMode.ACTUAL_SIZE) return
+        panX += dx
+        panY += dy
+        recomputeLayout()
+    }
+
+    /** 由滚动条拖动直接设置绝对平移量。 */
+    fun setPan(x: Float, y: Float) {
+        if (_viewport.value.fitMode != BrowserFitMode.ACTUAL_SIZE) return
+        panX = x
+        panY = y
+        recomputeLayout()
+    }
+
+    /** 由 DesktopWebViewHost 在真正把布局应用到 WebView 后回调。 */
+    fun onHostApplied(layout: ViewportLayout) {
+        appliedVersion = layout.version
+    }
+
+    fun appliedVersion(): Int = appliedVersion
+
+    private fun recomputeLayout() {
+        val area = _display.value ?: return
+        val plan = BrowserViewportLayoutPlanner.plan(
+            settings = _viewport.value,
+            displayWidth = area.width,
+            displayHeight = area.height,
+            density = area.density,
+            panX = panX,
+            panY = panY,
+        ) ?: return
+        panX = plan.panX
+        panY = plan.panY
+        val version = versionTracker.update(plan)
+        val next = plan.copy(version = version)
+        _coordinateVersion.value = version
+        if (_layout.value != next) _layout.value = next
+    }
+
+    private fun persist(next: DesktopViewport) {
+        prefs?.edit()?.apply {
+            putInt(KEY_WIDTH, next.width)
+            putInt(KEY_HEIGHT, next.height)
+            putInt(KEY_ZOOM, next.zoom)
+            putString(KEY_FIT_MODE, next.fitMode.wire)
+            putBoolean(KEY_DESKTOP, next.desktop)
+        }?.apply()
+    }
+
+    private fun switchUserAgent(desktop: Boolean) {
+        val view = webView ?: return
+        val target = if (desktop) desktopUa else mobileUa
+        if (target.isBlank() || view.settings.userAgentString == target) return
+        view.settings.userAgentString = target
+        val url = view.url.orEmpty()
+        // UA 变化需要重新请求页面才能让服务端返回对应布局；分辨率/缩放/显示方式调整不会走这里。
+        if (url.startsWith("http://") || url.startsWith("https://")) {
+            _state.update { it.copy(loadState = BrowserLoadState.LOADING, errorMessage = null) }
+            view.reload()
+        }
+    }
 
     fun newTab(url: String = HOME_URL) {
         val id = UUID.randomUUID().toString()
@@ -150,12 +268,14 @@ class BrowserController(private val cdpProxy: CdpLoopbackProxy) {
 
     private fun createWebView(activity: Activity) {
         WebView.setWebContentsDebuggingEnabled(true)
-        val prefs = activity.getSharedPreferences("browser_view", 0)
-        _viewport.value = DesktopViewport(prefs.getInt("desktopWidth", 1920), prefs.getInt("desktopHeight", 1080), prefs.getInt("zoom", 100))
         val view = WebView(activity)
-        view.setInitialScale(_viewport.value.zoom)
+        val systemUa = view.settings.userAgentString.orEmpty()
+        mobileUa = systemUa
+        desktopUa = buildDesktopUserAgent(systemUa)
         view.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         view.setBackgroundColor(Color.parseColor("#121314"))
+        view.isFocusable = true
+        view.isFocusableInTouchMode = true
         view.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -164,14 +284,19 @@ class BrowserController(private val cdpProxy: CdpLoopbackProxy) {
             allowContentAccess = true
             mediaPlaybackRequiresUserGesture = false
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            // 页面缩放只由 ViewportLayoutPlanner 通过初始缩放控制；禁用 WebView 自己的缩放/双击，
+            // 避免 pinch/双击改变页面比例后与截图像素坐标不一致。
             builtInZoomControls = false
             displayZoomControls = false
-            setSupportZoom(true)
-            useWideViewPort = true
+            setSupportZoom(false)
+            // 固定桌面布局宽度：关闭宽视口回退，让 Blink 按 icb/初始缩放计算布局宽度（= 桌面宽度 / 页面缩放）。
+            useWideViewPort = false
             loadWithOverviewMode = false
-            val chrome = Regex("Chrome/[0-9.]+").find(userAgentString)?.value ?: "Chrome/130.0.0.0"
-            userAgentString = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) $chrome Safari/537.36"
+            // 页面文字缩放固定 100%，不跟随系统字体缩放。
+            textZoom = 100
+            userAgentString = if (_viewport.value.desktop) desktopUa else mobileUa
         }
+        view.setInitialScale(100)
         view.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val uri = request.url
@@ -253,5 +378,23 @@ class BrowserController(private val cdpProxy: CdpLoopbackProxy) {
 
     companion object {
         const val HOME_URL = "about:blank"
+        private const val PREFS_NAME = "browser_view"
+        private const val KEY_WIDTH = "desktopWidth"
+        private const val KEY_HEIGHT = "desktopHeight"
+        private const val KEY_ZOOM = "zoom"
+        private const val KEY_FIT_MODE = "fitMode"
+        private const val KEY_DESKTOP = "desktop"
+
+        /** 由系统 WebView UA 的 Chrome 版本拼出桌面 Chrome UA；不改变 Cookie/登录会话。 */
+        fun buildDesktopUserAgent(systemUa: String): String {
+            val chrome = Regex("Chrome/[0-9.]+").find(systemUa)?.value ?: "Chrome/130.0.0.0"
+            return "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) $chrome Safari/537.36"
+        }
+
+        /** 供单测/纯逻辑使用：把密度无关的百分比换算成整数初始缩放。 */
+        internal fun roundedInitialScale(rawPercent: Double, density: Float): Int {
+            val maxPercent = (500.0 * density).roundToInt().coerceAtLeast(1)
+            return rawPercent.roundToInt().coerceIn(1, maxPercent)
+        }
     }
 }

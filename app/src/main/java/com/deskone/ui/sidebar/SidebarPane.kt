@@ -43,7 +43,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -56,6 +55,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -67,6 +67,7 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -78,13 +79,18 @@ import com.deskone.core.model.ChatThread
 import com.deskone.core.model.ThreadSearch
 import com.deskone.motion.deskTween
 import com.deskone.state.SettingsSection
+import com.deskone.state.WorkspacePresentation
+import com.deskone.state.WorkspacePresentationState
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.ui.chat.PopupCard
 import com.deskone.ui.chat.PopupOption
 import com.deskone.ui.components.AnchoredPopup
+import com.deskone.ui.components.DeskGlassDefaults
+import com.deskone.ui.components.DeskGlassPriority
 import com.deskone.ui.components.DeskIconButton
 import com.deskone.ui.components.DeskModalDialog
+import com.deskone.ui.components.GlassTone
 import com.deskone.ui.settings.SettingsChoice
 import com.deskone.ui.settings.SettingsField
 import com.deskone.ui.settings.WorkspaceManagerDialog
@@ -93,14 +99,13 @@ import kotlin.math.roundToInt
 /** 每个项目默认露出的会话数，多的收进"展开显示"。 */
 private const val THREADS_PER_PROJECT = 5
 
-/** 横屏常驻侧栏：收起时剩一条 64dp 的图标栏，展开和收起都是 200ms 的平滑过渡，不回弹。 */
+/** 横屏常驻侧栏：收起时剩一条 64dp 的图标栏，展开 280ms、收起 220ms 的平滑过渡，不回弹。 */
 @Composable
 fun SidebarDocked(graph: AppGraph, modifier: Modifier = Modifier) {
-    val palette = LocalDeskPalette.current
     val shellState by graph.shell.state.collectAsState()
     val open = shellState.sidebarOpen
     val progress = remember { Animatable(if (open) 1f else 0f) }
-    LaunchedEffect(open) { progress.animateTo(if (open) 1f else 0f, deskTween(200)) }
+    LaunchedEffect(open) { progress.animateTo(if (open) 1f else 0f, deskTween(if (open) 280 else 220)) }
     val density = LocalDensity.current
     val showContent by remember { androidx.compose.runtime.derivedStateOf { progress.value > 0f } }
     val showRail by remember { androidx.compose.runtime.derivedStateOf { progress.value < 1f } }
@@ -115,8 +120,7 @@ fun SidebarDocked(graph: AppGraph, modifier: Modifier = Modifier) {
                 val placeable = measurable.measure(Constraints.fixed(width, constraints.maxHeight))
                 layout(width, placeable.height) { placeable.place(0, 0) }
             }
-            .clipToBounds()
-            .background(palette.lowest),
+            .clipToBounds(),
     ) {
         if (showContent) {
             SidebarContent(
@@ -127,7 +131,7 @@ fun SidebarDocked(graph: AppGraph, modifier: Modifier = Modifier) {
                     .graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) },
                 onCollapse = { graph.shell.setSidebar(false) },
                 onNavigate = {},
-                glassPriority = 1,
+                glassPriority = DeskGlassPriority.Sidebar,
             )
         }
         if (showRail) {
@@ -144,22 +148,27 @@ fun SidebarDocked(graph: AppGraph, modifier: Modifier = Modifier) {
     }
 }
 
-/** 竖屏抽屉：从左边滑出，点空白处收起；打开会话或新建后自动收起。 */
+/**
+ * 悬浮侧栏：从左边浮出，点空白处收起；打开会话或新建后自动收起。
+ * 展开 280ms、收起 220ms；X 位移 -24dp→0、透明度 0→1、缩放 0.985→1；背景遮罩最大黑色 6%。
+ * 侧栏浮层不参与工作台的宽度布局，切换期间主工作台宽度保持不变。
+ */
 @Composable
 fun SidebarOverlay(graph: AppGraph, onDismiss: () -> Unit) {
     val shellState by graph.shell.state.collectAsState()
     val open = shellState.sidebarOpen
     val progress = remember { Animatable(if (open) 1f else 0f) }
-    LaunchedEffect(open) { progress.animateTo(if (open) 1f else 0f, deskTween(if (open) 220 else 180)) }
+    LaunchedEffect(open) { progress.animateTo(if (open) 1f else 0f, deskTween(if (open) 280 else 220)) }
     if (!open && progress.value == 0f) return
     val drawerWidth = 304.dp
-    val drawerPx = with(LocalDensity.current) { drawerWidth.toPx() }
+    val slidePx = with(LocalDensity.current) { 24.dp.toPx() }
     Box(Modifier.fillMaxSize()) {
+        // 背景遮罩最大黑色 6%，随展开进度渐入；不做全屏模糊，避免占用同屏两层模糊预算。
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) * 0.09f }
-                .background(Color.Black)
+                .graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) }
+                .background(Color.Black.copy(alpha = 0.06f))
                 .pointerInput(open) {
                     if (open) detectTapGestures { onDismiss() }
                 },
@@ -170,10 +179,18 @@ fun SidebarOverlay(graph: AppGraph, onDismiss: () -> Unit) {
                 .padding(8.dp)
                 .width(drawerWidth)
                 .fillMaxHeight()
-                .graphicsLayer { translationX = -(1f - progress.value.coerceIn(0f, 1f)) * drawerPx },
+                .graphicsLayer {
+                    val p = progress.value.coerceIn(0f, 1f)
+                    translationX = -(1f - p) * slidePx
+                    alpha = p
+                    val scale = 0.985f + 0.015f * p
+                    scaleX = scale
+                    scaleY = scale
+                    transformOrigin = TransformOrigin(0f, 0.5f)
+                },
             onCollapse = onDismiss,
             onNavigate = onDismiss,
-            glassPriority = 20,
+            glassPriority = DeskGlassPriority.Sidebar,
         )
     }
 }
@@ -184,7 +201,7 @@ private fun SidebarContent(
     modifier: Modifier,
     onCollapse: (() -> Unit)?,
     onNavigate: () -> Unit,
-    glassPriority: Int = 1,
+    glassPriority: Int = DeskGlassPriority.Sidebar,
 ) {
     val palette = LocalDeskPalette.current
     val threads by graph.threads.threads.collectAsState()
@@ -192,8 +209,12 @@ private fun SidebarContent(
     val selectedProjectId by graph.threads.selectedProjectId.collectAsState()
     val selectedThreadId by graph.threads.selectedThreadId.collectAsState()
     val pinnedIds by graph.threads.pinnedIds.collectAsState()
-    val collapsed = remember { mutableStateMapOf<String, Boolean>() }
-    val showAll = remember { mutableStateMapOf<String, Boolean>() }
+    // 工作区展开/收起与"展开显示全部对话"按稳定工作区 ID 持久化；不随侧栏关闭、重组或重启丢失。
+    val context = LocalContext.current
+    val presentation = remember(context) { WorkspacePresentation.get(context) }
+    val presentationStates by presentation.states.collectAsState()
+    // 工作区被正式删除后清理遗留的展示状态键（删除当下的即时清理钩子见 WorkspaceManagerController.remove）。
+    LaunchedEffect(projects) { presentation.pruneMissing(projects.map { it.id }) }
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var menuTarget by remember { mutableStateOf<ChatThread?>(null) }
@@ -215,8 +236,10 @@ private fun SidebarContent(
 
     com.deskone.ui.components.WindowGlass(
         modifier = modifier.fillMaxHeight(),
-        shape = RoundedCornerShape(26.dp),
+        // 悬浮侧栏四角一致 20dp；不透明度走侧栏档位（浅 0.66 / 深 0.62），内部不再铺不透明底色。
+        shape = RoundedCornerShape(DeskGlassDefaults.SidebarCornerRadius),
         priority = glassPriority,
+        tone = GlassTone.Sidebar,
     ) {
         Column(Modifier.fillMaxSize()) {
         Row(
@@ -252,6 +275,8 @@ private fun SidebarContent(
         Spacer(Modifier.height(6.dp))
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp)) {
             if (searching) {
+                // 搜索期间结果临时全部展开为扁平列表，不修改也不写入持久化的折叠状态；
+                // 关闭搜索后回到原来的工作区展开/收起选择。
                 val needle = query.trim()
                 val results = ThreadSearch.search(live, needle)
                 if (needle.isNotEmpty() && results.isEmpty()) {
@@ -292,15 +317,18 @@ private fun SidebarContent(
                 SectionHeading("工作区")
                 projects.forEach { project ->
                     val isCurrent = project.id == selectedProjectId
-                    val isCollapsed = collapsed[project.id] ?: false
-                    ProjectGroup(isCurrent) {
+                    val state = presentationStates[project.id] ?: WorkspacePresentationState()
+                    val isCollapsed = state.collapsed
+                    val expandedAll = state.showAllThreads
+                    ProjectGroup(isCurrent, expanded = !isCollapsed) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 36.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .clickable {
-                                    if (isCurrent) collapsed[project.id] = !isCollapsed else { collapsed[project.id] = false; graph.threads.selectProject(project.id) }
+                                    // 点击当前工作区切换收起/展开；切换其它工作区保留它自己的折叠记忆，不强制展开。
+                                    if (isCurrent) presentation.toggleCollapsed(project.id) else graph.threads.selectProject(project.id)
                                 }
                                 .padding(horizontal = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -317,7 +345,8 @@ private fun SidebarContent(
                                 modifier = Modifier.weight(1f),
                             )
                             DeskIconButton(Icons.Rounded.EditNote, "在" + project.name + "中新建对话", {
-                                collapsed[project.id] = false
+                                // 用户主动在其中新建对话时展开该工作区。
+                                presentation.setCollapsed(project.id, false)
                                 graph.threads.newInProject(project.id)
                                 onNavigate()
                             }, size = 28.dp, iconSize = 16.dp)
@@ -328,7 +357,7 @@ private fun SidebarContent(
                                 modifier = Modifier
                                     .size(28.dp)
                                     .clip(RoundedCornerShape(8.dp))
-                                    .clickable { collapsed[project.id] = !isCollapsed }
+                                    .clickable { presentation.toggleCollapsed(project.id) }
                                     .padding(6.dp),
                             )
                         }
@@ -337,7 +366,6 @@ private fun SidebarContent(
                             if (projectThreads.isEmpty()) {
                                 SectionHint("暂无对话")
                             }
-                            val expandedAll = showAll[project.id] ?: false
                             val visible = if (expandedAll) projectThreads else projectThreads.take(THREADS_PER_PROJECT)
                             visible.forEach { thread ->
                                 ThreadRow(
@@ -358,7 +386,7 @@ private fun SidebarContent(
                                     modifier = Modifier
                                         .padding(start = 24.dp, top = 2.dp, bottom = 2.dp)
                                         .clip(RoundedCornerShape(8.dp))
-                                        .clickable { showAll[project.id] = !expandedAll }
+                                        .clickable { presentation.toggleShowAllThreads(project.id) }
                                         .padding(horizontal = 10.dp, vertical = 6.dp),
                                 )
                             }
@@ -426,7 +454,7 @@ private fun SidebarContent(
         }
     bindingId?.let { id ->
         com.deskone.ui.settings.WorkspaceBindingDialog(graph, id, { bindingId = null }) {
-            collapsed[graph.threads.currentProject().id] = false
+            presentation.setCollapsed(graph.threads.currentProject().id, false)
             onNavigate()
         }
     }
@@ -441,7 +469,7 @@ private fun SidebarAction(icon: ImageVector, label: String, onClick: () -> Unit)
             .fillMaxWidth()
             .padding(horizontal = 8.dp, vertical = 1.dp)
             .heightIn(min = 38.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(DeskGlassDefaults.MenuRowCornerRadius))
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -462,8 +490,9 @@ private fun SearchField(query: String, onQueryChange: (String) -> Unit, onClose:
             .fillMaxWidth()
             .padding(horizontal = 8.dp, vertical = 2.dp)
             .height(38.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(palette.low)
+            .clip(RoundedCornerShape(DeskGlassDefaults.MenuRowCornerRadius))
+            // 半透明底色，避免在小输入框区域盖住外层玻璃。
+            .background(palette.textPrimary.copy(alpha = 0.05f))
             .padding(start = 10.dp, end = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -523,8 +552,9 @@ private fun ThreadRow(
             .fillMaxWidth()
             .padding(start = if (indent) 24.dp else 0.dp, top = 1.dp, bottom = 1.dp)
             .onGloballyPositioned { bounds = it.boundsInWindow() }
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) palette.high else Color.Transparent)
+            // 会话选中背景 12dp，使用强调色半透明底，不遮挡外层玻璃。
+            .clip(RoundedCornerShape(DeskGlassDefaults.ThreadSelectedCornerRadius))
+            .background(if (selected) palette.accent.copy(alpha = 0.12f) else Color.Transparent)
             .pointerHoverIcon(PointerIcon.Hand)
             .pointerInput(thread.id, onMenu) {
                 awaitPointerEventScope {
@@ -566,7 +596,7 @@ private fun ThreadRow(
 private fun SidebarRail(graph: AppGraph, enabled: Boolean, modifier: Modifier = Modifier) {
     val palette = LocalDeskPalette.current
     Column(
-        modifier = modifier.background(palette.sidebar).padding(vertical = 8.dp),
+        modifier = modifier.background(palette.base.copy(alpha = 0.66f)).padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -584,7 +614,7 @@ private fun SidebarRail(graph: AppGraph, enabled: Boolean, modifier: Modifier = 
 private fun RailAction(icon: ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
     val clickModifier = if (enabled) Modifier.clickable(onClick = onClick) else Modifier
     Box(
-        modifier = Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).then(clickModifier),
+        modifier = Modifier.size(38.dp).clip(RoundedCornerShape(DeskGlassDefaults.MenuRowCornerRadius)).then(clickModifier),
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = label, tint = LocalDeskPalette.current.textSecondary, modifier = Modifier.size(19.dp))

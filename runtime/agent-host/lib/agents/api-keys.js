@@ -481,6 +481,23 @@ function codexModelsOf({ model, models, modelSlots }) {
   return ordered.length > 0 ? Object.fromEntries(ordered.map(each => [each, each])) : undefined;
 }
 
+/**
+ * DeskOne：构造原生 Claude/Codex 的渠道行，不写全局后端目录。
+ * 会话级来源隔离用独立 dataDir 承载同一份行数据，避免改写正在运行会话的路由。
+ */
+export function buildNativeChannelRow(module, backend, { id, name, url, model, models, modelSlots, headers, extraEnv, gateway = false }, tokenRef) {
+  if (backend === 'acp:agy') return { id, name, tokenRef };
+  if (backend === 'claude') {
+    const env = claudeEnvOf({ model, modelSlots, headers, extraEnv, gateway });
+    // The vendors document their base URLs without the trailing slash URL parsing adds to a bare host.
+    return { id, name, baseUrl: url.replace(/\/$/, ''), tokenRef, ...(env ? { env } : {}) };
+  }
+  const codexModels = codexModelsOf({ model, models, modelSlots });
+  const env = codexEnvOf(extraEnv);
+  // A mapped model joins the session's model list.
+  return { id, name, baseUrl: url, tokenRef, ...(codexModels ? { models: codexModels } : {}), ...(env ? { env } : {}) };
+}
+
 /** Stores a checked key under `id` and makes it the backend's active one. */
 export function putApiKey(module, backend, dir, { id, name, key, url, model, models, modelSlots, headers, extraEnv, gateway = false }, debug, { scope } = {}) {
   if (typeof key !== 'string' || !key) throw new AgentError('missing-key', 'the channel API key is missing on this host');
@@ -488,19 +505,7 @@ export function putApiKey(module, backend, dir, { id, name, key, url, model, mod
   const tokenRef = stores.ref(id);
   stores.tokens.write(tokenRef, key);
   if (stores.tokens.read(tokenRef) !== key) throw storeFailed();
-  let row;
-  if (backend === 'acp:agy') {
-    row = { id, name, tokenRef };
-  } else if (backend === 'claude') {
-    const env = claudeEnvOf({ model, modelSlots, headers, extraEnv, gateway });
-    // The vendors document their base URLs without the trailing slash URL parsing adds to a bare host.
-    row = { id, name, baseUrl: url.replace(/\/$/, ''), tokenRef, ...(env ? { env } : {}) };
-  } else {
-    const codexModels = codexModelsOf({ model, models, modelSlots });
-    const env = codexEnvOf(extraEnv);
-    // A mapped model joins the session's model list.
-    row = { id, name, baseUrl: url, tokenRef, ...(codexModels ? { models: codexModels } : {}), ...(env ? { env } : {}) };
-  }
+  const row = buildNativeChannelRow(module, backend, { id, name, url, model, models, modelSlots, headers, extraEnv, gateway }, tokenRef);
   stores.channels.save(row);
   activate(stores, id);
   return view(stores);
