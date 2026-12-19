@@ -192,6 +192,51 @@ internal data class ChatFollowSignal(
     val lastCaptureId: String?,
 )
 
+/**
+ * 暂停追底时记录的尾部基线：只包含真实尾部内容与会话截图状态，不含消息总数。
+ * 向上加载更早历史只会在列表前面插入消息，消息总数会变但尾部不变，因此不会被误报成“新消息”。
+ */
+internal data class ChatTailMarker(
+    val lastMessageId: String?,
+    val lastRole: MessageRole?,
+    val lastContentLength: Int,
+    val lastThinkingLength: Int,
+    val lastBlockCount: Int,
+    val blocksFingerprint: String?,
+    val lastToolResultLength: Int,
+    val lastSendState: SendState?,
+    val lastStreaming: Boolean,
+    val lastInterrupted: Boolean,
+    val lastErrorLength: Int,
+    val captureCount: Int,
+    val lastCaptureId: String?,
+)
+
+/** 取出追底信号里的尾部标记，用于暂停追底后的新消息判断。 */
+internal fun ChatFollowSignal.tailMarker(): ChatTailMarker = ChatTailMarker(
+    lastMessageId = lastMessageId,
+    lastRole = lastRole,
+    lastContentLength = lastContentLength,
+    lastThinkingLength = lastThinkingLength,
+    lastBlockCount = lastBlockCount,
+    blocksFingerprint = blocksFingerprint,
+    lastToolResultLength = lastToolResultLength,
+    lastSendState = lastSendState,
+    lastStreaming = lastStreaming,
+    lastInterrupted = lastInterrupted,
+    lastErrorLength = lastErrorLength,
+    captureCount = captureCount,
+    lastCaptureId = lastCaptureId,
+)
+
+/**
+ * 暂停追底（手动上滑或跳转定位）后，尾部是否出现了新内容：
+ * 新消息、流式正文/思考/工具增量、发送/中断/错误状态变化或本会话新截图都会返回 true；
+ * [paused] 为 null（跟随中）时始终为 false；向上 prepend 更早历史不改变尾部标记，不会误报。
+ */
+internal fun chatHasNewContentWhilePaused(paused: ChatTailMarker?, current: ChatFollowSignal): Boolean =
+    paused != null && paused != current.tailMarker()
+
 /** 由可见消息与当前会话截图计算追底信号（纯函数；[captures] 应已按 threadId 过滤去重）。 */
 internal fun chatFollowSignal(
     messages: List<ChatMessage>,

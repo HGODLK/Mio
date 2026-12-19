@@ -99,6 +99,10 @@ fun ChatMessageList(
     // 浏览器截图：进程内 store 按 threadId 存；再按 capture.threadId 过滤并按 id 去重，挂到当前（最后一个）助手消息末尾。
     val capturesByThread by graph.browserCaptures.captures.collectAsState()
     val captures = remember(capturesByThread, threadId) { browserCapturesForThread(capturesByThread[threadId], threadId) }
+    // 对话目录：从本地完整会话取用户提问（含本地旧历史，不受当前渲染窗口限制）；
+    // 先筛出用户消息再建摘要，流式增量只改变助手消息，不会重复做全部提问的文本规整。
+    val userMessages = remember(threadId, thread.messages) { thread.messages.filter { it.role == MessageRole.USER } }
+    val outline = remember(userMessages) { buildChatOutline(userMessages) }
     val project = graph.threads.project(thread.projectId)
     // 交付候选判定按消息实例缓存：流式期间已完成的历史消息实例不变，直接命中缓存 O(1) 返回；
     // 只有新完成 / 新出现的助手消息才跑一次路径扫描，避免每个流式增量都对窗口内全部历史正文重跑正则。
@@ -388,6 +392,13 @@ fun ChatMessageList(
     // 追底信号只看“真实尾部变化”（最后消息内容/思考/块增量/工具结果/发送与流式状态/新消息/新截图），
     // 不含 listItems 数量或末尾 key：折叠/展开等纯 item 增删不会凭空把正在跑的追底弹簧重新拉起，保持当前锚点不动。
     val followSignal = chatFollowSignal(messages, captures)
+    // 暂停追底基线：手动上滑或跳转定位停跟后，尾部出现新消息 / 流式增量 / 新截图时显示“有新消息”提示；
+    // 基线只看尾部标记、不含消息总数，所以向上加载更早分页（只在列表前面塞消息）不会被误报成新消息。
+    var pausedTail by remember(threadId) { mutableStateOf<ChatTailMarker?>(null) }
+    LaunchedEffect(threadId, follow) {
+        if (follow) pausedTail = null else if (pausedTail == null) pausedTail = followSignal.tailMarker()
+    }
+    val hasNewContentWhilePaused = chatHasNewContentWhilePaused(pausedTail, followSignal)
     LaunchedEffect(followSignal, threadId) {
         // 从搜索结果继续发言时恢复跟随，异步排版暂时填不满屏幕时则保留定位。
         if (last?.sendState == SendState.SENDING && target == null) follow = true
@@ -498,30 +509,53 @@ fun ChatMessageList(
             }
         }
     }) {
-        AnimatedVisibility(
-            visible = showJumpButton,
-            enter = fadeIn(deskTween(180)) + slideInVertically(deskTween(180)) { it / 3 },
-            exit = fadeOut(deskTween(140)) + slideOutVertically(deskTween(140)) { it / 3 },
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = (bottomPadding - 6.dp).coerceAtLeast(12.dp)),
+        // 底部浮层与消息列同宽居中：回到底部 / 新消息提示居中，目录按钮靠右，均悬浮在列表区域内。
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .widthIn(max = 960.dp)
+                .fillMaxWidth()
+                .padding(bottom = (bottomPadding - 6.dp).coerceAtLeast(12.dp)),
         ) {
-            com.deskone.ui.components.WindowGlass(
-                shape = RoundedCornerShape(99.dp),
-                modifier = Modifier.clip(RoundedCornerShape(99.dp)).clickable {
-                    pendingAnchor = null
-                    follow = true
-                    cancelFollow()
-                    startFollow()
-                },
+            AnimatedVisibility(
+                visible = showJumpButton,
+                enter = fadeIn(deskTween(180)) + slideInVertically(deskTween(180)) { it / 3 },
+                exit = fadeOut(deskTween(140)) + slideOutVertically(deskTween(140)) { it / 3 },
+                modifier = Modifier.align(Alignment.BottomCenter),
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                com.deskone.ui.components.WindowGlass(
+                    shape = RoundedCornerShape(99.dp),
+                    modifier = Modifier.clip(RoundedCornerShape(99.dp)).clickable {
+                        pendingAnchor = null
+                        follow = true
+                        cancelFollow()
+                        startFollow()
+                    },
                 ) {
-                    Icon(Icons.Rounded.ArrowDownward, contentDescription = null, tint = palette.textSecondary, modifier = Modifier.size(14.dp))
-                    Text("回到底部", color = palette.textSecondary, fontSize = DeskType.detail)
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        val jumpTint = if (hasNewContentWhilePaused) palette.accent else palette.textSecondary
+                        Icon(Icons.Rounded.ArrowDownward, contentDescription = null, tint = jumpTint, modifier = Modifier.size(14.dp))
+                        Text(if (hasNewContentWhilePaused) "有新消息" else "回到底部", color = jumpTint, fontSize = DeskType.detail)
+                    }
                 }
             }
+            // 目录按钮放在消息列表浮层内（底部右侧，与回到底部按钮同高），不占顶栏与输入框；
+            // 点击条目复用现有 shell.locateMessage → messageTarget 流程，可逐页加载更早历史后定位到对应提问。
+            ChatOutlineControl(
+                threadId = threadId,
+                entries = outline,
+                onJump = { messageId ->
+                    pendingAnchor = null
+                    follow = false
+                    cancelFollow()
+                    graph.shell.locateMessage(threadId, messageId)
+                },
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp),
+            )
         }
     }
 }

@@ -120,7 +120,8 @@ internal fun ChatReveal(
             )
         }
     }
-    if (!visible && progress.value == 0f) return
+    val mounted = remember { androidx.compose.runtime.derivedStateOf { progress.value > 0f } }
+    if (!visible && !mounted.value) return
     Layout(
         content = {
             Box(

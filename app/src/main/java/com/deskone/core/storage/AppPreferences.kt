@@ -82,6 +82,11 @@ class AppPreferences(context: Context) {
         prefs.edit().putInt(key, value).apply()
     }
 
+    /** 写入每工作区独立工作台记忆 JSON（`workspace.<id>.workbench`）。 */
+    fun putWorkspaceString(key: String, value: String) {
+        prefs.edit().putString(key, value).apply()
+    }
+
     fun removeWorkspaceKeys(keys: Collection<String>) {
         if (keys.isEmpty()) return
         val editor = prefs.edit()

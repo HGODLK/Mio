@@ -2,6 +2,7 @@ package com.deskone.ui.settings
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -27,14 +28,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.deskone.AppGraph
 import com.deskone.core.model.AgentFileAccessMode
 import com.deskone.core.model.SelectedFileEntry
-import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.theme.MonoFamily
 import java.util.Locale
@@ -44,11 +43,11 @@ private const val FullAccessBoundaryNote =
     "全盘读取直接看共享存储原目录；不含 Android/data、Android/obb 和应用私有目录。写入仍受 Agent 权限模式约束。"
 
 /**
- * “文件读取”设置组：Agent 读取范围三档 + 全局文件白名单。
+ * “文件与权限”分类页：Agent 读取范围三档 + 全局文件白名单。
  * 授权状态、白名单、忙碌状态与操作提示都来自 FeatureSettingsController；本文件只负责展示和转发用户操作。
  */
 @Composable
-internal fun FileAccessSettingsCards(graph: AppGraph) {
+internal fun FileAccessSettingsSection(graph: AppGraph, scrollState: ScrollState) {
     // 进入页面时核对一次（应用可能在其他入口授权后回到前台，而设置页此时才组合出来）。
     LaunchedEffect(Unit) { graph.features.refreshFullAccess() }
     // 从系统“所有文件访问权限”页返回时重新核对授权；离开设置页时移除观察者，避免持有已销毁的页面。
@@ -60,9 +59,10 @@ internal fun FileAccessSettingsCards(graph: AppGraph) {
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    SettingsGroupTitle("文件读取", Modifier.padding(top = 12.dp))
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    SettingsPage(scrollState) {
+        SettingsGroupTitle("文件读取", Modifier.searchTarget("file-access"))
         FileAccessModeCard(graph)
+        SettingsGroupTitle("全局文件白名单")
         SelectedFilesCard(graph)
     }
 }
@@ -104,8 +104,7 @@ private fun FileAccessModeCard(graph: AppGraph) {
     }
 
     SettingsCard {
-        AgentFileAccessMode.entries.forEachIndexed { index, item ->
-            if (index > 0) SettingsCardDivider()
+        AgentFileAccessMode.entries.forEach { item ->
             SettingsRow(
                 title = item.label,
                 subtitle = item.detail,
@@ -113,26 +112,25 @@ private fun FileAccessModeCard(graph: AppGraph) {
                 trailing = { CheckMark(item == mode) },
             )
         }
-        SettingsCardDivider()
         SettingsCardBody {
             if (!fullAccessSupported) {
                 Text(
-                    "当前 Android 版本不支持全盘读取（需 Android 11 及以上）；仅读取工作区与仅读取选择文件仍可使用",
+                    text = "当前 Android 版本不支持全盘读取（需 Android 11 及以上）；仅读取工作区与仅读取选择文件仍可使用",
                     color = palette.approval,
-                    fontSize = DeskType.caption,
-                    lineHeight = 18.sp,
+                    fontSize = SettingsType.secondary,
+                    lineHeight = SettingsType.secondaryLine,
                 )
             } else {
                 if (mode == AgentFileAccessMode.FULL_DEVICE) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("全盘读取权限", color = palette.textSecondary, fontSize = DeskType.caption, lineHeight = 18.sp)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("全盘读取权限", color = palette.textSecondary, fontSize = SettingsType.secondary, lineHeight = SettingsType.secondaryLine)
                             Text(
                                 text = if (fullAccessGranted) "已授权" else "未授权，全盘读取暂不生效",
                                 color = if (fullAccessGranted) palette.cdp else palette.approval,
-                                fontSize = DeskType.body,
+                                fontSize = SettingsType.body,
+                                lineHeight = SettingsType.bodyLine,
                                 fontWeight = FontWeight.Medium,
-                                lineHeight = 20.sp,
                             )
                         }
                         if (!fullAccessGranted) {
@@ -141,25 +139,24 @@ private fun FileAccessModeCard(graph: AppGraph) {
                         }
                     }
                     if (!fullAccessGranted && openSettingsFailed) {
-                        Spacer(Modifier.height(4.dp))
                         Text(
-                            "请在系统应用信息里授予“所有文件访问权限”后返回重试",
+                            text = "请在系统应用信息里授予“所有文件访问权限”后返回重试",
                             color = palette.approval,
-                            fontSize = DeskType.caption,
-                            lineHeight = 18.sp,
+                            fontSize = SettingsType.secondary,
+                            lineHeight = SettingsType.secondaryLine,
                         )
                     }
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(4.dp))
                 }
                 Text(
-                    FullAccessBoundaryNote,
-                    color = palette.textMuted,
-                    fontSize = DeskType.caption,
-                    lineHeight = 18.sp,
+                    text = FullAccessBoundaryNote,
+                    color = palette.textSecondary,
+                    fontSize = SettingsType.secondary,
+                    lineHeight = SettingsType.secondaryLine,
                 )
                 // 全盘挂载只在主机启动时读取：已授权且控制器记有待重启改动时显示共用提示。
                 if (mode == AgentFileAccessMode.FULL_DEVICE && fullAccessGranted) {
-                    RuntimeRestartNotice(graph, Modifier.padding(top = 10.dp))
+                    RuntimeRestartNotice(graph, Modifier.padding(top = 6.dp))
                 }
             }
         }
@@ -181,11 +178,11 @@ private fun SelectedFilesCard(graph: AppGraph) {
         SettingsCardBody {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "全局文件白名单",
+                    text = "白名单文件",
                     color = palette.textPrimary,
-                    fontSize = DeskType.body,
+                    fontSize = SettingsType.cardTitle,
+                    lineHeight = SettingsType.cardTitleLine,
                     fontWeight = FontWeight.SemiBold,
-                    lineHeight = 20.sp,
                     modifier = Modifier.weight(1f),
                 )
                 Spacer(Modifier.width(12.dp))
@@ -196,18 +193,16 @@ private fun SelectedFilesCard(graph: AppGraph) {
                     enabled = !busy,
                 )
             }
-            Spacer(Modifier.height(4.dp))
             Text(
-                "仅“仅读取选择文件”档使用；切到该档时文件复制进运行环境，离开该档清理副本，设备原文件不改；在输入框 @ 或 +→引用文件可选",
-                color = palette.textMuted,
-                fontSize = DeskType.caption,
-                lineHeight = 18.sp,
+                text = "仅“仅读取选择文件”档使用；切到该档时文件复制进运行环境，离开该档清理副本，设备原文件不改；在输入框 @ 或 +→引用文件可选",
+                color = palette.textSecondary,
+                fontSize = SettingsType.secondary,
+                lineHeight = SettingsType.secondaryLine,
             )
-            Spacer(Modifier.height(10.dp))
             if (files.isEmpty()) {
-                Text("还没有白名单文件", color = palette.textMuted, fontSize = DeskType.detail, lineHeight = 20.sp)
+                Text("还没有白名单文件", color = palette.textSecondary, fontSize = SettingsType.body, lineHeight = SettingsType.bodyLine)
             } else {
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     files.forEach { entry ->
                         SelectedFileRow(entry = entry, onRemove = { graph.features.removeSelectedFile(entry.id) })
                     }
@@ -215,12 +210,11 @@ private fun SelectedFilesCard(graph: AppGraph) {
             }
             // 结果提示保留到下一次操作，不自动消失，避免用户看不到导入失败原因。
             message?.takeIf { it.isNotBlank() }?.let { text ->
-                Spacer(Modifier.height(10.dp))
                 Text(
                     text = text,
                     color = if ("失败" in text) palette.danger else palette.textSecondary,
-                    fontSize = DeskType.caption,
-                    lineHeight = 18.sp,
+                    fontSize = SettingsType.secondary,
+                    lineHeight = SettingsType.secondaryLine,
                 )
             }
         }
@@ -233,30 +227,33 @@ private fun SelectedFileRow(entry: SelectedFileEntry, onRemove: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(palette.low)
-            .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            .padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = entry.name,
                 color = palette.textPrimary,
-                fontSize = DeskType.detail,
+                fontSize = SettingsType.body,
+                lineHeight = SettingsType.bodyLine,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = formatSelectedFileSize(entry.sizeBytes),
-                color = palette.textMuted,
-                fontSize = DeskType.caption,
+                color = palette.textSecondary,
+                fontSize = SettingsType.secondary,
+                lineHeight = SettingsType.secondaryLine,
                 maxLines = 1,
             )
             Text(
                 text = entry.guestPath,
                 color = palette.textMuted,
-                fontSize = DeskType.micro,
+                fontSize = SettingsType.secondary,
+                lineHeight = SettingsType.secondaryLine,
                 fontFamily = MonoFamily,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

@@ -30,6 +30,9 @@ internal const val WORKSPACE_EXPANDED_BATCHES_SUFFIX = ".expandedBatches"
 /** 旧版“展开显示全部”布尔键后缀；只读兼容，不再写入。 */
 internal const val WORKSPACE_LEGACY_SHOW_ALL_SUFFIX = ".showAllThreads"
 
+/** 每个工作区的独立工作台记忆（编辑器页签、文档选中与分屏布局）JSON 键后缀。 */
+internal const val WORKSPACE_WORKBENCH_SUFFIX = ".workbench"
+
 internal fun workspaceCollapsedKey(workspaceId: String): String =
     "$WORKSPACE_PRESENTATION_PREFIX$workspaceId$WORKSPACE_COLLAPSED_SUFFIX"
 
@@ -39,6 +42,9 @@ internal fun workspaceExpandedBatchesKey(workspaceId: String): String =
 internal fun workspaceLegacyShowAllThreadsKey(workspaceId: String): String =
     "$WORKSPACE_PRESENTATION_PREFIX$workspaceId$WORKSPACE_LEGACY_SHOW_ALL_SUFFIX"
 
+internal fun workspaceWorkbenchKey(workspaceId: String): String =
+    "$WORKSPACE_PRESENTATION_PREFIX$workspaceId$WORKSPACE_WORKBENCH_SUFFIX"
+
 /** 从展示状态键解析工作区 ID；不是已知展示字段的键返回 null（空 ID 同样忽略）。 */
 private fun workspaceIdFromPresentationKey(key: String): String? {
     if (!key.startsWith(WORKSPACE_PRESENTATION_PREFIX)) return null
@@ -47,6 +53,7 @@ private fun workspaceIdFromPresentationKey(key: String): String? {
         rest.endsWith(WORKSPACE_COLLAPSED_SUFFIX) -> rest.removeSuffix(WORKSPACE_COLLAPSED_SUFFIX)
         rest.endsWith(WORKSPACE_EXPANDED_BATCHES_SUFFIX) -> rest.removeSuffix(WORKSPACE_EXPANDED_BATCHES_SUFFIX)
         rest.endsWith(WORKSPACE_LEGACY_SHOW_ALL_SUFFIX) -> rest.removeSuffix(WORKSPACE_LEGACY_SHOW_ALL_SUFFIX)
+        rest.endsWith(WORKSPACE_WORKBENCH_SUFFIX) -> rest.removeSuffix(WORKSPACE_WORKBENCH_SUFFIX)
         else -> return null
     }
     return id.ifEmpty { null }
@@ -105,10 +112,12 @@ internal fun decodeWorkspacePresentation(entries: Map<String, Any?>): Map<String
                 val count = raw as? Int ?: return@forEach
                 if (count >= 0) batches[id] = count
             }
-            else -> {
+            key.endsWith(WORKSPACE_LEGACY_SHOW_ALL_SUFFIX) -> {
                 val flag = raw as? Boolean ?: return@forEach
                 legacyShowAll[id] = flag
             }
+            // 工作台记忆（编辑器/布局 JSON）由 WorkspaceWorkbenchController 单独解析，不参与侧栏展示状态。
+            else -> return@forEach
         }
     }
     val ids = LinkedHashSet<String>().apply {
@@ -230,5 +239,7 @@ object WorkspacePresentation {
         get(AppPreferences(context.applicationContext ?: context))
 
     /** 工作区正式删除后的清理钩子，供 WorkspaceManagerController.remove 调用。 */
-    fun forget(context: Context, workspaceId: String) = get(context).forget(workspaceId)
+    fun forget(context: Context, workspaceId: String) {
+        get(context).forget(workspaceId)
+    }
 }

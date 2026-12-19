@@ -32,4 +32,16 @@ internal class EditorTabs {
     }
 
     fun discard(path: String) { drafts.remove(path) }
+
+    /** 用工作区记忆里的打开页签恢复当前工作区的页签列表；只恢复干净页签，路径去重并忽略空白。 */
+    fun restore(openPaths: List<String>, selectedPath: String?) {
+        paths.clear()
+        openPaths.filter { it.isNotBlank() }.distinct().forEach { paths.add(it) }
+        current = selectedPath?.takeIf { it in paths } ?: paths.lastOrNull()
+    }
+
+    companion object {
+        fun restored(openPaths: List<String>, selectedPath: String?): EditorTabs =
+            EditorTabs().apply { restore(openPaths, selectedPath) }
+    }
 }

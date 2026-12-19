@@ -1,5 +1,6 @@
 package com.deskone.ui.settings
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,7 +25,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.deskone.AppGraph
 import com.deskone.core.model.AgentBackend
 import com.deskone.dsh.AgentBackendInfo
@@ -33,7 +33,6 @@ import com.deskone.state.ToolchainCatalog
 import com.deskone.state.ToolchainPhase
 import com.deskone.state.ToolchainSpec
 import com.deskone.state.ToolchainStatus
-import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.theme.MonoFamily
 import java.util.Locale
@@ -48,6 +47,15 @@ private val ToolCardSecondarySlotWidth = 72.dp
 private val ToolCardSlotSpacing = 8.dp
 private val ToolCardStackBreakpoint = 360.dp
 
+/** “Agent”分类页：四个 Agent 后端各自一张独立卡片，模型来源与账号登录内嵌卡内，不叠弹窗。 */
+@Composable
+internal fun AgentSettingsSection(graph: AppGraph, scrollState: ScrollState) {
+    SettingsPage(scrollState) {
+        AgentRows(graph)
+        ToolchainRows(graph)
+    }
+}
+
 /** 四个 Agent 后端各自一张独立卡片：卡头只放名称与安装状态，来源/账号与入口都收进卡内子区。 */
 @Composable
 internal fun AgentRows(graph: AppGraph) {
@@ -61,15 +69,15 @@ internal fun AgentRows(graph: AppGraph) {
     LaunchedEffect(engine.ready) { if (engine.ready) graph.agent.refreshBackends() }
 
     val selectedId by graph.threads.selectedThreadId.collectAsState()
-    SettingsGroupTitle("Agent 后端", Modifier.padding(top = 8.dp))
+    SettingsGroupTitle("Agent 后端", Modifier.searchTarget("agents"))
     Text(
-        "新对话默认使用所选后端。切换已连接对话的后端会另开对话，保留原记录。",
+        text = "新对话默认使用所选后端。切换已连接对话的后端会另开对话，保留原记录。",
         color = palette.textSecondary,
-        fontSize = DeskType.caption,
-        lineHeight = 18.sp,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+        fontSize = SettingsType.body,
+        lineHeight = SettingsType.bodyLine,
+        modifier = Modifier.padding(horizontal = 4.dp),
     )
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         AgentBackend.entries.filter { it != AgentBackend.NONE }.forEach { backend ->
             val info = snapshot.backends.firstOrNull { it.id == backend.wire }
             val progress = installing[backend.wire]
@@ -125,7 +133,7 @@ private fun AgentCard(
                 title = backend.label,
                 status = status,
                 // 安装完成用语义成功色；这里只表达安装状态，不再重复“已登录”。
-                statusColor = if (installed && !working) palette.cdp else palette.textMuted,
+                statusColor = if (installed && !working) palette.cdp else palette.textSecondary,
                 primary = {
                     if (actions.primaryStatic) {
                         // 使用中是静态标签，不再是深色实底的假按钮；全卡选中态只出现这一次。
@@ -156,9 +164,10 @@ private fun AgentCard(
             if (progress != null) {
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    "下载：${progress.stage}${progress.text?.let { " · $it" } ?: ""}",
+                    text = "下载：${progress.stage}${progress.text?.let { " · $it" } ?: ""}",
                     color = palette.textSecondary,
-                    fontSize = DeskType.caption,
+                    fontSize = SettingsType.secondary,
+                    lineHeight = SettingsType.secondaryLine,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -173,13 +182,12 @@ private fun AgentCard(
                 }
             }
         }
-        SettingsCardDivider()
-        // 模型来源/账号是卡内子区：分隔线 + 16dp 缩进 + low 浅底圆角，不再与后端名称平级。
+        // 模型来源/账号是卡内子区：low 浅底圆角，不再与后端名称平级；用留白代替分隔线。
         ModelSourceSection(
             graph = graph,
             backend = backend,
             info = info,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 14.dp),
         )
     }
 }
@@ -199,8 +207,23 @@ private fun ToolCardHeader(
         if (stacked) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(title, color = palette.textPrimary, fontSize = DeskType.body, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(status, color = statusColor, fontSize = DeskType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        text = title,
+                        color = palette.textPrimary,
+                        fontSize = SettingsType.cardTitle,
+                        lineHeight = SettingsType.cardTitleLine,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = status,
+                        color = statusColor,
+                        fontSize = SettingsType.secondary,
+                        lineHeight = SettingsType.secondaryLine,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                     ToolCardActions(primary, secondary)
@@ -209,8 +232,23 @@ private fun ToolCardHeader(
         } else {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(title, color = palette.textPrimary, fontSize = DeskType.body, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(status, color = statusColor, fontSize = DeskType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        text = title,
+                        color = palette.textPrimary,
+                        fontSize = SettingsType.cardTitle,
+                        lineHeight = SettingsType.cardTitleLine,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = status,
+                        color = statusColor,
+                        fontSize = SettingsType.secondary,
+                        lineHeight = SettingsType.secondaryLine,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
                 ToolCardActions(primary, secondary)
             }
@@ -237,8 +275,8 @@ private fun ToolCardActions(primary: (@Composable () -> Unit)?, secondary: @Comp
 internal fun ToolchainRows(graph: AppGraph) {
     val statuses by graph.toolchains.statuses.collectAsState()
     LaunchedEffect(Unit) { graph.toolchains.refresh() }
-    SettingsGroupTitle("按需工具链", Modifier.padding(top = 12.dp))
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    SettingsGroupTitle("按需工具链", Modifier.searchTarget("toolchains"))
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         ToolchainCatalog.all.forEach { spec ->
             ToolchainCard(graph = graph, spec = spec, status = statuses[spec.id] ?: ToolchainStatus())
         }
@@ -256,7 +294,7 @@ private fun ToolchainCard(graph: AppGraph, spec: ToolchainSpec, status: Toolchai
             ToolCardHeader(
                 title = spec.title,
                 status = "${spec.description} · ${toolchainStatus(status)}",
-                statusColor = if (status.phase == ToolchainPhase.ERROR) palette.danger else palette.textMuted,
+                statusColor = if (status.phase == ToolchainPhase.ERROR) palette.danger else palette.textSecondary,
                 primary = null,
                 secondary = {
                     SettingsChoice(
@@ -279,12 +317,26 @@ private fun ToolchainCard(graph: AppGraph, spec: ToolchainSpec, status: Toolchai
                 }
                 status.message?.let {
                     Spacer(Modifier.height(6.dp))
-                    Text(it, color = palette.textMuted, fontSize = DeskType.caption, fontFamily = MonoFamily, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        text = it,
+                        color = palette.textSecondary,
+                        fontSize = SettingsType.secondary,
+                        fontFamily = MonoFamily,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
             status.message?.takeIf { status.phase == ToolchainPhase.ERROR }?.let {
                 Spacer(Modifier.height(6.dp))
-                Text(it, color = palette.danger, fontSize = DeskType.caption, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Text(
+                    text = it,
+                    color = palette.danger,
+                    fontSize = SettingsType.secondary,
+                    lineHeight = SettingsType.secondaryLine,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }

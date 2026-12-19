@@ -20,7 +20,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.deskone.AppGraph
-import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 
 /**
@@ -52,9 +51,9 @@ internal fun RuntimeRestartNotice(graph: AppGraph, modifier: Modifier = Modifier
             Text(
                 text = "等待 Agent 主机重启生效",
                 color = palette.approval,
-                fontSize = DeskType.detail,
+                fontSize = SettingsType.body,
                 fontWeight = FontWeight.SemiBold,
-                lineHeight = 20.sp,
+                lineHeight = SettingsType.bodyLine,
             )
             Text(
                 text = when {
@@ -63,8 +62,8 @@ internal fun RuntimeRestartNotice(graph: AppGraph, modifier: Modifier = Modifier
                     else -> "空闲时会自动重启，也可以立即重启"
                 },
                 color = palette.textSecondary,
-                fontSize = DeskType.caption,
-                lineHeight = 18.sp,
+                fontSize = SettingsType.secondary,
+                lineHeight = SettingsType.secondaryLine,
             )
         }
         Spacer(Modifier.width(8.dp))

@@ -26,6 +26,7 @@ import java.nio.file.StandardCopyOption
 class WorkspaceController(
     private val repository: WorkspaceRepository,
     private val scope: CoroutineScope,
+    private val workbench: WorkspaceWorkbenchController,
 ) {
     private val _state = MutableStateFlow(WorkspaceUiState())
     val state: StateFlow<WorkspaceUiState> = _state.asStateFlow()
@@ -34,7 +35,19 @@ class WorkspaceController(
     private var documentGeneration = 0L
     private var loadedProjectId: String? = null
     private val editors = mutableMapOf<String, EditorTabs>()
-    private val tabs get() = editors.getOrPut(_state.value.projectId) { EditorTabs() }
+    private val tabs get() = tabsFor(_state.value.projectId)
+
+    private fun tabsFor(projectId: String): EditorTabs = editors.getOrPut(projectId) {
+        val saved = workbench.stateOf(projectId).editor
+        EditorTabs.restored(saved.openPaths, saved.selectedPath)
+    }
+
+    /** 把当前工作区的打开页签与当前文件写回工作台记忆；未保存草稿仍只在本进程的 EditorTabs 中保留。 */
+    private fun persistEditorMemory(projectId: String, openPaths: List<String>, selectedPath: String?) {
+        if (projectId.isBlank()) return
+        workbench.rememberEditor(projectId, openPaths, selectedPath)
+    }
+
     private val saves = mutableSetOf<Pair<String, String>>()
     private var lastDiskHash: String? = null
     private var fileJob: Job? = null
@@ -47,8 +60,14 @@ class WorkspaceController(
         if (currentProject?.id == project.id && (loadedProjectId == project.id || _state.value.loading)) {
             currentProject = project
             _state.update { it.copy(projectName = project.name) }
+            workbench.selectWorkspace(project.id)
             return
         }
+        val previousId = _state.value.projectId
+        if (previousId.isNotBlank() && previousId != project.id) {
+            persistEditorMemory(previousId, tabs.openPaths, _state.value.selectedPath ?: tabs.current)
+        }
+        workbench.selectWorkspace(project.id)
         currentProject = project
         val generation = ++projectGeneration
         documentGeneration++
@@ -111,6 +130,7 @@ class WorkspaceController(
         val generation = ++documentGeneration
         fileJob?.cancel()
         tabs.open(path)
+        persistEditorMemory(projectId, tabs.openPaths, path)
         lastDiskHash = null
         _state.update { it.copy(
             selectedPath = path, openPaths = tabs.openPaths, dirtyPaths = tabs.dirtyPaths,
@@ -165,6 +185,7 @@ class WorkspaceController(
             return
         }
         _state.update { it.copy(openPaths = tabs.openPaths) }
+        persistEditorMemory(_state.value.projectId, tabs.openPaths, tabs.current)
         if (!active) return
         tabs.current?.let { openFile(it); return }
         documentGeneration++

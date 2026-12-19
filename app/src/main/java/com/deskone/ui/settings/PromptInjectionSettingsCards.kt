@@ -1,5 +1,6 @@
 package com.deskone.ui.settings
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,21 +22,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.deskone.AppGraph
 import com.deskone.core.model.PromptInjectionSettings
-import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 
 /**
- * “提示词注入”设置组：逐轮前置注入（所有后端通用）与原生系统提示词（Claude Code、Codex）。
+ * “个性化”分类页：逐轮前置注入（所有后端通用）与原生系统提示词（Claude Code、Codex）。
  * 每次开关或文字变化都直接写入控制器，没有额外的保存按钮；原生系统提示词的防抖重启由控制器负责。
  */
 @Composable
-internal fun PromptInjectionSettingsCards(graph: AppGraph) {
+internal fun PersonalizationSettingsSection(graph: AppGraph, scrollState: ScrollState) {
     val stored by graph.features.promptInjection.collectAsState()
     // 本地编辑态让逐字输入立即回显、光标不跟着异步收集跳动；控制器同步写入 StateFlow，外部变化时再回填。
     var draft by remember { mutableStateOf(stored) }
@@ -47,27 +47,30 @@ internal fun PromptInjectionSettingsCards(graph: AppGraph) {
         // 以控制器同步写入后的值为准：超过 20000 字会被截断，本地编辑态跟着回到实际保存的内容。
         draft = graph.features.promptInjection.value
     }
-    SettingsGroupTitle("提示词注入", Modifier.padding(top = 12.dp))
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        PromptInjectionCard(
-            title = "逐轮前置注入",
-            description = "每轮发送前附在用户消息前交给模型，所有后端通用；只发给模型，聊天气泡/复制/历史仍只显示你的原话；修改后下一轮立即生效，内容为空时不注入。",
-            enabled = draft.perTurnEnabled,
-            text = draft.perTurnText,
-            placeholder = "例如：请始终用简体中文回答，先给结论再给理由。",
-            onEnabledChange = { enabled -> update(draft.copy(perTurnEnabled = enabled)) },
-            onTextChange = { value -> update(draft.copy(perTurnText = value)) },
-        )
-        PromptInjectionCard(
-            title = "原生系统提示词",
-            description = "作为后端原生系统/开发者指令下发；当前支持 Claude Code、Codex（新会话生效；已有 Codex 会话如仍沿用旧提示词，请新建对话），其他后端请用逐轮前置；修改后需重启 Agent 主机，空闲时自动重启，内容为空时不注入。",
-            enabled = draft.nativeEnabled,
-            text = draft.nativeText,
-            placeholder = "例如：你是 DeskOne 的编程助手，修改代码前先了解现有实现。",
-            onEnabledChange = { enabled -> update(draft.copy(nativeEnabled = enabled)) },
-            onTextChange = { value -> update(draft.copy(nativeText = value)) },
-            footer = { RuntimeRestartNotice(graph, Modifier.padding(top = 10.dp)) },
-        )
+    SettingsPage(scrollState) {
+        SettingsGroupTitle("提示词注入", Modifier.searchTarget("prompt-injection"))
+        SettingsDescription("提示词只影响发给模型的内容，聊天气泡、复制与本地历史仍只显示你的原话。")
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            PromptInjectionCard(
+                title = "逐轮前置注入",
+                description = "每轮发送前附在用户消息前交给模型，所有后端通用；只发给模型，聊天气泡/复制/历史仍只显示你的原话；修改后下一轮立即生效，内容为空时不注入。",
+                enabled = draft.perTurnEnabled,
+                text = draft.perTurnText,
+                placeholder = "例如：请始终用简体中文回答，先给结论再给理由。",
+                onEnabledChange = { enabled -> update(draft.copy(perTurnEnabled = enabled)) },
+                onTextChange = { value -> update(draft.copy(perTurnText = value)) },
+            )
+            PromptInjectionCard(
+                title = "原生系统提示词",
+                description = "作为后端原生系统/开发者指令下发；当前支持 Claude Code、Codex（新会话生效；已有 Codex 会话如仍沿用旧提示词，请新建对话），其他后端请用逐轮前置；修改后需重启 Agent 主机，空闲时自动重启，内容为空时不注入。",
+                enabled = draft.nativeEnabled,
+                text = draft.nativeText,
+                placeholder = "例如：你是 DeskOne 的编程助手，修改代码前先了解现有实现。",
+                onEnabledChange = { enabled -> update(draft.copy(nativeEnabled = enabled)) },
+                onTextChange = { value -> update(draft.copy(nativeText = value)) },
+                footer = { RuntimeRestartNotice(graph, Modifier.padding(top = 10.dp)) },
+            )
+        }
     }
 }
 
@@ -90,9 +93,9 @@ private fun PromptInjectionCard(
                 Text(
                     text = title,
                     color = palette.textPrimary,
-                    fontSize = DeskType.body,
+                    fontSize = SettingsType.cardTitle,
+                    lineHeight = SettingsType.cardTitleLine,
                     fontWeight = FontWeight.SemiBold,
-                    lineHeight = 20.sp,
                     modifier = Modifier.weight(1f),
                 )
                 Spacer(Modifier.width(12.dp))
@@ -103,9 +106,12 @@ private fun PromptInjectionCard(
                     onClick = { onEnabledChange(!enabled) },
                 )
             }
-            Spacer(Modifier.height(6.dp))
-            Text(description, color = palette.textMuted, fontSize = DeskType.caption, lineHeight = 18.sp)
-            Spacer(Modifier.height(10.dp))
+            Text(
+                text = description,
+                color = palette.textSecondary,
+                fontSize = SettingsType.secondary,
+                lineHeight = SettingsType.secondaryLine,
+            )
             PromptTextArea(
                 value = text,
                 onValueChange = onTextChange,
@@ -130,9 +136,9 @@ private fun PromptTextArea(
         value = value,
         onValueChange = onValueChange,
         modifier = modifier,
-        label = { Text("提示词内容", fontSize = DeskType.caption) },
-        placeholder = { Text(placeholder, color = palette.textMuted, fontSize = DeskType.caption) },
-        textStyle = TextStyle(color = palette.textPrimary, fontSize = DeskType.detail, lineHeight = 20.sp),
+        label = { Text("提示词内容", fontSize = SettingsType.secondary) },
+        placeholder = { Text(placeholder, color = palette.textMuted, fontSize = SettingsType.secondary) },
+        textStyle = TextStyle(color = palette.textPrimary, fontSize = SettingsType.body, lineHeight = SettingsType.bodyLine),
         minLines = 4,
         maxLines = 8,
         shape = RoundedCornerShape(12.dp),
@@ -142,10 +148,10 @@ private fun PromptTextArea(
             focusedContainerColor = palette.low,
             unfocusedContainerColor = palette.low,
             focusedBorderColor = palette.accent,
-            unfocusedBorderColor = palette.strong,
+            unfocusedBorderColor = Color.Transparent,
             cursorColor = palette.accent,
             focusedLabelColor = palette.accent,
-            unfocusedLabelColor = palette.textMuted,
+            unfocusedLabelColor = palette.textSecondary,
             focusedPlaceholderColor = palette.textMuted,
             unfocusedPlaceholderColor = palette.textMuted,
         ),

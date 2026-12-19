@@ -124,6 +124,13 @@ class ChatFollowSignalTest {
             // 关键断言：消息与截图完全没变，追底信号在“展开 → 收起”前后完全相同
             // → LaunchedEffect(followSignal) 不重启、不会凭空启动追底弹簧；纯折叠后是否继续跟随只由真实尾部距离决定。
             assertEquals(signalWhileExpanded, chatFollowSignal(messages, captures))
+            // 暂停追底时折叠/展开同样不改变尾部标记，不会误触发“有新消息”提示
+            assertFalse(
+                chatHasNewContentWhilePaused(
+                    signalWhileExpanded.tailMarker(),
+                    chatFollowSignal(messages, captures),
+                ),
+            )
 
             // 再展开：item 重新增多，信号仍一致（展开同样不触发追底，停在原锚点）
             ChatStageFoldMemory.setOverride(threadId, "a1", "stage:r:1:0", true)
@@ -301,6 +308,60 @@ class ChatFollowSignalTest {
         assertNotEquals(one, chatFollowSignal(messages, emptyList()))
         // 同一张截图（同 id）重复出现会被 browserCapturesForThread 去重，信号与单张一致
         assertEquals(one, chatFollowSignal(messages, browserCapturesForThread(listOf(c1, c1), threadId)))
+    }
+
+    // ---------- 手动上滑暂停追底后的新消息提示 ----------
+
+    @Test fun pausedBaselineIgnoresOlderHistoryPrependButDetectsNewTailContent() {
+        val oldQuestion = user("old-q", "更早的问题")
+        val oldAnswer = assistant("old-a", listOf(text("t-old", "更早的回答")))
+        val q1 = user("q1", "当前问题")
+        val streaming = assistant("a1", listOf(text("t-1", "回答中")), streaming = true)
+        val baseline = chatFollowSignal(listOf(q1, streaming))
+
+        // 跟随中（没有暂停基线）与刚停跟但尾部未变化时都不显示提示
+        assertFalse(chatHasNewContentWhilePaused(null, baseline))
+        val paused = baseline.tailMarker()
+        assertFalse(chatHasNewContentWhilePaused(paused, baseline))
+
+        // 向上加载更早历史：消息总数增加但尾部标记不变，不误报“有新消息”
+        val withOlder = chatFollowSignal(listOf(oldQuestion, oldAnswer, q1, streaming))
+        assertNotEquals(baseline, withOlder)
+        assertEquals(paused, withOlder.tailMarker())
+        assertFalse(chatHasNewContentWhilePaused(paused, withOlder))
+
+        // 同一条助手回复继续流式变长 / 流式结束：尾部变化 → 提示新消息
+        val longer = streaming.copy(blocks = listOf(text("t-1", "回答变长了")), content = "回答变长了")
+        assertTrue(chatHasNewContentWhilePaused(paused, chatFollowSignal(listOf(q1, longer))))
+        val done = longer.copy(streaming = false)
+        assertTrue(chatHasNewContentWhilePaused(paused, chatFollowSignal(listOf(q1, done))))
+
+        // 追加新提问 / 新助手占位：提示新消息
+        val q2 = user("q2", "再问一个")
+        assertTrue(chatHasNewContentWhilePaused(paused, chatFollowSignal(listOf(q1, done, q2))))
+        val a2 = assistant("a2", emptyList(), streaming = true)
+        assertTrue(chatHasNewContentWhilePaused(paused, chatFollowSignal(listOf(q1, done, a2))))
+    }
+
+    @Test fun pausedBaselineDetectsNewCaptureAndIgnoresOtherThreadCapture() {
+        val threadId = "pause-hint-thread"
+        val messages = listOf(user("q1", "问"), assistant("a1", listOf(text("t-1", "答"))))
+        val baseline = chatFollowSignal(messages, browserCapturesForThread(emptyList(), threadId))
+        val paused = baseline.tailMarker()
+
+        // 本会话新截图到达算尾部新内容
+        val cap = capture("cap-pause", threadId)
+        assertTrue(
+            chatHasNewContentWhilePaused(
+                paused,
+                chatFollowSignal(messages, browserCapturesForThread(listOf(cap), threadId)),
+            ),
+        )
+        // 其它会话的截图与本会话无关，不触发提示
+        val other = capture("cap-other", "pause-other-thread")
+        val filtered = browserCapturesForThread(listOf(other), threadId)
+        assertEquals(baseline, chatFollowSignal(messages, filtered))
+        assertFalse(chatHasNewContentWhilePaused(paused, chatFollowSignal(messages, filtered)))
     }
 
     // ---------- 连续追底每帧读取的真实尾部距离 ----------

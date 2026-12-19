@@ -145,23 +145,23 @@ fun DeskCard(
     )
 }
 
-/** 可在任意时刻被打断的高度折叠，用短缓动不回弹，位移和透明度只在 graphicsLayer 读帧。 */
+/** 可在任意时刻被打断的高度折叠，用临界阻尼归位，位移和透明度只在 graphicsLayer 读帧。 */
 @Composable
 fun SpringReveal(
     visible: Boolean,
     modifier: Modifier = Modifier,
-    stiffness: Float = 280f,
+    stiffness: Float = 1120f,
     content: @Composable () -> Unit,
 ) {
     val progress = remember { Animatable(if (visible) 1f else 0f) }
     LaunchedEffect(visible) {
-        // 200ms 左右的缓动，不回弹；stiffness 只为兼容旧调用保留，不再起作用。
         progress.animateTo(
             targetValue = if (visible) 1f else 0f,
-            animationSpec = deskTween(if (visible) 220 else 180),
+            animationSpec = com.deskone.motion.deskSpring(stiffness, 0.002f),
         )
     }
-    if (!visible && progress.value == 0f) return
+    val mounted = remember { androidx.compose.runtime.derivedStateOf { progress.value > 0f } }
+    if (!visible && !mounted.value) return
     Layout(
         content = {
             Box(

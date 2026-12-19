@@ -8,6 +8,30 @@ internal sealed interface ProviderEditorTarget {
     data class Edit(val id: String) : ProviderEditorTarget
 }
 
+/** 二级页稳定 key：服务商新增/编辑直接作为设置路由的 detail，页面动画与滚动记忆都按它区分。 */
+internal const val ProviderDetailNew: String = "provider:new"
+internal const val ProviderDetailPrefix: String = "provider:"
+
+internal fun providerDetailKey(target: ProviderEditorTarget): String = when (target) {
+    ProviderEditorTarget.New -> ProviderDetailNew
+    is ProviderEditorTarget.Edit -> "$ProviderDetailPrefix${target.id}"
+}
+
+internal fun providerDetailKeyFor(id: String?): String = providerDetailKey(
+    if (id == null) ProviderEditorTarget.New else ProviderEditorTarget.Edit(id),
+)
+
+/** 解析 detail key；不是服务商编辑页时返回 null。 */
+internal fun providerTargetFromDetail(detail: String?): ProviderEditorTarget? {
+    if (detail == null || !detail.startsWith(ProviderDetailPrefix)) return null
+    val id = detail.removePrefix(ProviderDetailPrefix)
+    return when {
+        id.isEmpty() -> null
+        id == "new" -> ProviderEditorTarget.New
+        else -> ProviderEditorTarget.Edit(id)
+    }
+}
+
 /**
  * 仅保存在进程内存里的服务商编辑草稿，不落盘、不进日志。
  *

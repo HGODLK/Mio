@@ -37,7 +37,6 @@ import com.deskone.dsh.AgentBackendAuthView
 import com.deskone.dsh.AgentBackendInfo
 import com.deskone.motion.deskTween
 import com.deskone.state.ModelSourceCatalog
-import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 
 private val ModelSourceOptions = listOf(ModelSource.OFFICIAL_LOGIN, ModelSource.PROVIDER)
@@ -135,10 +134,10 @@ private fun SourceSubsection(modifier: Modifier = Modifier, content: @Composable
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(palette.low)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
         content = content,
     )
 }
@@ -171,7 +170,7 @@ private fun SwitchableSourceSection(
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             if (maxWidth < 280.dp) {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("模型来源", color = palette.textPrimary, fontSize = DeskType.body, fontWeight = FontWeight.Medium)
+                    Text("模型来源", color = palette.textPrimary, fontSize = SettingsType.body, fontWeight = FontWeight.Medium)
                     ModelSourceSegmented(
                         selected = source,
                         onSelect = { next -> graph.agent.setModelSource(backend, next, report = graph.shell::showToast) },
@@ -183,7 +182,7 @@ private fun SwitchableSourceSection(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("模型来源", color = palette.textPrimary, fontSize = DeskType.body, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                    Text("模型来源", color = palette.textPrimary, fontSize = SettingsType.body, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
                     ModelSourceSegmented(
                         selected = source,
                         onSelect = { next -> graph.agent.setModelSource(backend, next, report = graph.shell::showToast) },
@@ -240,7 +239,7 @@ private fun DshProviderSource(
             Text(
                 providerSourceLine(currentName, hasCandidates = false, missingLabel = "服务商：未绑定"),
                 color = if (currentName != null) palette.textSecondary else palette.textMuted,
-                fontSize = DeskType.detail,
+                fontSize = SettingsType.secondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
@@ -262,7 +261,7 @@ private fun OfficialOnlySection(
     val officialAuth by graph.agent.officialAuth.collectAsState()
     LaunchedEffect(backend) { graph.agent.refreshOfficialAuth(backend.wire) }
     SourceSubsection(modifier) {
-        Text("账号登录", color = palette.textPrimary, fontSize = DeskType.body, fontWeight = FontWeight.Medium)
+        Text("账号登录", color = palette.textPrimary, fontSize = SettingsType.body, fontWeight = FontWeight.Medium)
         OfficialAccountBlock(
             graph = graph,
             backend = backend,
@@ -287,7 +286,7 @@ private fun ProviderSourceRow(currentName: String?, hasCandidates: Boolean, onMa
         Text(
             providerSourceLine(currentName, hasCandidates, missingLabel = "服务商：没有兼容服务商"),
             color = if (hasCurrent) palette.textSecondary else palette.textMuted,
-            fontSize = DeskType.detail,
+            fontSize = SettingsType.secondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
@@ -331,13 +330,13 @@ private fun OfficialAccountBlock(
                         OfficialLoginState.LOGGED_OUT -> palette.textSecondary
                         else -> palette.textMuted
                     },
-                    fontSize = DeskType.detail,
+                    fontSize = SettingsType.secondary,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 account?.let {
-                    Text("账号：$it", color = palette.textMuted, fontSize = DeskType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("账号：$it", color = palette.textSecondary, fontSize = SettingsType.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             statusTrailing?.invoke()
@@ -373,7 +372,7 @@ private fun ProviderManageLink(onClick: () -> Unit, modifier: Modifier = Modifie
     Text(
         "管理服务商 ›",
         color = palette.accent,
-        fontSize = DeskType.detail,
+        fontSize = SettingsType.secondary,
         fontWeight = FontWeight.Medium,
         maxLines = 1,
         modifier = modifier

@@ -93,7 +93,9 @@ class AppContainer(private val app: Application) {
                     workspaceRepository.ensureWorkspaces()
                     conversationStore.load()
                 }
-                val shell = ShellController(preferences, scope)
+                val workbench = com.deskone.state.WorkspaceWorkbenchController(preferences)
+                workbench.pruneMissing(workspaceRepository.projects.map { it.id })
+                val shell = ShellController(preferences, scope, workbench)
                 val threadRepository = ThreadRepository(
                     prefs = preferences,
                     store = conversationStore,
@@ -101,8 +103,8 @@ class AppContainer(private val app: Application) {
                     scope = scope,
                     initialThreads = initialThreads,
                 )
-                val workspaceController = WorkspaceController(workspaceRepository, scope)
-                val officeController = OfficeController(app, workspaceRepository, scope)
+                val workspaceController = WorkspaceController(workspaceRepository, scope, workbench)
+                val officeController = OfficeController(app, workspaceRepository, scope, workbench)
                 val pty = GuestPty(app, scope)
                 val terminalController = TerminalController(workspaceRepository, scope)
                 val engineHost = EngineHost(app, scope)
@@ -127,7 +129,7 @@ class AppContainer(private val app: Application) {
                 }
                 val toolchainController = ToolchainController(app, engineHost, scope)
                 val providerController = ProviderController(app, scope, agentController, engineHost, secrets)
-                val workspaceManager = WorkspaceManagerController(app, workspaceRepository, threadRepository, scope)
+                val workspaceManager = WorkspaceManagerController(app, workspaceRepository, threadRepository, scope, workbench)
                 val initializationController = AgentInitializationController(
                     scope = scope,
                     engineHost = engineHost,

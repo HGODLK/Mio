@@ -1,8 +1,10 @@
 package com.deskone.ui.settings
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -10,11 +12,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -26,24 +29,27 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.deskone.AppGraph
 import com.deskone.state.ModelConfig
 import com.deskone.state.ProviderCatalog
 import com.deskone.state.ProviderDraft
 import com.deskone.state.ProviderProtocol
 import com.deskone.state.ProviderValidator
-import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.theme.MonoFamily
 
 /**
- * 服务商编辑页（列表点“编辑/添加”后的二级页）。
+ * 服务商编辑页（内嵌在“模型服务”分类里的二级页）。
  * 字段顺序：名称 → 绑定到哪些 Agent → 协议 → Base URL → API 密钥 → 模型 → 测试连接 → 保存/取消。
- * 已删除“预置模板”；密钥掩码显示，不回填真实值。
+ * 模型发现结果在本页内嵌展开选择，不再叠加弹窗。
  */
 @Composable
-internal fun ProviderEditor(graph: AppGraph, initial: ProviderDraft, onBack: () -> Unit) {
+internal fun ProviderEditor(
+    graph: AppGraph,
+    initial: ProviderDraft,
+    scrollState: ScrollState,
+    onBack: () -> Unit,
+) {
     val palette = LocalDeskPalette.current
     val allProviders by graph.providers.providers.collectAsState()
     val original = allProviders.firstOrNull { it.id == initial.id || (initial.replaceId != null && it.id == initial.replaceId) }
@@ -76,6 +82,9 @@ internal fun ProviderEditor(graph: AppGraph, initial: ProviderDraft, onBack: () 
     LaunchedEffect(name, protocol, baseUrl, models, bindings, keyInput, keyTouched, keyRemoved, expanded) {
         ProviderEditorMemory.put(initial, currentDraft(), expanded)
     }
+    DisposableEffect(initial.id, initial.replaceId) {
+        onDispose { ProviderEditorMemory.clear(initial) }
+    }
 
     fun updateModel(index: Int, transform: (ModelConfig) -> ModelConfig) {
         models = models.toMutableList().also { it[index] = transform(it[index]) }
@@ -83,34 +92,23 @@ internal fun ProviderEditor(graph: AppGraph, initial: ProviderDraft, onBack: () 
     }
 
     Column(Modifier.fillMaxSize()) {
-        // 二级页内的显式返回固定在上方（不随表单滚动消失）：只退回“全部服务商”列表，不改变设置顶栏返回模型总览的既有行为。
-        Row(
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, top = 4.dp, end = 24.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .weight(1f)
+                .verticalScroll(scrollState)
+                .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable(onClick = onBack)
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("‹ 返回服务商列表", color = palette.accent, fontSize = DeskType.detail, fontWeight = FontWeight.Medium)
-            }
-        }
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(if (initial.id == null) "添加服务商" else "编辑服务商", color = palette.textPrimary, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold)
-                Text("填写接入信息，并绑定要使用它的 Agent。", color = palette.textMuted, fontSize = DeskType.caption)
-            }
+            SettingsDescription(
+                text = "填写接入信息，并绑定要使用它的 Agent。密钥只加密保存，编辑页不回填明文。",
+                modifier = Modifier.searchTarget("provider-add"),
+            )
 
-            // 名称与绑定紧扣在最上面：先确定身份与使用方，再填接入参数。
             SettingsField("名称", name, { name = it; formError = null }, Modifier.fillMaxWidth())
 
-            SettingsGroupTitle("绑定到哪些 Agent", Modifier.padding(start = 0.dp, top = 4.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+            // 名称与绑定紧扣在最上面：先确定身份与使用方，再填接入参数。
+            SettingsGroupTitle("绑定到哪些 Agent")
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                 ProviderCatalog.bindableTargets.forEach { (wire, label) ->
                     SettingsChoice(if (wire in bindings) "✓ $label" else label, wire in bindings, {
                         bindings = if (wire in bindings) bindings - wire else bindings + wire
@@ -118,46 +116,82 @@ internal fun ProviderEditor(graph: AppGraph, initial: ProviderDraft, onBack: () 
                 }
             }
             Text(
-                if (bindings.isEmpty()) "尚未绑定，请选择要使用这些模型的 Agent。" else "保存后对新会话生效，已有会话可能仍使用原服务商。",
-                color = palette.textMuted, fontSize = DeskType.caption,
+                text = if (bindings.isEmpty()) "尚未绑定，请选择要使用这些模型的 Agent。"
+                else "保存后对新会话生效，已有会话可能仍使用原服务商。",
+                color = palette.textSecondary,
+                fontSize = SettingsType.secondary,
+                lineHeight = SettingsType.secondaryLine,
             )
 
-            SettingsGroupTitle("协议与地址", Modifier.padding(start = 0.dp, top = 4.dp))
-            Text("协议", color = palette.textMuted, fontSize = DeskType.caption, modifier = Modifier.padding(start = 4.dp, top = 2.dp))
+            SettingsGroupTitle("协议与地址")
+            Text("协议", color = palette.textSecondary, fontSize = SettingsType.secondary, modifier = Modifier.padding(start = 4.dp))
             ProviderProtocol.entries.chunked(2).forEach { pair ->
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     pair.forEach { option ->
                         SettingsChoice(option.label, protocol == option, { protocol = option; formError = null }, Modifier.weight(1f))
                     }
                     if (pair.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
-            SettingsField("Base URL", baseUrl, { baseUrl = it; formError = null; discoveryStatus = null; testResult = null }, Modifier.fillMaxWidth(), mono = true, placeholder = "https://…")
+            SettingsField(
+                label = "Base URL",
+                value = baseUrl,
+                onValueChange = { baseUrl = it; formError = null; discoveryStatus = null; testResult = null },
+                modifier = Modifier.fillMaxWidth(),
+                mono = true,
+                placeholder = "https://…",
+            )
 
-            SettingsGroupTitle("API 密钥", Modifier.padding(start = 0.dp, top = 4.dp))
+            SettingsGroupTitle("API 密钥")
             if (hadStoredKey && !keyEditing && !keyRemoved) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Text("••••••••${original.keyTail.orEmpty()}", color = palette.textPrimary, fontSize = DeskType.body, fontFamily = MonoFamily, modifier = Modifier.weight(1f))
+                    Text(
+                        text = "••••••••${original.keyTail.orEmpty()}",
+                        color = palette.textPrimary,
+                        fontSize = SettingsType.body,
+                        fontFamily = MonoFamily,
+                        modifier = Modifier.weight(1f),
+                    )
                     SettingsChoice("修改", false, { keyEditing = true; keyTouched = true; formError = null })
                     Spacer(Modifier.width(6.dp))
                     SettingsChoice("删除", false, { keyRemoved = true; keyEditing = false; keyInput = ""; keyTouched = false; formError = null })
                 }
             } else {
-                if (keyRemoved) Text("保存后将删除原密钥。也可以直接输入新密钥替换。", color = palette.approval, fontSize = DeskType.caption)
+                if (keyRemoved) {
+                    Text(
+                        text = "保存后将删除原密钥。也可以直接输入新密钥替换。",
+                        color = palette.approval,
+                        fontSize = SettingsType.secondary,
+                        lineHeight = SettingsType.secondaryLine,
+                    )
+                }
                 SettingsField(
-                    label = if (hadStoredKey) "新 API 密钥" else "API 密钥", value = keyInput,
+                    label = if (hadStoredKey) "新 API 密钥" else "API 密钥",
+                    value = keyInput,
                     onValueChange = { keyInput = it; keyTouched = true; keyRemoved = false; formError = null },
-                    modifier = Modifier.fillMaxWidth(), password = true, mono = true, placeholder = if (hadStoredKey) "留空则保留原密钥" else "sk-…",
+                    modifier = Modifier.fillMaxWidth(),
+                    password = true,
+                    mono = true,
+                    placeholder = if (hadStoredKey) "留空则保留原密钥" else "sk-…",
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (hadStoredKey && keyEditing && !keyRemoved) SettingsChoice("保留原密钥", false, { keyEditing = false; keyTouched = false; keyInput = ""; formError = null })
-                    if (keyRemoved && hadStoredKey) SettingsChoice("撤销删除", false, { keyRemoved = false; keyEditing = false; keyTouched = false; formError = null })
+                    if (hadStoredKey && keyEditing && !keyRemoved) {
+                        SettingsChoice("保留原密钥", false, { keyEditing = false; keyTouched = false; keyInput = ""; formError = null })
+                    }
+                    if (keyRemoved && hadStoredKey) {
+                        SettingsChoice("撤销删除", false, { keyRemoved = false; keyEditing = false; keyTouched = false; formError = null })
+                    }
                 }
             }
-            Text("密钥只加密保存；编辑页不显示、不回填明文，也不会写进日志。", color = palette.textMuted, fontSize = DeskType.caption, lineHeight = 18.sp)
+            Text(
+                text = "密钥只加密保存；编辑页不显示、不回填明文，也不会写进日志。",
+                color = palette.textSecondary,
+                fontSize = SettingsType.secondary,
+                lineHeight = SettingsType.secondaryLine,
+            )
 
-            SettingsGroupTitle("模型 · ${models.size}", Modifier.padding(start = 0.dp, top = 4.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            SettingsGroupTitle("模型 · ${models.size}")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 SettingsChoice(if (discovering) "正在获取…" else "获取可用模型", false, {
                     discovering = true; discoveryStatus = null; formError = null
                     val request = currentDraft()
@@ -174,44 +208,78 @@ internal fun ProviderEditor(graph: AppGraph, initial: ProviderDraft, onBack: () 
                         }.onFailure { discoveryStatus = "获取失败：${it.message ?: it.javaClass.simpleName}" }
                     }
                 }, Modifier.weight(1f), enabled = !discovering)
-                Spacer(Modifier.width(6.dp))
                 SettingsChoice("+ 添加模型", false, {
                     expanded = models.size; models = models + ModelConfig(); formError = null
                 }, Modifier.weight(1f))
             }
-            discoveryStatus?.let { Text(it, color = palette.textSecondary, fontSize = DeskType.caption, lineHeight = 18.sp) }
-            if (models.isEmpty()) Text("还没有模型，点“+ 添加模型”或“获取可用模型”。", color = palette.textMuted, fontSize = DeskType.caption)
+            discoveryStatus?.let { text ->
+                Text(text, color = palette.textSecondary, fontSize = SettingsType.secondary, lineHeight = SettingsType.secondaryLine)
+            }
+            if (models.isEmpty()) {
+                Text(
+                    text = "还没有模型，点“+ 添加模型”或“获取可用模型”。",
+                    color = palette.textSecondary,
+                    fontSize = SettingsType.secondary,
+                )
+            }
 
             discovered?.let { ids ->
-                ModelSelectionDialog(ids, models, { discovered = null }) { selected ->
-                    models = ProviderValidator.selectedModels(models, selected)
-                    expanded = null
-                    discovered = null
-                    formError = null
-                }
+                ModelSelectionPanel(
+                    ids = ids,
+                    current = models,
+                    onDismiss = { discovered = null },
+                    onConfirm = { selected ->
+                        models = ProviderValidator.selectedModels(models, selected)
+                        expanded = null
+                        discovered = null
+                        formError = null
+                    },
+                )
             }
             models.forEachIndexed { index, model ->
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(palette.low).padding(12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable {
-                        expanded = if (expanded == index) null else index
-                    }) {
-                        Column(Modifier.weight(1f)) {
-                            Text(model.displayName.ifBlank { model.id.ifBlank { "新模型" } }, color = palette.textPrimary, fontSize = DeskType.body, fontWeight = FontWeight.SemiBold)
-                            Text(listOfNotNull(if (index == 0) "默认" else null, model.id.takeIf { it != model.displayName && it.isNotBlank() },
-                                "${model.contextWindow} / ${model.maxOutput}").joinToString(" · "), color = palette.textMuted, fontSize = DeskType.caption)
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(palette.low).padding(14.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().clickable { expanded = if (expanded == index) null else index },
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = model.displayName.ifBlank { model.id.ifBlank { "新模型" } },
+                                color = palette.textPrimary,
+                                fontSize = SettingsType.body,
+                                lineHeight = SettingsType.bodyLine,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = listOfNotNull(
+                                    if (index == 0) "默认" else null,
+                                    model.id.takeIf { it != model.displayName && it.isNotBlank() },
+                                    "${model.contextWindow} / ${model.maxOutput}",
+                                ).joinToString(" · "),
+                                color = palette.textSecondary,
+                                fontSize = SettingsType.secondary,
+                                lineHeight = SettingsType.secondaryLine,
+                            )
                         }
-                        Text(if (expanded == index) "收起" else "编辑", color = palette.accent)
+                        Text(if (expanded == index) "收起" else "编辑", color = palette.accent, fontSize = SettingsType.body)
                     }
-                    androidx.compose.animation.AnimatedVisibility(visible = expanded == index,
-                        enter = androidx.compose.animation.expandVertically(androidx.compose.animation.core.tween(210)),
-                        exit = androidx.compose.animation.shrinkVertically(androidx.compose.animation.core.tween(160))) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = expanded == index,
+                        enter = androidx.compose.animation.expandVertically(com.deskone.motion.deskTween(210)),
+                        exit = androidx.compose.animation.shrinkVertically(com.deskone.motion.deskTween(160)),
+                    ) {
                         Column(Modifier.padding(top = 10.dp)) {
                             ProviderModelFields(model) { change -> updateModel(index, change) }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (index > 0) SettingsChoice("设为默认", false, {
-                                    models = listOf(model) + models.filterIndexed { i, _ -> i != index }
-                                    expanded = null
-                                })
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                            ) {
+                                if (index > 0) {
+                                    SettingsChoice("设为默认", false, {
+                                        models = listOf(model) + models.filterIndexed { i, _ -> i != index }
+                                        expanded = null
+                                    })
+                                }
                                 SettingsChoice("删除模型", false, {
                                     models = models.filterIndexed { i, _ -> i != index }
                                     expanded = null
@@ -223,7 +291,7 @@ internal fun ProviderEditor(graph: AppGraph, initial: ProviderDraft, onBack: () 
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                 SettingsChoice(if (testing) "正在测试…" else "测试连接", false, {
                     testing = true; testResult = null; testOk = null
                     graph.providers.testConnection(currentDraft()) { result ->
@@ -235,21 +303,39 @@ internal fun ProviderEditor(graph: AppGraph, initial: ProviderDraft, onBack: () 
                             } else "连接失败：${outcome.error ?: outcome.hint ?: "接口未返回原因"}（接口原文）"
                         }.onFailure { testOk = false; testResult = "测试失败：${it.message ?: it.javaClass.simpleName}" }
                     }
-                }, Modifier.weight(1f), enabled = !testing)
+                }, enabled = !testing)
             }
-            testResult?.let { Text(it, color = if (testOk == true) palette.cdp else if (testOk == false) palette.danger else palette.textSecondary, fontSize = DeskType.caption, lineHeight = 18.sp) }
+            testResult?.let { text ->
+                Text(
+                    text = text,
+                    color = if (testOk == true) palette.cdp else if (testOk == false) palette.danger else palette.textSecondary,
+                    fontSize = SettingsType.secondary,
+                    lineHeight = SettingsType.secondaryLine,
+                )
+            }
         }
-        formError?.let { Text(it, modifier = Modifier.padding(horizontal = 20.dp), color = palette.danger, fontSize = DeskType.caption, lineHeight = 18.sp) }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
-            SettingsChoice("取消", false, onBack, Modifier.weight(1f))
+        formError?.let { error ->
+            Text(
+                text = error,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+                color = palette.danger,
+                fontSize = SettingsType.secondary,
+                lineHeight = SettingsType.secondaryLine,
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SettingsChoice("取消", false, onBack, Modifier.widthIn(min = 84.dp))
             SettingsChoice("保存", true, {
                 formError = graph.providers.submit(currentDraft())
                 if (formError == null) {
                     ProviderEditorMemory.clear(initial)
                     onBack()
                 }
-            }, Modifier.weight(1f))
+            }, Modifier.widthIn(min = 96.dp))
         }
     }
 }

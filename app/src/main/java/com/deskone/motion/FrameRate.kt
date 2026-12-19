@@ -2,6 +2,7 @@ package com.deskone.motion
 
 import android.content.Context
 import androidx.compose.foundation.layout.Column
+import com.deskone.ui.components.SpringReveal
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.compose.ui.platform.LocalContext
@@ -60,7 +61,7 @@ internal fun FrameRateSetting() {
     fun label(rate: Int) = if (rate == 0) "跟随屏幕刷新率" else "$rate 帧/秒"
     SettingsCard {
         SettingsRow("界面动画帧率", label(selected), onClick = { expanded = !expanded })
-        androidx.compose.animation.AnimatedVisibility(visible = expanded) {
+        SpringReveal(visible = expanded) {
             Column {
                 rates.forEach { rate ->
                     SettingsRow((if (selected == rate) "✓  " else "") + label(rate), onClick = {

@@ -36,6 +36,7 @@ class OfficeController(
     private val context: Context,
     private val repository: WorkspaceRepository,
     private val scope: CoroutineScope,
+    private val workbench: WorkspaceWorkbenchController,
 ) {
     private val _state = MutableStateFlow(OfficeUiState())
     val state: StateFlow<OfficeUiState> = _state.asStateFlow()
@@ -46,13 +47,19 @@ class OfficeController(
     private var documentJob: Job? = null
 
     fun setProject(project: Project) {
+        val previousId = _state.value.projectId
+        if (previousId.isNotBlank() && previousId != project.id) {
+            _state.value.selectedPath?.let { path -> workbench.rememberOffice(previousId, path) }
+        }
+        workbench.selectWorkspace(project.id)
         currentProject = project
         listGeneration++
         documentGeneration++
         listJob?.cancel()
         documentJob?.cancel()
+        val savedPath = workbench.stateOf(project.id).officePath
         _state.value = OfficeUiState(projectId = project.id, loading = true)
-        launchList(project, projectId = project.id, preferred = null, generation = ++listGeneration)
+        launchList(project, projectId = project.id, preferred = savedPath, generation = ++listGeneration, silentMissing = true)
     }
 
     fun refresh(selectPath: String? = null) {
@@ -62,7 +69,14 @@ class OfficeController(
         launchList(project, projectId = project.id, preferred = requested, generation = ++listGeneration, reloadSelected = selectPath == null)
     }
 
-    private fun launchList(project: Project, projectId: String, preferred: String?, generation: Long, reloadSelected: Boolean = true) {
+    private fun launchList(
+        project: Project,
+        projectId: String,
+        preferred: String?,
+        generation: Long,
+        reloadSelected: Boolean = true,
+        silentMissing: Boolean = false,
+    ) {
         listJob?.cancel()
         listJob = scope.launch {
             val files = withContext(Dispatchers.IO) { officeFiles(project) }
@@ -71,7 +85,7 @@ class OfficeController(
             val path = preferred?.takeIf { selected -> files.any { it.relativePath == selected } } ?: files.firstOrNull()?.relativePath
             if (path != null) {
                 if (reloadSelected || preferred == null) selectFile(path)
-                if (preferred != null && files.none { it.relativePath == preferred }) {
+                if (preferred != null && files.none { it.relativePath == preferred } && !silentMissing) {
                     _state.update {
                         it.copy(
                             loading = false,
@@ -93,6 +107,7 @@ class OfficeController(
         if (!OfficeFileTypes.isListed(path)) return
         val project = currentProject ?: return
         val projectId = project.id
+        workbench.rememberOffice(projectId, path)
         val generation = ++documentGeneration
         documentJob?.cancel()
         _state.update { it.copy(selectedPath = path, document = null, loading = true, statusMessage = null) }

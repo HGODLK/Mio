@@ -30,4 +30,19 @@ class EditorTabsTest {
         assertEquals(listOf("a/x", "b/x"), tabs.openPaths)
         assertEquals(setOf("b/x"), tabs.dirtyPaths)
     }
+
+    @Test fun restoreKeepsOrderDedupAndFallsBackToLastTab() {
+        val tabs = EditorTabs.restored(listOf("a/x", "b/x", "a/x", " "), "missing")
+        assertEquals(listOf("a/x", "b/x"), tabs.openPaths)
+        assertEquals("b/x", tabs.current)
+        assertTrue(tabs.dirtyPaths.isEmpty())
+
+        tabs.restore(listOf("c/x", "d/x"), "c/x")
+        assertEquals(listOf("c/x", "d/x"), tabs.openPaths)
+        assertEquals("c/x", tabs.current)
+
+        tabs.restore(emptyList(), "c/x")
+        assertTrue(tabs.openPaths.isEmpty())
+        assertNull(tabs.current)
+    }
 }

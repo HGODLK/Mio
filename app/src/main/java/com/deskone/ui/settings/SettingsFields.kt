@@ -2,7 +2,7 @@
 package com.deskone.ui.settings
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
+import com.deskone.motion.deskTween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -17,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -24,7 +25,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.theme.MonoFamily
 
@@ -47,9 +47,9 @@ internal fun SettingsField(
         onValueChange = onValueChange,
         modifier = modifier,
         singleLine = singleLine,
-        label = { Text(label, fontSize = DeskType.caption) },
-        placeholder = if (placeholder.isNotBlank()) ({ Text(placeholder, fontSize = DeskType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis) }) else null,
-        textStyle = TextStyle(color = palette.textPrimary, fontSize = DeskType.detail, fontFamily = if (mono) MonoFamily else androidx.compose.ui.text.font.FontFamily.Default),
+        label = { Text(label, fontSize = SettingsType.secondary) },
+        placeholder = if (placeholder.isNotBlank()) ({ Text(placeholder, fontSize = SettingsType.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis) }) else null,
+        textStyle = TextStyle(color = palette.textPrimary, fontSize = SettingsType.body, fontFamily = if (mono) MonoFamily else androidx.compose.ui.text.font.FontFamily.Default),
         visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
         trailingIcon = trailing,
@@ -57,8 +57,8 @@ internal fun SettingsField(
         colors = OutlinedTextFieldDefaults.colors(
             focusedTextColor = palette.textPrimary, unfocusedTextColor = palette.textPrimary,
             focusedContainerColor = palette.low, unfocusedContainerColor = palette.low,
-            focusedBorderColor = palette.accent, unfocusedBorderColor = palette.strong,
-            cursorColor = palette.accent, focusedLabelColor = palette.accent, unfocusedLabelColor = palette.textMuted,
+            focusedBorderColor = palette.accent, unfocusedBorderColor = Color.Transparent,
+            cursorColor = palette.accent, focusedLabelColor = palette.accent, unfocusedLabelColor = palette.textSecondary,
             focusedPlaceholderColor = palette.textMuted, unfocusedPlaceholderColor = palette.textMuted,
         ),
     )
@@ -87,7 +87,7 @@ internal fun SettingsChoice(
             selected -> palette.accent.copy(alpha = 0.78f)
             else -> palette.high
         },
-        animationSpec = tween(150),
+        animationSpec = deskTween(150),
         label = "设置选项背景",
     )
     val contentColor by animateColorAsState(
@@ -97,7 +97,7 @@ internal fun SettingsChoice(
             selected -> palette.onAccent
             else -> palette.textSecondary
         },
-        animationSpec = tween(150),
+        animationSpec = deskTween(150),
         label = "设置选项文字",
     )
     Box(
@@ -105,13 +105,13 @@ internal fun SettingsChoice(
             .clip(RoundedCornerShape(12.dp))
             .background(background)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 9.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
             color = contentColor,
-            fontSize = DeskType.body,
+            fontSize = SettingsType.body,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

@@ -27,6 +27,7 @@ class WorkspaceManagerController(
     private val repository: WorkspaceRepository,
     private val threads: ThreadRepository,
     private val scope: CoroutineScope,
+    private val workbench: WorkspaceWorkbenchController,
 ) {
     private val sync = SafWorkspaceSyncManager(context, repository, scope)
     private val deviceAccess = DeviceStorageAccess(context)
@@ -106,6 +107,7 @@ class WorkspaceManagerController(
         threads.setProjects(remaining)
         // 仅在工作区记录确实被移除且列表中已不存在时，清理侧栏展示状态（折叠/显示全部）的持久化记忆。
         if (remaining.size < before && remaining.none { it.id == projectId }) {
+            workbench.forget(projectId)
             WorkspacePresentation.forget(context.applicationContext ?: context, projectId)
         }
     }

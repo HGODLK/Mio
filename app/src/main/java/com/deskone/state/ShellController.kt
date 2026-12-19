@@ -13,7 +13,16 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 enum class WorkbenchTab(val label: String) { CODE("文件"), BROWSER("浏览器"), OFFICE("文档"), TERMINAL("终端"), CHAT("会话") }
-enum class SettingsSection(val label: String) { GENERAL("通用"), MODELS("模型与 Agent"), ABOUT("关于") }
+enum class SettingsSection(val label: String) {
+    GENERAL("通用"),
+    APPEARANCE("外观"),
+    MODELS("模型服务"),
+    AGENTS("Agent"),
+    PERSONALIZATION("个性化"),
+    FILES("文件与权限"),
+    RUNTIME("运行环境"),
+    ABOUT("关于"),
+}
 
 data class MessageTarget(val threadId: String, val messageId: String)
 
@@ -47,10 +56,19 @@ data class ShellUiState(
 class ShellController(
     private val prefs: AppPreferences,
     private val scope: CoroutineScope,
+    private val workbench: WorkspaceWorkbenchController,
 ) {
     private val _state = MutableStateFlow(ShellUiState(splitRatio = prefs.splitRatio, rowRatio = prefs.rowSplitRatio))
     val state: StateFlow<ShellUiState> = _state.asStateFlow()
     private var toastCounter = 0L
+    private var workspaceId: String? = null
+
+    init {
+        // 工作区切换由 WorkspaceWorkbench 统一广播；这里只负责把该工作区的分屏布局套回外壳状态。
+        scope.launch {
+            workbench.selectedWorkspace.collect { id -> if (id != null) applyWorkspace(id) }
+        }
+    }
 
     fun onLayoutMode(mode: DeskLayoutMode) {
         if (_state.value.layoutRatio == mode.ratio) return
@@ -60,6 +78,7 @@ class ShellController(
                 updated.withPanes(listOf(WorkbenchTab.CHAT,it.activeTab))
             else updated
         }
+        // 设备比例切换属于适配，不覆盖工作区自己的多窗布局记忆。
     }
 
     fun locateMessage(threadId: String, messageId: String?) = _state.update {
@@ -77,29 +96,40 @@ class ShellController(
     fun setCommands(open: Boolean) = _state.update { it.copy(commandsOpen = open) }
     fun toggleTerminalPanel() = togglePanel(WorkbenchTab.TERMINAL)
 
-    fun revealChat() = _state.update {
-        if (it.layoutRatio == DeskRatio.PHONE) it.withPanes(listOf(WorkbenchTab.CHAT))
-        else it.copy(sidebarOpen = false)
+    fun revealChat() {
+        _state.update {
+            if (it.layoutRatio == DeskRatio.PHONE) it.withPanes(listOf(WorkbenchTab.CHAT))
+            else it.copy(sidebarOpen = false)
+        }
+        persistLayout()
     }
 
     fun setSidebar(open: Boolean) = _state.update { it.copy(sidebarOpen = open) }
     fun toggleSidebar() = _state.update { it.copy(sidebarOpen = !it.sidebarOpen) }
     fun setWorkbench(open: Boolean) {
         if (open) selectTab(state.value.activeTab)
-        else _state.update { it.withPanes(listOf(WorkbenchTab.CHAT)) }
+        else {
+            _state.update { it.withPanes(listOf(WorkbenchTab.CHAT)) }
+            persistLayout()
+        }
     }
     fun toggleWorkbench() = setWorkbench(!state.value.workbenchOpen)
     fun selectTab(tab: WorkbenchTab) {
         val current = state.value
         if (tab !in current.panes && current.panes.size == 4) showToast("最多四个窗口，已替换最近打开的工具窗口")
         _state.update { it.openPane(tab) }
+        persistLayout()
     }
-    fun closePane(tab: WorkbenchTab) = _state.update { it.withPanes(it.panes - tab) }
+    fun closePane(tab: WorkbenchTab) {
+        _state.update { it.withPanes(it.panes - tab) }
+        persistLayout()
+    }
     fun togglePanel(tab: WorkbenchTab) {
         if (tab in state.value.panes) closePane(tab) else selectTab(tab)
     }
-    internal fun movePane(tab: WorkbenchTab, drop: PaneDrop) = _state.update {
-        it.moveTo(tab, drop.index).copy(stacked = drop.stacked, splitLeft = drop.splitLeft)
+    internal fun movePane(tab: WorkbenchTab, drop: PaneDrop) {
+        _state.update { it.moveTo(tab, drop.index).copy(stacked = drop.stacked, splitLeft = drop.splitLeft) }
+        persistLayout()
     }
     fun setTerminal(open: Boolean) {
         if (open) selectTab(WorkbenchTab.TERMINAL) else closePane(WorkbenchTab.TERMINAL)
@@ -117,6 +147,7 @@ class ShellController(
         val next = normalizePaneRatio(ratio)
         prefs.splitRatio = next
         if (_state.value.splitRatio != next) _state.update { it.copy(splitRatio = next) }
+        persistLayout()
     }
 
     /** 兼容旧调用：保存左右比例。 */
@@ -134,6 +165,25 @@ class ShellController(
         val next = normalizePaneRatio(ratio)
         prefs.rowSplitRatio = next
         if (_state.value.rowRatio != next) _state.update { it.copy(rowRatio = next) }
+        persistLayout()
+    }
+
+    /** 切到某个工作区：有布局记忆就恢复，首次进入则沿用当前布局并作为该工作区自己的起点。 */
+    private fun applyWorkspace(id: String) {
+        if (workspaceId == id) return
+        workspaceId = id
+        val saved = workbench.stateOf(id).layout
+        if (saved != null) {
+            _state.value = _state.value.applyWorkspaceLayout(saved)
+        } else {
+            workbench.rememberLayout(id, _state.value.toWorkspaceLayoutMemory())
+        }
+    }
+
+    /** 只把布局字段写回当前工作区记忆；设置弹窗、Toast 等外壳字段不参与持久化。 */
+    private fun persistLayout() {
+        val id = workspaceId ?: return
+        workbench.rememberLayout(id, _state.value.toWorkspaceLayoutMemory())
     }
 
     fun openSettings(section: SettingsSection = SettingsSection.GENERAL) =
