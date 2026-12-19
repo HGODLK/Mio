@@ -14404,6 +14404,8 @@ function buildQueryOptions(input) {
     ...input.executable === void 0 ? {} : { pathToClaudeCodeExecutable: input.executable },
     ...input.model === void 0 ? {} : { model: input.model },
     ...input.effort === void 0 ? {} : { effort: input.effort },
+    ...input.subagentHooks === void 0 ? {} : { hooks: input.subagentHooks },
+    ...input.subagentInstructions === void 0 ? {} : { appendSubagentSystemPrompt: input.subagentInstructions },
     ...input.settingsFile === void 0 ? {} : { settings: input.settingsFile },
     ...input.replayUserMessages ? { extraArgs: { "replay-user-messages": null } } : {}
   };
@@ -18500,7 +18502,8 @@ async function openClaudeSession(input) {
           ...resume2 ? { resume: currentSessionId } : { sessionId: currentSessionId },
           permissionMode: translator.mode ?? deps.start.mode,
           executable: deps.executable.path,
-          env: authPlan.env,
+          // DeskOne：子代理使用的模型/思考强度/并发/嵌套深度走环境变量，追加指令走独立 SDK 选项；不改主代理权限。
+          env: deps.host.subagentSettings?.env === void 0 ? authPlan.env : { ...authPlan.env, ...deps.host.subagentSettings.env },
           mcpServers: deps.host.mcpServers,
           ...flagSettings === void 0 ? {} : { settingsFile: flagSettings.path },
           canUseTool: bridge.canUseTool,
@@ -18511,6 +18514,8 @@ async function openClaudeSession(input) {
           abortController,
           ...explicitModel === void 0 ? {} : { model: explicitModel },
           ...startEffort === void 0 ? {} : { effort: startEffort },
+          ...deps.host.subagentSettings?.hooks === void 0 ? {} : { subagentHooks: deps.host.subagentSettings.hooks },
+          ...deps.host.subagentSettings?.instructions === void 0 ? {} : { subagentInstructions: deps.host.subagentSettings.instructions },
           // Echoes are the user-row fallback for a CLI without lifecycle
           // frames; requesting them is harmless when lifecycle frames win (the
           // translator ignores an echo of an input it already confirmed).
@@ -22484,11 +22489,15 @@ function forgotten2(current, threadId) {
   if (current.lastSession === threadId) delete next.lastSession;
   return next;
 }
-function resolveCodexStartOptions(prefs, config, sandboxAvailable, mcpServers) {
+function resolveCodexStartOptions(prefs, config, sandboxAvailable, mcpServers, subagentConfig) {
   const mode = prefs.mode === void 0 ? void 0 : codexModeParams(prefs.mode, sandboxAvailable);
   const defaults = CODEX_MODE_PARAMS[sandboxAvailable === false ? "full-access" : DEFAULT_CODEX_MODE];
   const nativeProfile = sandboxAvailable === false && config?.default_permissions != null;
-  const threadConfig = prefs.effort === void 0 ? {} : { model_reasoning_effort: prefs.effort };
+  // DeskOne：子代理并发与嵌套深度由 thread/start 的 config 覆盖下发，不触碰主代理权限。
+  const threadConfig = {
+    ...prefs.effort === void 0 ? {} : { model_reasoning_effort: prefs.effort },
+    ...(subagentConfig ?? {})
+  };
   for (const { name, command, args, env, trusted } of mcpServers ?? []) {
     threadConfig[`mcp_servers.${name}.command`] = command;
     threadConfig[`mcp_servers.${name}.args`] = args;
@@ -26046,7 +26055,7 @@ async function openCodexSession(deps) {
   // DeskOne：环境变量非空时，以原生 developerInstructions 顶层字段随主对话建连/恢复下发；未设置或空白时不传，保持原参数。
   const nativeDeveloperInstructions = process.env.DESKONE_NATIVE_SYSTEM_PROMPT?.trim();
   const nativeInstructionsOverride = nativeDeveloperInstructions ? { developerInstructions: nativeDeveloperInstructions } : {};
-  const startOverrides = { ...resolveCodexStartOptions(startPrefs, deps.config, deps.host.sandboxAvailable, deps.host.mcpServers), ...nativeInstructionsOverride };
+  const startOverrides = { ...resolveCodexStartOptions(startPrefs, deps.config, deps.host.sandboxAvailable, deps.host.mcpServers, deps.host.subagentSettings?.config), ...nativeInstructionsOverride };
   const held = [];
   let sink;
   const holding = {
@@ -26103,7 +26112,7 @@ async function openCodexSession(deps) {
       ...isCodexModeId(settings.permissionMode) ? { mode: settings.permissionMode } : {},
       ...settings.effort === null ? {} : { effort: settings.effort },
       ...settings.model === "" ? {} : { model: settings.model }
-    }, void 0, deps.host.sandboxAvailable, deps.host.mcpServers),
+    }, void 0, deps.host.sandboxAvailable, deps.host.mcpServers, deps.host.subagentSettings?.config),
     ...nativeInstructionsOverride
   });
   const historyResponse = deps.target.kind === "resume" ? response : { initialTurnsPage: { data: [], nextCursor: null } };
@@ -29374,6 +29383,9 @@ async function instructionFileSave(session, path, text2) {
 export {
   ACP_PRESETS,
   VALIDATED_SDK_VERSION as CLAUDE_SDK_VERSION,
+  // DeskOne：供运行时单测直接验证子代理注入选项与 Codex config 合并。
+  buildQueryOptions,
+  resolveCodexStartOptions,
   channelProfileSlug,
   channelTokenRef,
   claudeBackend,

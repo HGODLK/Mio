@@ -303,8 +303,12 @@ private class AgentTurn(val number: Int, var startSeq: Int, val startTime: Long)
     val usageAttempts = HashSet<String>()
 }
 
-/** 把外部 Agent 会话的事件流折叠成界面用的对话消息。 */
-class AgentTranscript {
+/**
+ * 把外部 Agent 会话的事件流折叠成界面用的对话消息。
+ * @param lane 是否为子代理自己的记录：子代理记录接收带 parentCallId 的 lane 事件；
+ *   主对话会忽略这些 lane 事件，避免把子代理的回复和工具混进普通对话。
+ */
+class AgentTranscript(private val lane: Boolean = false) {
     private val order = ArrayList<String>()
     private val rows = LinkedHashMap<String, AgentRow>()
     private val attemptRow = HashMap<String, String>()
@@ -410,6 +414,11 @@ class AgentTranscript {
 
     fun applyEvent(event: JSONObject) {
         val type = event.str("type").orEmpty()
+        // 带 parentCallId 的普通事件属于某个子代理 lane，不混入主对话；
+        // subagent.* 生命周期与审批/提问的 settled 仍留在主记录里，用于主代理工具行与待处理请求校验。
+        val keepInMain = type.startsWith("subagent.") || type == "permission.request" ||
+            type == "question.request" || type == "permission.settled" || type == "question.settled"
+        if (!lane && !keepInMain && event.str("parentCallId") != null) return
         // 任一事件都可能改变输出（含审批/提问挂载），统一标脏；未变化的回合仍由签名命中复用实例。
         messagesDirty = true
         when (type) {
@@ -1171,6 +1180,8 @@ class AgentTranscript {
 
     private fun attachPendingApprovals(messages: MutableList<ChatMessage>) {
         for (approval in approvals.values) {
+            // 子代理的审批由 SubagentManager 按 request.agentId 单独展示（授权优先），不挂到主对话消息上。
+            if (approval.raw.str("agentId") != null) continue
             val index = messages.indexOfLast { message ->
                 message.role == MessageRole.ASSISTANT &&
                     (approval.callId == null || message.toolCalls.any { it.id == approval.callId })
@@ -1202,7 +1213,12 @@ class AgentTranscript {
     }
 
     private fun attachQuestions(messages: MutableList<ChatMessage>) {
-        val request = questions.values.firstOrNull() ?: return
+        // 子代理提问按 request.agentId 或不在主对话里的 callId 识别，不挂到主对话最后一条助手消息上。
+        val request = questions.values.firstOrNull { request ->
+            if (request.raw.str("agentId") != null) return@firstOrNull false
+            val callId = request.raw.str("callId")
+            callId == null || messages.any { message -> message.toolCalls.any { it.id == callId } }
+        } ?: return
         val question = request.questions.firstOrNull() ?: return
         val gate = QuestionGateState(
             eventId = request.eventId,

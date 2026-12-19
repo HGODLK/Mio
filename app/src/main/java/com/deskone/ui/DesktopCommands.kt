@@ -2,6 +2,8 @@ package com.deskone.ui
 
 import android.view.KeyEvent
 import com.deskone.AppGraph
+import com.deskone.core.model.ChatThread
+import com.deskone.ui.chat.ChatDraftMemory
 import com.deskone.state.WorkbenchTab
 
 internal enum class DesktopCommand(val title: String, val key: Int, val shortcut: String) {
@@ -25,18 +27,17 @@ internal enum class DesktopCommand(val title: String, val key: Int, val shortcut
             PALETTE -> shell.setCommands(true)
             QUICK_OPEN -> shell.setFiles(true)
             REVIEW -> shell.setReview(true)
-            TASKS -> if (graph.agent.runningThreads.value.isNotEmpty()) {
+            TASKS -> if (graph.agent.runningThreads.value.isNotEmpty() || graph.agent.subagents.states.value.values.any { it.runningCount > 0 }) {
                 shell.setSidebar(true)
-                shell.setTasks(true)
+                com.deskone.ui.sidebar.SidebarNavigation.openTasks()
             }
             NEXT -> {
                 val repo = graph.threads
                 val current = repo.selectedThreadId.value
-                val ids = repo.threads.value.filter {
-                    !it.archived && (!it.isDraft || it.id == current) && it.projectId == repo.selectedProjectId.value
-                }.map { it.id }
-                if (ids.isNotEmpty()) {
-                    repo.selectThread(ids[(ids.indexOf(current) + 1) % ids.size])
+                nextChat(repo.threads.value, repo.selectedProjectId.value, current) {
+                    ChatDraftMemory.get(it).isNotBlank()
+                }?.let {
+                    repo.selectThread(it)
                     shell.revealChat()
                 }
             }
@@ -59,8 +60,21 @@ internal enum class DesktopCommand(val title: String, val key: Int, val shortcut
     }
 }
 
+// 空白的预备会话不参与轮换，已有输入的草稿必须可以切回。
+internal fun nextChat(
+    threads: List<ChatThread>,
+    project: String,
+    selected: String,
+    hasDraft: (String) -> Boolean,
+): String? {
+    val ids = threads.filter {
+        it.projectId == project && !it.archived && (!it.isDraft || it.id == selected || hasDraft(it.id))
+    }.map { it.id }
+    return if (ids.isEmpty()) null else ids[(ids.indexOf(selected) + 1) % ids.size]
+}
+
 internal fun AppGraph.handleShortcut(event: KeyEvent): Boolean {
-    if (!event.hasModifiers(KeyEvent.META_CTRL_ON) || shell.state.value.settingsOpen || shell.state.value.commandsOpen || shell.state.value.filesOpen || shell.state.value.tasksOpen || shell.state.value.reviewOpen) return false
+    if (!event.hasModifiers(KeyEvent.META_CTRL_ON) || shell.state.value.settingsOpen || shell.state.value.commandsOpen || shell.state.value.filesOpen || shell.state.value.reviewOpen) return false
     val shellState = shell.state.value
     if (WorkbenchTab.CODE in shellState.panes &&
         event.keyCode in listOf(KeyEvent.KEYCODE_S, KeyEvent.KEYCODE_W, KeyEvent.KEYCODE_PAGE_DOWN)

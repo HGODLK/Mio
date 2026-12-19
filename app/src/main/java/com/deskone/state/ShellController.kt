@@ -44,7 +44,6 @@ data class ShellUiState(
     val rowRatio: Float = 0.5f,
     val composerFocus: Long = 0,
     val reviewOpen: Boolean = false,
-    val tasksOpen: Boolean = false,
     val filesOpen: Boolean = false,
     val commandsOpen: Boolean = false,
     val toast: AppToast? = null,
@@ -91,7 +90,6 @@ class ShellController(
 
     fun focusComposer() = _state.update { it.copy(composerFocus = it.composerFocus + 1) }
     fun setReview(open: Boolean) = _state.update { it.copy(reviewOpen = open) }
-    fun setTasks(open: Boolean) = _state.update { it.copy(tasksOpen = open) }
     fun setFiles(open: Boolean) = _state.update { it.copy(filesOpen = open) }
     fun setCommands(open: Boolean) = _state.update { it.copy(commandsOpen = open) }
     fun toggleTerminalPanel() = togglePanel(WorkbenchTab.TERMINAL)

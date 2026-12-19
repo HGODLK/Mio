@@ -1,5 +1,7 @@
 package com.deskone.ui.storage
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -11,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -21,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowUpward
@@ -71,6 +75,7 @@ import com.deskone.AppGraph
 import com.deskone.core.model.Project
 import com.deskone.data.storage.DeviceCrumb
 import com.deskone.data.storage.DeviceEntry
+import com.deskone.data.storage.DeviceGrantRoute
 import com.deskone.data.storage.DeviceLocation
 import com.deskone.data.storage.DevicePathPolicy
 import com.deskone.data.storage.DeviceRootKind
@@ -89,7 +94,14 @@ import java.util.Locale
  * 监听 ON_RESUME，从系统授权页返回后重新查询权限并在已授权时自动进入选择器；启动时不主动跳转设置。
  */
 @Composable
-internal fun DeviceWorkspaceFlow(graph: AppGraph, onClose: () -> Unit, onBound: (Project) -> Unit) {
+internal fun DeviceWorkspaceFlow(
+    graph: AppGraph,
+    onClose: () -> Unit,
+    onBound: (Project) -> Unit,
+    embedded: Boolean = false,
+    onSystemPick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
     val access by graph.workspaceManager.deviceAccessState.collectAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -101,9 +113,103 @@ internal fun DeviceWorkspaceFlow(graph: AppGraph, onClose: () -> Unit, onBound: 
     }
     LaunchedEffect(Unit) { graph.workspaceManager.refreshDeviceAccess() }
     if (access.granted) {
-        DeviceFolderPicker(graph = graph, onDismiss = onClose, onBound = onBound)
+        DeviceFolderPicker(
+            graph = graph,
+            onDismiss = onClose,
+            onBound = onBound,
+            embedded = embedded,
+            onSystemPick = onSystemPick,
+            modifier = modifier,
+        )
+    } else if (embedded) {
+        InlineDeviceAccessCard(graph = graph, onClose = onClose, onSystemPick = onSystemPick, modifier = modifier)
     } else {
         StoragePermissionDialog(graph = graph, onDismiss = onClose)
+    }
+}
+
+/**
+ * 侧栏内部页使用的授权说明：不弹窗，保留与系统授权页的返回联动；
+ * 未授权时也可直接改用系统选择文件夹并自动取名。
+ */
+@Composable
+private fun InlineDeviceAccessCard(
+    graph: AppGraph,
+    onClose: () -> Unit,
+    onSystemPick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalDeskPalette.current
+    val access by graph.workspaceManager.deviceAccessState.collectAsState()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var attempted by remember { mutableStateOf(false) }
+    var returnedWithoutGrant by remember { mutableStateOf(false) }
+    var actionError by remember { mutableStateOf<String?>(null) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                graph.workspaceManager.refreshDeviceAccess()
+                if (attempted) returnedWithoutGrant = true
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val runtimeLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        attempted = true
+        graph.workspaceManager.refreshDeviceAccess()
+        if (result.values.none { it }) returnedWithoutGrant = true
+    }
+
+    fun requestAccess() {
+        actionError = null
+        returnedWithoutGrant = false
+        attempted = true
+        when (access.route) {
+            DeviceGrantRoute.RUNTIME_PERMISSIONS -> {
+                if (access.runtimePermissions.isNotEmpty()) {
+                    runtimeLauncher.launch(access.runtimePermissions.toTypedArray())
+                } else {
+                    actionError = "当前系统无法请求存储权限，请改用“通过系统选择文件夹”。"
+                }
+            }
+            DeviceGrantRoute.ALL_FILES_ACCESS_SETTINGS -> {
+                if (!graph.workspaceManager.openDeviceAccessSettings()) {
+                    actionError = "无法打开系统授权页面，请在系统设置中为 DeskOne 开启“所有文件访问权限”，或改用“通过系统选择文件夹”。"
+                }
+            }
+            DeviceGrantRoute.NONE -> Unit
+        }
+    }
+
+    Column(
+        modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text("访问设备文件", color = palette.textPrimary, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold)
+        Text(
+            "允许 DeskOne 浏览设备共享存储中的文件，并将选择的文件夹作为工作区使用。",
+            color = palette.textSecondary,
+            fontSize = DeskType.caption,
+            lineHeight = 18.sp,
+        )
+        if (access.restrictedByScopedStorage) {
+            Text(
+                "当前系统未启用旧版存储访问，文件路径方式可能无法浏览设备目录，建议改用系统选择文件夹。",
+                color = palette.approval,
+                fontSize = DeskType.caption,
+                lineHeight = 18.sp,
+            )
+        }
+        actionError?.let { Text(it, color = palette.danger, fontSize = DeskType.caption, lineHeight = 18.sp) }
+        if (returnedWithoutGrant && !access.granted) {
+            Text("尚未获得授权。可再次前往授权，或先使用系统选择文件夹。", color = palette.approval, fontSize = DeskType.caption, lineHeight = 18.sp)
+        }
+        if (onSystemPick != null) SettingsChoice("通过系统选择文件夹", false, onSystemPick, Modifier.fillMaxWidth())
+        SettingsChoice("前往授权", true, ::requestAccess, Modifier.fillMaxWidth())
+        SettingsChoice("返回", false, onClose, Modifier.fillMaxWidth())
     }
 }
 
@@ -114,7 +220,14 @@ internal fun DeviceWorkspaceFlow(graph: AppGraph, onClose: () -> Unit, onBound: 
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun DeviceFolderPicker(graph: AppGraph, onDismiss: () -> Unit, onBound: (Project) -> Unit) {
+internal fun DeviceFolderPicker(
+    graph: AppGraph,
+    onDismiss: () -> Unit,
+    onBound: (Project) -> Unit,
+    embedded: Boolean = false,
+    onSystemPick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
     val palette = LocalDeskPalette.current
     val scope = rememberCoroutineScope()
     val listFocus = remember { FocusRequester() }
@@ -289,24 +402,34 @@ internal fun DeviceFolderPicker(graph: AppGraph, onDismiss: () -> Unit, onBound:
     }
 
     val selectedEntry = entries.firstOrNull { it.path == selectedPath }
+    val autoName = currentPath?.let { DevicePathPolicy.displayName(it) }
 
-    DeskModalDialog(
-        onDismissRequest = onDismiss,
-        modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth(0.9f).heightIn(max = 720.dp),
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-    ) { close ->
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    "打开设备文件夹",
-                    color = palette.textPrimary, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
-                )
-                if (currentPath != null) {
-                    DeskIconButton(Icons.Rounded.ArrowBack, "返回存储入口", { backToLocations() }, size = 28.dp, iconSize = 16.dp)
-                    DeskIconButton(Icons.Rounded.ArrowUpward, "返回上一级", { goUp() }, enabled = parentPath != null, size = 28.dp, iconSize = 16.dp)
+    val content: @Composable (onCancel: () -> Unit) -> Unit = { onCancel ->
+        Column(
+            Modifier.fillMaxWidth().then(if (embedded) Modifier.fillMaxSize() else Modifier),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (!embedded) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        "打开设备文件夹",
+                        color = palette.textPrimary, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                    )
+                    if (currentPath != null) {
+                        DeskIconButton(Icons.Rounded.ArrowBack, "返回存储入口", { backToLocations() }, size = 28.dp, iconSize = 16.dp)
+                        DeskIconButton(Icons.Rounded.ArrowUpward, "返回上一级", { goUp() }, enabled = parentPath != null, size = 28.dp, iconSize = 16.dp)
+                    }
+                    DeskIconButton(Icons.Rounded.Refresh, "重新读取", { reloadToken++ }, size = 28.dp, iconSize = 16.dp)
                 }
-                DeskIconButton(Icons.Rounded.Refresh, "重新读取", { reloadToken++ }, size = 28.dp, iconSize = 16.dp)
+            } else {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
+                    if (currentPath != null) {
+                        DeskIconButton(Icons.Rounded.ArrowBack, "返回存储入口", { backToLocations() }, size = 28.dp, iconSize = 16.dp)
+                        DeskIconButton(Icons.Rounded.ArrowUpward, "返回上一级", { goUp() }, enabled = parentPath != null, size = 28.dp, iconSize = 16.dp)
+                    }
+                    DeskIconButton(Icons.Rounded.Refresh, "重新读取", { reloadToken++ }, size = 28.dp, iconSize = 16.dp)
+                }
             }
             Text(
                 "选择设备上的文件夹作为工作区。仅所选文件夹会同步到工作副本，Agent 只能操作工作副本，不会获得整个设备的文件权限。",
@@ -336,15 +459,31 @@ internal fun DeviceFolderPicker(graph: AppGraph, onDismiss: () -> Unit, onBound:
                         )
                     }
                 }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SettingsChoice("显示隐藏文件", showHidden, { showHidden = !showHidden })
-                    SettingsChoice("新建文件夹", false, { creatingFolder = !creatingFolder; newFolderName = ""; folderError = null })
-                    if (!canWrite && !loading && loadError == null) {
-                        Text(
-                            "只读：无法在此新建文件夹或写回改动",
-                            color = palette.approval, fontSize = DeskType.caption,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
-                        )
+                if (embedded) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            SettingsChoice("显示隐藏文件", showHidden, { showHidden = !showHidden }, Modifier.weight(1f))
+                            SettingsChoice("新建文件夹", false, { creatingFolder = !creatingFolder; newFolderName = ""; folderError = null }, Modifier.weight(1f))
+                        }
+                        if (!canWrite && !loading && loadError == null) {
+                            Text(
+                                "只读：无法在此新建文件夹或写回改动",
+                                color = palette.approval, fontSize = DeskType.caption,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                } else {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SettingsChoice("显示隐藏文件", showHidden, { showHidden = !showHidden })
+                        SettingsChoice("新建文件夹", false, { creatingFolder = !creatingFolder; newFolderName = ""; folderError = null })
+                        if (!canWrite && !loading && loadError == null) {
+                            Text(
+                                "只读：无法在此新建文件夹或写回改动",
+                                color = palette.approval, fontSize = DeskType.caption,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
                 if (creatingFolder) {
@@ -481,18 +620,58 @@ internal fun DeviceFolderPicker(graph: AppGraph, onDismiss: () -> Unit, onBound:
                 },
                 color = palette.textMuted, fontSize = DeskType.caption, maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                if (currentPath != null) {
-                    SettingsChoice(
-                        if (binding) "正在创建工作区…" else "当前目录作为工作区",
-                        true,
-                        ::bindCurrent,
-                        enabled = !loading && !binding && loadError == null,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                }
-                SettingsChoice("取消", false, close)
+            if (autoName != null) {
+                Text(
+                    "将自动命名为「$autoName」，创建后可在工作区管理中改名；已有同目录工作区会直接复用。",
+                    color = palette.textMuted, fontSize = DeskType.caption, lineHeight = 18.sp,
+                )
             }
+            if (embedded) {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (currentPath != null) {
+                        SettingsChoice(
+                            if (binding) "正在创建工作区…" else "用当前目录创建工作区",
+                            true,
+                            ::bindCurrent,
+                            enabled = !loading && !binding && loadError == null,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    if (onSystemPick != null) {
+                        SettingsChoice("通过系统选择文件夹", false, onSystemPick, modifier = Modifier.fillMaxWidth())
+                    }
+                    SettingsChoice("取消", false, onCancel, modifier = Modifier.fillMaxWidth())
+                }
+            } else {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                    if (currentPath != null) {
+                        SettingsChoice(
+                            if (binding) "正在创建工作区…" else "当前目录作为工作区",
+                            true,
+                            ::bindCurrent,
+                            enabled = !loading && !binding && loadError == null,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    if (onSystemPick != null) {
+                        SettingsChoice("系统选择", false, onSystemPick)
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    SettingsChoice("取消", false, onCancel)
+                }
+            }
+        }
+    }
+
+    if (embedded) {
+        Box(modifier.fillMaxSize()) { content(onDismiss) }
+    } else {
+        DeskModalDialog(
+            onDismissRequest = onDismiss,
+            modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth(0.9f).heightIn(max = 720.dp),
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) { close ->
+            content(close)
         }
     }
 }

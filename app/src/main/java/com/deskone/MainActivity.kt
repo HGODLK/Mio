@@ -61,7 +61,7 @@ class MainActivity : ComponentActivity() {
         consumeNotificationIntent()
     }
 
-    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
         // 复用当前页面的返回栈，根页面没有可退层级时不退出应用。
         if (event.keyCode == android.view.KeyEvent.KEYCODE_ESCAPE && event.hasNoModifiers() &&
             onBackPressedDispatcher.hasEnabledCallbacks()
@@ -71,7 +71,7 @@ class MainActivity : ComponentActivity() {
             }
             return true
         }
-        return super.dispatchKeyEvent(event)
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun onKeyShortcut(keyCode: Int, event: android.view.KeyEvent): Boolean =

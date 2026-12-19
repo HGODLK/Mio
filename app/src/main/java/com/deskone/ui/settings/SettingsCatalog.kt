@@ -50,6 +50,8 @@ internal fun settingsSectionDescription(section: SettingsSection): String = when
  * 分类是否展示由是否有功能项决定：暂无任何功能项的“通用”不显示；
  * 以后往 [entries] 增加通用项即可自动出现，无需改导航代码。
  */
+internal const val SubagentDetail = "subagents"
+
 internal object SettingsCatalog {
     val entries: List<SettingsSearchEntry> = listOf(
         SettingsSearchEntry(
@@ -87,6 +89,14 @@ internal object SettingsCatalog {
             description = "新建模型服务商并绑定到 Agent",
             detail = ProviderDetailNew,
             keywords = listOf("新建", "模型服务", "provider", "add"),
+        ),
+        SettingsSearchEntry(
+            id = SubagentDetail,
+            section = SettingsSection.AGENTS,
+            title = "子代理",
+            description = "默认模型、思考强度、并发、权限与嵌套",
+            keywords = listOf("子代理", "subagent", "并发", "权限", "嵌套", "思考强度"),
+            detail = SubagentDetail,
         ),
         SettingsSearchEntry(
             id = "agents",

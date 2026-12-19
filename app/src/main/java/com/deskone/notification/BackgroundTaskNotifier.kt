@@ -8,7 +8,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -36,10 +35,11 @@ object BackgroundTaskNotifier {
             val current = graph() ?: return@launch
             val tracker = BackgroundTaskTracker()
             var wasForeground = false
-            combine(current.threads.threads, current.agent.runningThreads, foreground) { threads, running, inForeground ->
-                Triple(threads, running, inForeground)
-            }.conflate().collect { (threads, running, inForeground) ->
-                val signals = tracker.update(threads, running, inForeground)
+            combine(
+                current.threads.threads, current.agent.runningThreads, foreground, current.agent.subagents.states,
+            ) { threads, running, inForeground, children ->
+                inForeground to tracker.update(threads, running, inForeground, children)
+            }.collect { (inForeground, signals) ->
                 if (inForeground) {
                     if (!wasForeground) DeskNotifications.cancelAll(app)
                 } else {

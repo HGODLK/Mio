@@ -434,6 +434,20 @@ class AgentChannel(private val client: DshClient, private val scope: CoroutineSc
         request("rename", JSONObject().put("key", key).put("title", title))
     }
 
+    // ── 子代理 ───────────────────────────────────────────────────────────────
+
+    /** 停止一个子代理；false 表示后端不认得这个 id（能力标志 subagents）。 */
+    suspend fun subagentStop(key: String, agentId: String): Boolean =
+        request("subagent-stop", JSONObject().put("key", key).put("agentId", agentId), 30_000L)
+            ?.optBoolean("stopped", false) == true
+
+    /** 读取一个子代理自己的对话记录；window 为空取最新一页（能力标志 subagentHistory）。 */
+    suspend fun subagentHistory(key: String, agentId: String, window: AgentSubagentWindow? = null): AgentSubagentHistoryPage {
+        val args = JSONObject().put("key", key).put("agentId", agentId)
+        if (window != null) args.put("window", window.toJson())
+        return AgentSubagentHistoryPage.fromJson(request("subagent-history", args, 60_000L) ?: JSONObject())
+    }
+
     // ── API Key 与模型渠道 ───────────────────────────────────────────────────
 
     suspend fun apiKeys(backend: String): AgentApiKeys =

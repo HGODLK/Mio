@@ -12,6 +12,7 @@ val deskOneHostFiles = tasks.register<Sync>("deskOneHostFiles") {
         include(
             "hub.js", "browser-mcp.mjs", "acp-env.js", "deskone-acp.mjs",
             "channels.js", "api-keys.js", "commands.js", "gateway.js", "login.js",
+            "subagent-settings.js",
         )
     }
     // 带 ACP 原生分叉/回退客户端能力的 vendored backend 覆盖层（不重建 rootfs，运行时只覆盖该文件）。

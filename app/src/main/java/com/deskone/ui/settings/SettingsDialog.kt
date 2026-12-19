@@ -88,11 +88,13 @@ fun SettingsDialog(graph: AppGraph, onDismiss: () -> Unit) {
         when (val request = shell.detailRequest) {
             null -> Unit
             "runtime" -> {
+                graph.shell.openSettings(SettingsSection.RUNTIME)
                 route = SettingsRoute(SettingsSection.RUNTIME)
                 runtimeLogsExpanded = true
                 graph.shell.consumeDetailRequest()
             }
             "providers" -> {
+                graph.shell.openSettings(SettingsSection.MODELS)
                 route = SettingsRoute(SettingsSection.MODELS)
                 graph.shell.consumeDetailRequest()
             }
@@ -312,6 +314,7 @@ private fun SettingsPageFrame(
     val canBack = page.canGoBack(wide)
     val title = when {
         section == null -> "设置"
+        detail == SubagentDetail -> "子代理"
         detail != null -> settingsDetailTitle(detail)
         else -> section.label
     }
@@ -342,7 +345,9 @@ private fun SettingsPageFrame(
                     onOpenEntry = onOpenEntry,
                     scrollState = scrollMemory.rootState(),
                 )
-                else -> if (detail != null) {
+                else -> if (section == SettingsSection.AGENTS && detail == SubagentDetail) {
+                    SettingsPage(scrollMemory.stateFor(section, detail)) { SubagentSettings(graph) }
+                } else if (detail != null) {
                     ProviderDetailPage(
                         graph = graph,
                         detail = detail,
@@ -358,7 +363,7 @@ private fun SettingsPageFrame(
                             onAdd = { onDetail(ProviderDetailNew) },
                             onEdit = { onDetail(providerDetailKeyFor(it.id)) },
                         )
-                        SettingsSection.AGENTS -> AgentSettingsSection(graph, scrollMemory.stateFor(section, null))
+                        SettingsSection.AGENTS -> AgentSettingsSection(graph, scrollMemory.stateFor(section, null)) { onDetail(SubagentDetail) }
                         SettingsSection.PERSONALIZATION -> PersonalizationSettingsSection(graph, scrollMemory.stateFor(section, null))
                         SettingsSection.FILES -> FileAccessSettingsSection(graph, scrollMemory.stateFor(section, null))
                         SettingsSection.RUNTIME -> RuntimeSettingsSection(

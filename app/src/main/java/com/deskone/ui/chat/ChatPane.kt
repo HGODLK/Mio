@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.sp
 import com.deskone.AppGraph
 import com.deskone.core.model.AgentBackend
 import com.deskone.core.model.DeskLayoutMode
+import com.deskone.core.model.DeskRatio
 import com.deskone.core.model.MessageRole
 import com.deskone.core.model.SendState
 import com.deskone.data.workspace.OfficeFileTypes
@@ -97,7 +98,16 @@ fun ChatPane(
     val density = LocalDensity.current
     val light = palette.base.luminance() > 0.5f
     val topOverlayPadding = with(density) { headerHeightPx.toDp() }.coerceAtLeast(mode.topBarHeight) + 12.dp
-    val bottomOverlayPadding = with(density) { composerHeightPx.toDp() }.coerceAtLeast(if (thread != null) 104.dp else 24.dp) + 16.dp
+    // 子代理视图：顶部显示子代理详情与只读提示，不渲染输入框，因此底部只留提示条高度。
+    val subagentStates by graph.agent.subagents.states.collectAsState()
+    val threadCapsByThread by graph.agent.threadCapabilities.collectAsState()
+    val subagentState = selectedThreadId?.let { subagentStates[it] }
+    val selectedSubagent = subagentState?.selectedItem
+    androidx.activity.compose.BackHandler(enabled = selectedSubagent != null && !shellState.sidebarOpen && !shellState.settingsOpen) {
+        selectedThreadId?.let { graph.agent.selectSubagent(it, null) }
+    }
+    val subagentStopSupported = selectedThreadId?.let { threadCapsByThread[it]?.subagents == true } == true
+    val bottomOverlayPadding = if (selectedSubagent != null) 92.dp else with(density) { composerHeightPx.toDp() }.coerceAtLeast(if (thread != null) 104.dp else 24.dp) + 16.dp
 
     LaunchedEffect(selectedThreadId) {
         val previous = graph.agent.editing.value
@@ -128,6 +138,14 @@ fun ChatPane(
         ) {
             if (thread == null) {
                 Text("正在准备对话线程…", color = palette.textMuted, fontSize = DeskType.detail, modifier = Modifier.align(Alignment.Center))
+            } else if (selectedSubagent != null && subagentState != null) {
+                SubagentConversation(
+                    graph = graph,
+                    thread = thread,
+                    state = subagentState,
+                    topPadding = topOverlayPadding,
+                    bottomPadding = bottomOverlayPadding,
+                )
             } else if (thread.messages.isEmpty()) {
                 WelcomePane(projectName = project.name)
             } else {
@@ -184,14 +202,11 @@ fun ChatPane(
                         )
                         Spacer(Modifier.size(4.dp))
                         Column(Modifier.weight(1f).then(dragHandle)) {
-                            Text(
-                                text = thread?.title ?: "新对话",
-                                color = palette.textPrimary,
-                                fontSize = DeskType.body,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            if (thread != null) {
+                                SubagentTopBar(graph, thread, mode.ratio == DeskRatio.PHONE, Modifier.fillMaxWidth())
+                            } else {
+                                Text("新对话", color = palette.textPrimary, fontSize = DeskType.body)
+                            }
                             Text(
                                 text = project.name,
                                 color = palette.textMuted,
@@ -238,6 +253,18 @@ fun ChatPane(
                             }
                         }
                     }
+                    if (thread != null && selectedSubagent == null) {
+                        val state = subagentState
+                        if (state != null && state.items.isNotEmpty()) {
+                            SubagentTaskSection(
+                                graph = graph,
+                                threadId = thread.id,
+                                state = state,
+                                stopSupported = subagentStopSupported,
+                                modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = 6.dp),
+                            )
+                        }
+                    }
                     DeskDivider(color = palette.subtle.copy(alpha = 0.6f))
                 }
             }
@@ -254,8 +281,8 @@ fun ChatPane(
             }
         }
 
-        // 悬浮毛玻璃输入框：真正浮在消息列表上方，滚动经过的文字在底部实时模糊透出。
-        if (thread != null) {
+        // 悬浮毛玻璃输入框：真正浮在消息列表上方，滚动经过的文字在底部实时模糊透出；子代理视图只读，不渲染输入框。
+        if (thread != null && selectedSubagent == null) {
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -295,6 +322,17 @@ fun ChatPane(
                     backdropLayer = backdrop,
                     backdropBounds = { backdropBounds },
                 )
+            }
+        }
+        if (thread != null && selectedSubagent != null) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .widthIn(max = 960.dp)
+                    .fillMaxWidth()
+                    .padding(start = 24.dp, end = 24.dp, bottom = 12.dp),
+            ) {
+                SubagentReadOnlyBar(graph = graph, threadId = thread.id)
             }
         }
     }

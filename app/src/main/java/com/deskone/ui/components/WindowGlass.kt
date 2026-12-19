@@ -19,6 +19,9 @@ import com.deskone.theme.LocalDeskPalette
 private class Scene(val layer: GraphicsLayer) {
     var bounds by mutableStateOf(Rect.Zero)
 }
+// 工作台内部同一 View 的玻璃不能再绘制工作台自身，否则 RenderNode 会形成循环。
+// 独立 Popup、Dialog 有各自的 View，仍可采样工作台。
+private val LocalRecordingView = staticCompositionLocalOf<android.view.View?> { null }
 private val LocalScene = staticCompositionLocalOf<Scene?> { null }
 
 internal fun LayoutCoordinates.screenRect() = Rect(positionOnScreen(), Size(size.width.toFloat(),size.height.toFloat()))
@@ -33,7 +36,11 @@ internal fun WindowScene(modifier: Modifier, body: @Composable BoxScope.() -> Un
             Box(Modifier.fillMaxSize().onGloballyPositioned { scene.bounds = it.screenRect() }.drawWithContent {
                 layer.record { this@drawWithContent.drawContent() }
                 drawLayer(layer)
-            }, content = body)
+            }) {
+                CompositionLocalProvider(LocalRecordingView provides androidx.compose.ui.platform.LocalView.current) {
+                    body()
+                }
+            }
             overlays()
         }
     }
@@ -54,7 +61,8 @@ internal fun WindowGlass(
     readabilityBoost: Float = 0f,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val scene = LocalScene.current
+    val recordingHere = LocalRecordingView.current === androidx.compose.ui.platform.LocalView.current
+    val scene = if (recordingHere) null else LocalScene.current
     val palette = LocalDeskPalette.current
     val light = palette.base.luminance() > .5f
     DeskBackdropGlass(

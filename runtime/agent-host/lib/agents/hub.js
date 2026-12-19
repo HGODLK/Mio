@@ -55,6 +55,7 @@ import { activeChannelSummary, listChannelModels, ModelChannels, resolveProvider
 import { SessionCost } from './session-cost.js';
 import { DEFAULT_MODE_OPTION, isAutoApprovablePermission, isBypassMode, SessionModes } from './session-modes.js';
 import { SessionSettings } from './session-settings.js';
+import { SubagentSettingsStore, subagentBackendOptions, subagentCapabilitiesAll } from './subagent-settings.js';
 import { FileUploads } from './file-upload.js';
 import { readInstructionFile, writeInstructionFile } from './instruction-files.js';
 import { newId } from '../hive/feed.js';
@@ -246,6 +247,7 @@ export class AgentHub {
   #cliEnv;
   #wslScanner;
   #sessionModes;
+  #subagents;
   #detected = new Map();
   #detecting = new Set();
   #detectPending = new Map();
@@ -334,6 +336,7 @@ export class AgentHub {
     this.#idleMs = idleMs ?? (this.#phone ? 10 : 30) * 60_000;
     this.#settings = new SessionSettings(dataRoot, { idleMinutes: this.#idleMs / 60_000, maxLive: this.#maxLive });
     this.#sessionModes = new SessionModes(dataRoot);
+    this.#subagents = new SubagentSettingsStore(dataRoot);
     this.#load = load ?? (() => import(VENDOR.href));
     this.#gatewayFactory = gatewayFactory ?? (() => import('./gateway.js'));
     this.#mcpServers = mcpServers;
@@ -493,7 +496,7 @@ export class AgentHub {
 
   #debug = message => this.#logger?.debug?.(`agents: ${cleanAgentDiagnostic(message)}`);
 
-  #host(backendId, cwd, locale, mcpServers, { envSnapshot, dataDir, isolateSource = false } = {}) {
+  #host(backendId, cwd, locale, mcpServers, { envSnapshot, dataDir, isolateSource = false, subagentSettings } = {}) {
     const logger = this.#logger;
     const hub = this;
     const overridePath = this.#cliPaths.getSync(backendId);
@@ -519,6 +522,7 @@ export class AgentHub {
       ...(overridePath ? { executableOverride: overridePath } : {}),
       // proot has neither bubblewrap nor Landlock.
       ...(this.#phone ? { sandboxAvailable: false } : {}),
+      ...(subagentSettings === undefined ? {} : { subagentSettings: subagentBackendOptions(backendId, subagentSettings) }),
       dataDir: dataDir ?? this.#dataDir(backendId),
       appVersion: this.#appVersion,
       locale: () => (locale === 'en' ? 'en' : 'zh'),
@@ -1455,12 +1459,14 @@ export class AgentHub {
     }
     await this.#cliPaths.all().catch(() => {});
     const envSnapshot = await this.#cliEnv.resolve().catch(() => undefined);
+    const subagentSettings = await this.#subagents.read();
     let session;
     try {
       session = await backend.open(target, this.#host(backendId, cwd, locale, servers, {
         envSnapshot,
         dataDir: sourceInfo.home,
         isolateSource: sourceInfo.home !== undefined,
+        subagentSettings,
       }));
     }
     catch (error) { lent?.end(); throw error; }
@@ -1689,6 +1695,12 @@ export class AgentHub {
       .sort((a, b) => b.lastActive - a.lastActive)
       .map(live => ({ key: live.key, ...this.#describe(live),
         lastActive: live.lastActive, clients: live.clients.size + live.feed.readers.size, startedAt: live.startedAt }));
+  }
+
+  /** 子代理运行配置：无参数读取，带 settings 时校验并持久化保存。 */
+  async subagentSettings(update) {
+    const settings = update === undefined ? await this.#subagents.read() : await this.#subagents.update(update);
+    return { settings, capabilities: subagentCapabilitiesAll() };
   }
 
   async settings(update) {

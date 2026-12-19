@@ -192,6 +192,9 @@ class AgentChatController internal constructor(
     private val pendingReplies = mutableSetOf<Pair<String, String>>()
     internal var modelProfiles: () -> List<ProviderRecord> = { emptyList() }
 
+    /** 子代理名册、子代理自己的对话展开与历史分页；只消费既有 subagent.* 事件和 subagent-stop / subagent-history。 */
+    internal val subagents = SubagentManager()
+
     /** 一个会话已加载的原始事件窗口与翻页游标；只在同一协程作用域内修改，列表读写加锁兼容多线程调度器。 */
     private class ThreadHistory(
         val key: String,
@@ -427,6 +430,7 @@ class AgentChatController internal constructor(
         preparedManager.clearActive()
         _threadCapabilities.value = emptyMap()
         _runningThreads.value = emptySet()
+        subagents.clearAll()
         autoOpenJobs.values.forEach { it.cancel() }
         autoOpenJobs.clear()
         _snapshotReady.value = false
@@ -466,6 +470,7 @@ class AgentChatController internal constructor(
                 // 兜底过滤旧版 Claude 后端那条过时的“跳过权限不会带到新会话”提示（只精确匹配原文）。
                 val events = push.events.filterNot { ApprovalPreference.isLegacyBypassNoticeEvent(it) }
                 transcript.apply(events)
+                subagents.applyEvents(threadId, events)
                 // 实时事件始终追加到已加载窗口尾部；之后若前置更早一页，会按完整窗口重新折叠。
                 histories[threadId]?.takeIf { it.key == push.key }?.let { history ->
                     synchronized(history) { history.events.addAll(events) }
@@ -502,6 +507,7 @@ class AgentChatController internal constructor(
                 setThreadRunning(threadId, false)
                 val transcript = transcripts.getOrPut(threadId) { AgentTranscript() }
                 transcript.applyEvent(JSONObject().put("type", "notice").put("level", "info").put("text", closedText(push.reason)))
+                subagents.onClosed(threadId)
                 updateThread(threadId, transcript)
                 if (_activeThreadId.value == threadId) _activeThreadId.value = null
             }
@@ -534,6 +540,7 @@ class AgentChatController internal constructor(
                     val transcript = transcripts.getOrPut(threadId) { AgentTranscript() }
                     val events = attachment.events.filterNot { ApprovalPreference.isLegacyBypassNoticeEvent(it) }
                     transcript.reset(events)
+                    subagents.reset(threadId, events)
                     resetHistory(threadId, key, events, attachment.hasMore, attachment.nextCursor)
                     runtimes[threadId]?.let {
                         it.capabilities = attachment.capabilities
@@ -657,6 +664,7 @@ class AgentChatController internal constructor(
                     history.events.toList()
                 }
                 transcript.reset(window)
+                subagents.reset(threadId, window)
                 publishHistoryState(threadId, history)
                 updateThread(threadId, transcript)
             }.onFailure { error ->
@@ -753,6 +761,7 @@ class AgentChatController internal constructor(
                 keyToThread.remove(key)
                 // 预备会话已释放：丢弃旧 transcript 与事件窗口，重新准备后由 register/updateThread 重建。
                 transcripts.remove(session.threadId)
+                subagents.clearThread(session.threadId)
                 clearHistory(session.threadId)
                 _threadCapabilities.update { it - session.threadId }
             }
@@ -769,6 +778,7 @@ class AgentChatController internal constructor(
         runtimes.remove(threadId)?.takeIf { it.prepared }?.let { keyToThread.remove(it.key) }
         // 草稿失效/被替换（删除草稿线程）时清掉旧事件窗口与窗口 id；不触碰正式会话（本方法只用于草稿）。
         transcripts.remove(threadId)
+        subagents.clearThread(threadId)
         clearHistory(threadId)
     }
 
@@ -1010,11 +1020,35 @@ class AgentChatController internal constructor(
     // 只在内存保留最近一次未确认的图片，避免重试时悄悄变成纯文本。
     private var retryImages: Pair<String, List<AgentInputImage>>? = null
 
+    /** 只给当前运行中的会话追加，独立于首条消息的乐观回显和防重逻辑。 */
+    internal fun appendInstruction(threadId: String, text: String, done: (String?) -> Unit) {
+        val runtime = runtimes[threadId]
+        val opened = channelOrNull()
+        val thread = threads.thread(threadId)
+        if (runtime == null || opened == null || thread == null || threadId !in runningThreads.value) {
+            done("会话已结束或未连接，指令未发送")
+            return
+        }
+        val prompt = if (isNativeCommandText(text, thread.backend)) "" else featureSettings.promptInjection.value.effectivePerTurn
+        val input = applyPerTurnInjection(text, prompt)
+        scope.launch {
+            val error = try {
+                val receipt = opened.submit(runtime.key, input, UUID.randomUUID().toString(), placement = "steer")
+                if (receipt.accepted) null else receipt.reason ?: "后端未受理追加指令"
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                "未收到主机确认，请检查会话后再试"
+            }
+            done(error)
+        }
+    }
+
     fun send(threadId: String, rawText: String, images: List<AgentInputImage> = emptyList(), replaceMessageId: String? = null): Boolean {
         if (rawText.isBlank() && images.isEmpty()) return false
         val thread = threads.thread(threadId) ?: return false
         if (thread.backend == AgentBackend.NONE) {
-            _notice.value = "先到 设置 → 模型与 Agent 选择并下载一个 Agent"
+            _notice.value = "先到设置 → Agent 选择并下载一个后端"
             return false
         }
         if (threadId in _preparingThreads.value || modelSwitch.isSwitching(threadId)) return false
@@ -1212,6 +1246,7 @@ class AgentChatController internal constructor(
         val transcript = transcripts.getOrPut(thread.id) { AgentTranscript() }
         val events = attachment.events.filterNot { ApprovalPreference.isLegacyBypassNoticeEvent(it) }
         transcript.reset(events)
+        subagents.reset(thread.id, events)
         resetHistory(thread.id, key, events, attachment.hasMore, attachment.nextCursor)
         setThreadRunning(thread.id, attachment.session.turn != null || transcript.running)
         publishCapabilities(thread.id, attachment.capabilities)
@@ -1358,6 +1393,7 @@ class AgentChatController internal constructor(
                 runtimes.remove(threadId, runtime)
                 keyToThread.remove(runtime.key)
                 transcripts.remove(threadId)
+                subagents.clearThread(threadId)
                 clearHistory(threadId)
                 // 同一线程 ID 原地切到回退后的会话；清空本地消息，让后端回放成为历史唯一来源，避免 ID 不同导致重复。
                 threads.updateThread(threadId, persistNow = true) {
@@ -1376,6 +1412,7 @@ class AgentChatController internal constructor(
                     // 回退已发生但重连/发送失败：恢复原线程指向与消息快照，编辑草稿仍可重试。
                     runtimes.remove(threadId)?.let { old -> keyToThread.remove(old.key) }
                     transcripts.remove(threadId)
+                    subagents.clearThread(threadId)
                     clearHistory(threadId)
                     threads.updateThread(threadId, persistNow = true) {
                         it.copy(
@@ -1484,6 +1521,96 @@ class AgentChatController internal constructor(
     fun approveGate(threadId: String, gateId: String) = respondPermission(threadId, gateId, "allow-once")
     fun denyGate(threadId: String, gateId: String) = respondPermission(threadId, gateId, "reject")
 
+    // ── 子代理管理（仅使用既有 subagent-stop / subagent-history 协议） ───────────────
+
+    /** 切换当前查看的子代理；null 返回主代理对话。实时记录为空时顺带读最新一页历史。 */
+    fun selectSubagent(threadId: String, agentId: String?) {
+        subagents.select(threadId, agentId)
+        if (agentId == null) return
+        if (!subagents.needsInitialHistory(threadId, agentId)) return
+        if (sessionCaps(threadId)?.subagentHistory != true) return
+        loadSubagentHistory(threadId, agentId, older = false)
+    }
+
+    /** 停止单个子代理；结果以后端事件为准，不本地伪造完成。 */
+    fun stopSubagent(threadId: String, agentId: String) {
+        val caps = sessionCaps(threadId)
+        if (caps == null) { subagents.setNotice(threadId, "会话尚未就绪，无法停止子代理"); return }
+        if (!caps.subagents) { subagents.setNotice(threadId, "当前 Agent 不支持停止子代理"); return }
+        val runtime = runtimes[threadId]
+        val opened = channelOrNull()
+        if (runtime == null || opened == null) { subagents.setNotice(threadId, "会话未连接，无法停止子代理"); return }
+        if (!subagents.beginStop(threadId, agentId)) return
+        scope.launch {
+            runCatching { opened.subagentStop(runtime.key, agentId) }
+                .onSuccess { stopped -> subagents.finishStop(threadId, agentId, stopped) }
+                .onFailure { error ->
+                    if (error is CancellationException) throw error
+                    subagents.finishStop(threadId, agentId, null, error.message ?: "未知错误")
+                }
+        }
+    }
+
+    /** 一键停止当前对话里仍在运行的全部子代理，逐个调用既有 subagent-stop。 */
+    fun stopAllSubagents(threadId: String) {
+        val running = subagents.runningAgentIds(threadId)
+        if (running.isEmpty()) { subagents.setNotice(threadId, "没有运行中的子代理"); return }
+        val caps = sessionCaps(threadId)
+        if (caps == null) { subagents.setNotice(threadId, "会话尚未就绪，无法停止子代理"); return }
+        if (!caps.subagents) { subagents.setNotice(threadId, "当前 Agent 不支持停止子代理"); return }
+        val runtime = runtimes[threadId]
+        val opened = channelOrNull()
+        if (runtime == null || opened == null) { subagents.setNotice(threadId, "会话未连接，无法停止子代理"); return }
+        val pending = running.filter { subagents.beginStop(threadId, it) }
+        if (pending.isEmpty()) return
+        scope.launch {
+            var stopped = 0
+            var refused = 0
+            var failed = 0
+            for (agentId in pending) {
+                runCatching { opened.subagentStop(runtime.key, agentId) }
+                    .onSuccess { ok ->
+                        if (ok) stopped++ else refused++
+                        subagents.finishStop(threadId, agentId, ok)
+                    }
+                    .onFailure { error ->
+                        if (error is CancellationException) throw error
+                        failed++
+                        subagents.finishStop(threadId, agentId, null, error.message ?: "未知错误")
+                    }
+            }
+            subagents.setNotice(threadId, stopAllNotice(stopped, refused, failed))
+        }
+    }
+
+    /** 读取一页子代理自己的对话记录；older=true 时向前翻页。只更新子代理视图，不混入主对话。 */
+    fun loadSubagentHistory(threadId: String, agentId: String, older: Boolean = false) {
+        val caps = sessionCaps(threadId) ?: return
+        if (!caps.subagentHistory) { subagents.setNotice(threadId, "当前 Agent 不支持读取子代理历史"); return }
+        val runtime = runtimes[threadId]
+        val opened = channelOrNull()
+        if (runtime == null || opened == null) { subagents.setNotice(threadId, "会话未连接，无法读取子代理历史"); return }
+        val request = subagents.beginHistory(threadId, agentId, older) ?: return
+        scope.launch {
+            runCatching { opened.subagentHistory(runtime.key, agentId, request.window) }
+                .onSuccess { page -> subagents.applyHistory(threadId, agentId, request, page) }
+                .onFailure { error ->
+                    if (error is CancellationException) throw error
+                    subagents.failHistory(threadId, agentId, request, error.message ?: "未知错误")
+                }
+        }
+    }
+
+    fun dismissSubagentNotice(threadId: String) = subagents.clearNotice(threadId)
+
+    private fun stopAllNotice(stopped: Int, refused: Int, failed: Int): String {
+        val parts = ArrayList<String>()
+        if (stopped > 0) parts += "已请求停止 $stopped 个子代理"
+        if (refused > 0) parts += "$refused 个后端不认得（可能已结束）"
+        if (failed > 0) parts += "$failed 个停止失败"
+        return parts.joinToString("；").ifBlank { "已发送停止请求" }
+    }
+
     private fun respondPermission(threadId: String, requestId: String, decision: String) {
         submitReply(threadId, requestId, true) { opened, key ->
             val outcome = opened.permission(key, requestId, decision)
@@ -1509,6 +1636,7 @@ class AgentChatController internal constructor(
                 val settled = submit(opened, runtime.key)
                 if (channel === opened && runtimes[threadId] === runtime && transcripts[threadId] === transcript) {
                     transcript.applyEvent(settled)
+                    subagents.applyEvents(threadId, listOf(settled))
                     updateThread(threadId, transcript)
                 }
             } catch (e: Exception) {
@@ -1549,6 +1677,7 @@ class AgentChatController internal constructor(
         autoOpenJobs.remove(threadId)?.cancel()
         val runtime = runtimes.remove(threadId)
         val transcript = transcripts.remove(threadId)
+        subagents.clearThread(threadId)
         clearHistory(threadId)
         runtime?.let { keyToThread.remove(it.key) }
         _threadCapabilities.update { it - threadId }

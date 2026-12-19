@@ -288,6 +288,13 @@ export function createAgentCommands(hub, {
       }
       return hub.setBackendPath(backend, message.path ?? null, { locale: message.lang });
     },
+    async 'subagent-settings'(message) {
+      const settings = message.settings;
+      if (settings !== undefined && (!settings || typeof settings !== 'object' || Array.isArray(settings))) {
+        throw bad('settings must be an object');
+      }
+      return hub.subagentSettings(settings);
+    },
     settings(message) {
       const { idleMinutes, maxLive, scanWsl } = message;
       if (idleMinutes !== undefined && ![0, 5, 10, 30, 60].includes(idleMinutes)) throw bad('idleMinutes must be 0, 5, 10, 30 or 60');

@@ -239,7 +239,6 @@ private fun DeskOneReady(graph: AppGraph, lightTheme: Boolean, mode: DeskLayoutM
                 }
             }
             if (shell.reviewOpen) com.deskone.ui.git.ChangeReviewDialog(graph)
-            if (shell.tasksOpen) AgentTaskBoard(graph)
             if (shell.filesOpen) FileChooser(graph, { graph.shell.setFiles(false) })
             if (shell.commandsOpen) CommandPalette(graph)
             if (shell.settingsOpen) {

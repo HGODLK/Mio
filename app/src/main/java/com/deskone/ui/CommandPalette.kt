@@ -63,7 +63,7 @@ private fun commandEntries(graph: AppGraph, query: String): List<Entry> {
             graph.agent.sessionAction(current.id, fork = false, graph.shell::showToast)
         },
     )
-    val active by graph.agent.runningThreads.collectAsState()
+    val active = com.deskone.ui.sidebar.activeTaskThreads(graph)
     return DesktopCommand.entries.drop(1).filter { it != DesktopCommand.TASKS || active.isNotEmpty() }.filter {
         it.title.contains(query.trim(), true) || it.shortcut.contains(query.trim(), true)
     }.map { Entry(it.title, it.shortcut) { it.run(graph) } } + sessionEntries.filter { it.title.contains(query.trim(), true) } + hits.map { hit ->

@@ -8,6 +8,7 @@ import com.deskone.core.model.GateStatus
 import com.deskone.core.model.MessageRole
 import com.deskone.core.model.SendState
 import com.deskone.core.model.TaskPhase
+import com.deskone.state.ThreadSubagentState
 
 /** 后台提醒的触发原因：任务完成 / 失败 / 等待授权 / 等待回答。 */
 enum class BackgroundSignalKind { COMPLETED, FAILED, APPROVAL, QUESTION }
@@ -39,6 +40,7 @@ class BackgroundTaskTracker {
         threads: List<ChatThread>,
         runningNow: Set<String>,
         foreground: Boolean,
+        children: Map<String, ThreadSubagentState> = emptyMap(),
     ): List<BackgroundTaskSignal> {
         if (foreground) {
             running = runningNow
@@ -50,6 +52,14 @@ class BackgroundTaskTracker {
         val pendingGates = ArrayList<PendingGate>()
         for (thread in threads) {
             if (thread.archived) continue
+            for (child in children[thread.id]?.items.orEmpty()) {
+                for (gate in child.pendingApprovals) {
+                    pendingGates += PendingGate(thread.id, BackgroundSignalKind.APPROVAL, "approval:${thread.id}:${gate.id}")
+                }
+                for (question in child.pendingQuestions) {
+                    pendingGates += PendingGate(thread.id, BackgroundSignalKind.QUESTION, "question:${thread.id}:${question.eventId}")
+                }
+            }
             for (message in thread.messages) {
                 val gate = message.safetyGate
                 if (gate != null && gate.status == GateStatus.PENDING) {

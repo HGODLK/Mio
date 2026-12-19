@@ -236,6 +236,10 @@ data class AgentSessionCapabilities(
     val context: Boolean = false,
     val rename: Boolean = false,
     val queues: Boolean = false,
+    /** 后端可停止子代理（subagent-stop）。 */
+    val subagents: Boolean = false,
+    /** 后端可按页读取子代理自己的对话记录（subagent-history）。 */
+    val subagentHistory: Boolean = false,
     /** 主机按当前会话/模型声明的图片限制；null 表示该后端或模型不收图片。 */
     val images: AgentImageCapabilities? = null,
     val browserKey: String? = null,
@@ -266,6 +270,8 @@ data class AgentSessionCapabilities(
                 context = json.optBoolean("context", false),
                 rename = json.optBoolean("rename", false),
                 queues = json.optBoolean("queues", false),
+                subagents = json.optBoolean("subagents", false),
+                subagentHistory = json.optBoolean("subagentHistory", false),
                 images = json.obj("images")?.let(AgentImageCapabilities::fromJson),
             )
         }

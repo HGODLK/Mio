@@ -13,6 +13,22 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BackgroundTaskTrackerTest {
+    @Test fun childGatesNotifyParentOnce() {
+        val tracker = BackgroundTaskTracker()
+        val threads = listOf(thread("p"))
+        val child = com.deskone.state.SubagentItem(
+            "agent", "lane",
+            pendingApprovals = listOf(SafetyGateState("g", "c", "write", "", "", null)),
+            pendingQuestions = listOf(QuestionGateState("q", "session", "继续吗")),
+        )
+        val children = mapOf("p" to com.deskone.state.ThreadSubagentState(listOf(child)))
+        tracker.update(threads, setOf("p"), true)
+        val signals = tracker.update(threads, setOf("p"), false, children)
+        assertEquals(listOf(BackgroundSignalKind.APPROVAL, BackgroundSignalKind.QUESTION), signals.map { it.kind })
+        assertTrue(signals.all { it.threadId == "p" })
+        assertTrue(tracker.update(threads, setOf("p"), false, children).isEmpty())
+    }
+
     private fun user(id: String = "u1", state: SendState = SendState.SENT) =
         ChatMessage(id, MessageRole.USER, content = "问题", sendState = state)
 
