@@ -44,11 +44,14 @@ import androidx.compose.ui.unit.sp
 import com.deskone.AppGraph
 import com.deskone.core.model.ApprovalBlock
 import com.deskone.core.model.ChatMessage
+import com.deskone.core.model.ErrorAction
 import com.deskone.core.model.ErrorBlock
 import com.deskone.core.model.MessageContentBlock
+import com.deskone.core.model.MessageRole
 import com.deskone.core.model.QuestionBlock
 import com.deskone.core.model.SendState
 import com.deskone.motion.deskTween
+import com.deskone.state.SettingsSection
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.theme.MonoFamily
@@ -88,6 +91,23 @@ internal class ChatItemActions(
     fun rejectQuestion(eventId: String) { graph.agent.rejectQuestion(threadId, eventId) }
     fun retrySend(messageId: String) { graph.agent.retrySend(threadId, messageId) }
     fun startEdit(messageId: String) { graph.agent.startEdit(threadId, messageId, graph.shell::showToast) }
+
+    fun quickRetry(messageId: String) {
+        val messages = graph.threads.thread(threadId)?.messages ?: return
+        val latest = messages.indexOfLast { it.role == MessageRole.USER }
+        val user = messages.getOrNull(latest)
+        if (user == null || messages.indexOfLast { it.id == messageId } < latest ||
+            user.sendState !in setOf(SendState.FAILED, SendState.UNKNOWN)
+        ) {
+            graph.shell.showToast("当前没有可重试的消息")
+            return
+        }
+        if (!graph.agent.retrySend(threadId, user.id)) graph.shell.showToast("当前无法重试，请稍候")
+    }
+
+    fun openModelSettings() { graph.shell.openSettings(SettingsSection.MODELS) }
+    fun restartRuntime() { graph.restartIdleHost() }
+    fun openRuntimeLogs() { graph.shell.openRuntimeLogs() }
     fun branch(messageId: String) { graph.agent.branchFromMessage(threadId, messageId, graph.shell::showToast) }
 
     fun continueGeneration() {
@@ -179,7 +199,7 @@ internal fun ChatItemView(
                 }
             }
             is ChatStageCardItem -> StageEntrance(actions.threadId, item.messageId, item.block.id) {
-                StageCardView(actions = actions, block = item.block)
+                StageCardView(actions, item.block, item.messageId)
             }
             is ChatInterruptedItem -> InterruptedRow(actions = actions)
             is ChatDeliveryItem -> FileDeliverySection(
@@ -244,7 +264,7 @@ private fun HistoryHeaderRow(ui: HistoryBarUi, onLoadOlder: () -> Unit) {
 
 /** 审批、提问、错误卡：沿用原有视觉与交互；与过程折叠无关，独立成 item 常显。 */
 @Composable
-private fun StageCardView(actions: ChatItemActions, block: MessageContentBlock) {
+private fun StageCardView(actions: ChatItemActions, block: MessageContentBlock, messageId: String) {
     when (block) {
         is ApprovalBlock -> SafetyGateCard(
             gate = block.gate,
@@ -256,14 +276,17 @@ private fun StageCardView(actions: ChatItemActions, block: MessageContentBlock) 
             onAnswer = { selected, custom -> actions.answerQuestion(block.gate.eventId, selected, custom) },
             onReject = { actions.rejectQuestion(block.gate.eventId) },
         )
-        is ErrorBlock -> ErrorBlockCard(block)
+        is ErrorBlock -> ErrorBlockCard(block, actions, messageId)
         else -> Unit
     }
 }
 
-/** 错误说明卡：保留友好标题、详情与可展开的原始错误，视觉与前版一致（顶部间距由 item.topGap 提供）。 */
+/**
+ * 错误说明卡：保留友好标题、详情与可展开的原始错误，并按分类给出处理入口
+ * （网络→快速重试，模型→打开模型设置，运行时→重启运行时/查看日志；顶部间距由 item.topGap 提供）。
+ */
 @Composable
-private fun ErrorBlockCard(block: ErrorBlock) {
+private fun ErrorBlockCard(block: ErrorBlock, actions: ChatItemActions, messageId: String) {
     val palette = LocalDeskPalette.current
     val friendly = remember(block.message) { ErrorMessages.explain(block.message) }
     var rawErrorExpanded by remember(block.id) { mutableStateOf(false) }
@@ -273,13 +296,23 @@ private fun ErrorBlockCard(block: ErrorBlock) {
     ) {
         Text(friendly.title, color = palette.danger, fontSize = DeskType.body, fontWeight = FontWeight.SemiBold)
         if (friendly.detail.isNotBlank()) Text(friendly.detail, color = palette.textSecondary, fontSize = DeskType.detail, lineHeight = 20.sp)
-        if (block.message.isNotBlank() && block.message != friendly.detail) {
-            if (rawErrorExpanded) {
-                SelectionContainer {
-                    Text(block.message, color = palette.textMuted, fontSize = DeskType.caption, lineHeight = 18.sp, fontFamily = MonoFamily)
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            friendly.actions.forEach { action ->
+                when (action) {
+                    ErrorAction.QUICK_RETRY -> MessageTextAction("快速重试", accent = true) { actions.quickRetry(messageId) }
+                    ErrorAction.OPEN_MODEL_SETTINGS -> MessageTextAction("打开模型设置", accent = true) { actions.openModelSettings() }
+                    ErrorAction.RESTART_RUNTIME -> MessageTextAction("重启运行时", accent = true) { actions.restartRuntime() }
+                    ErrorAction.OPEN_RUNTIME_LOGS -> MessageTextAction("查看日志", accent = true) { actions.openRuntimeLogs() }
                 }
             }
-            MessageTextAction(if (rawErrorExpanded) "收起原始错误" else "查看原始错误") { rawErrorExpanded = !rawErrorExpanded }
+            if (block.message.isNotBlank() && block.message != friendly.detail) {
+                MessageTextAction(if (rawErrorExpanded) "收起原始错误" else "查看原始错误") { rawErrorExpanded = !rawErrorExpanded }
+            }
+        }
+        if (rawErrorExpanded && block.message.isNotBlank() && block.message != friendly.detail) {
+            SelectionContainer {
+                Text(block.message, color = palette.textMuted, fontSize = DeskType.caption, lineHeight = 18.sp, fontFamily = MonoFamily)
+            }
         }
     }
 }
@@ -388,14 +421,36 @@ private fun UserMessageRow(
             SendState.SENDING, SendState.ACCEPTED -> Unit
             SendState.FAILED, SendState.UNKNOWN -> {
                 val color = if (message.sendState == SendState.FAILED) palette.danger else palette.approval
-                message.error?.takeIf { it.isNotBlank() }?.let { error ->
+                // 失败用分类后的可读标题与处理入口；结果未知保留原文，继续强调不会自动重发。
+                val failedGuidance = remember(message.error) {
+                    val error = message.error
+                    if (message.sendState == SendState.FAILED && !error.isNullOrBlank()) ErrorMessages.explain(error) else null
+                }
+                val errorText = failedGuidance
+                    ?.let { friendly -> listOf(friendly.title, friendly.detail).filter { it.isNotBlank() }.joinToString("\n") }
+                    ?: message.error
+                errorText?.takeIf { it.isNotBlank() }?.let { error ->
                     Text(
                         text = error, color = color, fontSize = DeskType.caption, lineHeight = 18.sp,
                         textAlign = TextAlign.End, modifier = Modifier.widthIn(max = 560.dp),
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    MessageTextAction("重试", accent = true) { graph.agent.retrySend(threadId, message.id) }
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    failedGuidance?.actions?.filter { it != ErrorAction.QUICK_RETRY }?.forEach { action ->
+                        when (action) {
+                            ErrorAction.OPEN_MODEL_SETTINGS ->
+                                MessageTextAction("打开模型设置", accent = true) { graph.shell.openSettings(SettingsSection.MODELS) }
+                            ErrorAction.RESTART_RUNTIME ->
+                                MessageTextAction("重启运行时", accent = true) { graph.restartIdleHost() }
+                            ErrorAction.OPEN_RUNTIME_LOGS ->
+                                MessageTextAction("查看日志", accent = true) { graph.shell.openRuntimeLogs() }
+                            ErrorAction.QUICK_RETRY -> Unit
+                        }
+                    }
+                    // 运行时问题用“重启运行时”代替普通重试；其他分类保留一键快速重试。
+                    if (failedGuidance?.actions?.contains(ErrorAction.RESTART_RUNTIME) != true) {
+                        MessageTextAction("快速重试", accent = true) { graph.agent.retrySend(threadId, message.id) }
+                    }
                     MessageTextAction("编辑后重发", accent = true, onClick = onEdit)
                 }
             }
@@ -432,4 +487,9 @@ internal fun MessageTextAction(text: String, accent: Boolean = false, onClick: (
         fontWeight = if (accent) FontWeight.Medium else FontWeight.Normal,
         modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClick = onClick).padding(horizontal = 5.dp, vertical = 4.dp),
     )
+}
+
+private fun AppGraph.restartIdleHost() {
+    if (agent.runningThreads.value.isEmpty()) engine.restart()
+    else shell.showToast("仍有任务运行，结束后可重启")
 }
