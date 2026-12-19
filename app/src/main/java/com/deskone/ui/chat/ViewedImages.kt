@@ -1,6 +1,5 @@
 package com.deskone.ui.chat
 
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
@@ -14,19 +13,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.deskone.AppGraph
 import com.deskone.core.model.ToolCallState
 import com.deskone.core.model.ToolCallStatus
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
-import com.deskone.ui.components.DeskIconButton
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 internal fun ToolCallState.isViewedImage() = status == ToolCallStatus.SUCCESS &&
@@ -79,11 +72,8 @@ private fun Gallery(graph: AppGraph, threadId: String, images: List<ViewedImage>
         }
     }
     selected?.let { image ->
-        Dialog({ selected = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            Box(Modifier.fillMaxSize(0.92f).clip(RoundedCornerShape(18.dp)).background(palette.container)) {
-                Preview(graph, threadId, image, true, Modifier.fillMaxSize().padding(16.dp))
-                DeskIconButton(Icons.Rounded.Close, "关闭", { selected = null }, Modifier.align(Alignment.TopEnd))
-            }
+        ImageLightbox(onDismiss = { selected = null }) {
+            Preview(graph, threadId, image, true, Modifier.fillMaxSize().padding(16.dp))
         }
     }
 }
@@ -95,16 +85,7 @@ private fun Preview(graph: AppGraph, threadId: String, image: ViewedImage, large
     val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, threadId, image, large) {
         val data = image.id?.let { graph.agent.viewedImage(threadId, it) }
             ?: image.path?.takeIf { it.isNotBlank() }?.let { graph.workspace.readBytes(it) }
-        value = if (data == null) null else withContext(Dispatchers.Default) {
-            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(data, 0, data.size, opts)
-            val max = if (large) 2560 else 480
-            while (maxOf(opts.outWidth, opts.outHeight) / opts.inSampleSize.coerceAtLeast(1) > max) {
-                opts.inSampleSize = opts.inSampleSize.coerceAtLeast(1) * 2
-            }
-            opts.inJustDecodeBounds = false
-            BitmapFactory.decodeByteArray(data, 0, data.size, opts)?.asImageBitmap()
-        }
+        value = decodeImageBitmap(data, if (large) 2560 else 480)
         loading = false
     }
     Box(modifier, contentAlignment = Alignment.Center) {

@@ -59,6 +59,7 @@ import com.deskone.core.model.AgentBackend
 import com.deskone.core.model.DeskLayoutMode
 import com.deskone.core.model.MessageRole
 import com.deskone.core.model.SendState
+import com.deskone.data.workspace.OfficeFileTypes
 import com.deskone.state.WorkbenchTab
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.ui.components.AnchoredPopup
@@ -299,14 +300,12 @@ fun ChatPane(
     }
 }
 
-/** 消息里的工作区路径按文件类型进入对应工作台，避免 Office 文件只在代码区报二进制。 */
+/**
+ * 消息里的工作区路径按文件类型进入对应工作台：文档 / 图片 / 音频 / 视频等由 [OfficeFileTypes.isListed] 收录的类型
+ * 统一进 Office 预览（避免音频、视频等落到代码编辑器），其余源码与普通文本仍走代码区。
+ */
 internal fun openWorkspaceFile(graph: AppGraph, path: String) {
-    val ext = path.substringAfterLast('.', "").lowercase()
-    val office = ext in setOf(
-        "md", "markdown", "txt", "csv", "tsv", "xlsx", "xls", "docx", "doc", "pptx", "ppt", "pdf",
-        "png", "jpg", "jpeg", "webp", "gif", "bmp",
-    )
-    if (office) {
+    if (OfficeFileTypes.isListed(path)) {
         graph.shell.selectTab(WorkbenchTab.OFFICE)
         graph.office.openPath(path)
     } else {

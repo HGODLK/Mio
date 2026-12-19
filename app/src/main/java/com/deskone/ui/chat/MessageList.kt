@@ -1,43 +1,36 @@
 package com.deskone.ui.chat
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -48,13 +41,9 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.deskone.AppGraph
 import com.deskone.core.model.ApprovalBlock
 import com.deskone.core.model.ChatMessage
@@ -62,23 +51,28 @@ import com.deskone.core.model.ChatThread
 import com.deskone.core.model.ErrorBlock
 import com.deskone.core.model.MessageContentBlock
 import com.deskone.core.model.MessageRole
-import com.deskone.core.model.ModelLabels
 import com.deskone.core.model.QuestionBlock
 import com.deskone.core.model.ReasoningBlock
 import com.deskone.core.model.SendState
 import com.deskone.core.model.TextBlock
 import com.deskone.core.model.ToolCallBlock
-import com.deskone.core.model.ToolCallStatus
-import com.deskone.core.model.legacyMessageBlocks
 import com.deskone.motion.deskTween
+import com.deskone.state.visibleMessagesForWindow
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
-import com.deskone.theme.MonoFamily
-import com.deskone.ui.components.MarkdownText
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 private const val BOTTOM_SCROLL_OFFSET = 100_000
+
+/** 一次加载更早历史的滚动锚点请求：记录发起时的首可见消息锚点与列表形态，加载成功后据此恢复不跳。 */
+private data class PendingAnchorRequest(
+    val anchor: ChatScrollAnchor?,
+    val itemCount: Int,
+    val firstKey: String?,
+    val lastKey: String?,
+)
 
 @Composable
 fun ChatMessageList(
@@ -92,30 +86,91 @@ fun ChatMessageList(
     onEditUser: (String) -> Unit,
 ) {
     val palette = LocalDeskPalette.current
-    val messages = thread.messages
-    val animationMemoryReady = remember(thread.id) { ChatAnimationMemory.prime(thread.id, messages.map { it.id }) }
-    if (!animationMemoryReady) return
-    val shell by graph.shell.state.collectAsState()
-    val target = shell.messageTarget?.takeIf { it.threadId == thread.id }
-    val initialHit = remember(thread.id) {
-        target?.let { hit -> messages.indexOfFirst { it.id == hit.messageId }.takeIf { it >= 0 } }
+    val threadId = thread.id
+
+    // 主机已加载窗口：有条目时只渲染窗口内消息 + 本地未确认/失败/未知乐观用户消息 + 本地 agent-error；
+    // 没有条目（旧/离线/未连接线程）照常显示本地全部。
+    val windowIdsByThread by graph.agent.windowMessageIds.collectAsState()
+    val windowIds = windowIdsByThread[threadId]
+    val messages = remember(thread.messages, windowIds) { visibleMessagesForWindow(thread.messages, windowIds) }
+    val historyStates by graph.agent.historyStates.collectAsState()
+    val historyState = historyStates[threadId]
+    val historyBar = historyBarUi(historyState)
+    // 浏览器截图：进程内 store 按 threadId 存；再按 capture.threadId 过滤并按 id 去重，挂到当前（最后一个）助手消息末尾。
+    val capturesByThread by graph.browserCaptures.captures.collectAsState()
+    val captures = remember(capturesByThread, threadId) { browserCapturesForThread(capturesByThread[threadId], threadId) }
+    val project = graph.threads.project(thread.projectId)
+    // 交付候选判定按消息实例缓存：流式期间已完成的历史消息实例不变，直接命中缓存 O(1) 返回；
+    // 只有新完成 / 新出现的助手消息才跑一次路径扫描，避免每个流式增量都对窗口内全部历史正文重跑正则。
+    val deliveryCache = remember(project?.id, threadId) { java.util.IdentityHashMap<ChatMessage, Boolean>() }
+    val deliveryLookup: (ChatMessage) -> Boolean = { message ->
+        deliveryCache.getOrPut(message) { DeliveryFiles.candidates(message, project).isNotEmpty() }
     }
-    val saved = remember(thread.id) { ChatScrollMemory.get(thread.id) }
-    val listState = remember(thread.id) {
+
+    // 逐阶段折叠记忆：订阅 revision，手动展开/收起或登记“运行中曾展开”后重建 item 列表。
+    // 状态本身是普通并发 Map（不依赖 Compose 运行时，便于纯 JVM 单测），按 线程 + 消息 + 稳定阶段 id 隔离。
+    val foldRevision by ChatStageFoldMemory.revision.collectAsState()
+    val lastThreadMessageId = thread.messages.lastOrNull()?.id
+    val built = remember(threadId, messages, lastThreadMessageId, project, captures, historyBar, foldRevision) {
+        buildChatListItems(
+            messages = messages,
+            lastThreadMessageId = lastThreadMessageId,
+            project = project,
+            captures = captures,
+            historyBar = historyBar,
+            overrideOf = { messageId, stageId -> ChatStageFoldMemory.override(threadId, messageId, stageId) },
+            everLiveOf = { messageId, stageId -> ChatStageFoldMemory.everLive(threadId, messageId, stageId) },
+            deliveryLookup = deliveryLookup,
+        )
+    }
+    val listItems = built.items
+    // 消息 id → 首个 item 下标：target 定位、首屏命中都必须走这张映射，不能拿消息下标当 item 下标。
+    val firstIndexByMessage = remember(listItems) { chatMessageFirstItemIndices(listItems) }
+    // 运行中自动展开过的阶段登记到记忆：完成瞬间、item 被回收、切换会话回来都保持展开，不闪不跳。
+    SideEffect {
+        built.liveStages.forEach { ref -> ChatStageFoldMemory.markLive(threadId, ref.messageId, ref.stageId) }
+    }
+
+    // 入场记忆：线程首次组合时把本地已有消息与助手单元登记为“已见”，切回旧会话 / 展开旧折叠不重播历史入场；
+    // 之后新出现的消息、流式追加的新阶段 / 新块仍会正常入场一次。
+    val animationMemoryReady = remember(threadId) {
+        ChatAnimationMemory.prime(threadId, thread.messages.map { it.id })
+        thread.messages.forEach { message ->
+            if (message.role == MessageRole.ASSISTANT) {
+                ChatAnimationMemory.primeUnits(threadId, message.id, assistantPrimingKeys(message))
+            }
+        }
+        true
+    }
+    if (!animationMemoryReady) return
+
+    val shell by graph.shell.state.collectAsState()
+    val target = shell.messageTarget?.takeIf { it.threadId == threadId }
+    val saved = remember(threadId) { ChatScrollMemory.get(threadId) }
+    val initialHit = remember(threadId) { target?.let { hit -> firstIndexByMessage[hit.messageId] } }
+    val listState = remember(threadId) {
         if (initialHit != null) LazyListState(initialHit, 0)
-        else LazyListState(saved?.index ?: 0, saved?.offset ?: 0)
+        else LazyListState(
+            resolveScrollRestoreIndex(saved?.key, saved?.index ?: 0, listItems),
+            (saved?.offset ?: 0).coerceAtLeast(0),
+        )
     }
     val scope = rememberCoroutineScope()
-    var follow by remember(thread.id) { mutableStateOf(initialHit == null && (saved?.follow ?: true)) }
-    val latestMessages by rememberUpdatedState(messages)
-    val autoScrolling = remember(thread.id) { mutableStateOf(false) }
-    val followJob = remember(thread.id) { arrayOfNulls<Job>(1) }
+    var follow by remember(threadId) { mutableStateOf(initialHit == null && (saved?.follow ?: true)) }
+    val latestItems by rememberUpdatedState(listItems)
+    val autoScrolling = remember(threadId) { mutableStateOf(false) }
+    val followJob = remember(threadId) { arrayOfNulls<Job>(1) }
+    // 一次“加载更早”的锚点请求：记录发起时的首可见消息锚点与列表形态，加载成功后据此恢复不跳。
+    var pendingAnchor by remember(threadId) { mutableStateOf<PendingAnchorRequest?>(null) }
+    // 首次进入线程时先不武装自动加载：等初始定位（默认追底/恢复位置）落定后，只有离开顶部再回到顶部才自动翻页，
+    // 避免打开会话的瞬间就被顶部触发加载。
+    val autoLoadArmed = remember(threadId) { mutableStateOf(false) }
     fun cancelScroll() {
         followJob[0]?.cancel()
         followJob[0] = null
     }
     fun scrollToBottom(animated: Boolean) {
-        val lastIndex = latestMessages.lastIndex
+        val lastIndex = latestItems.lastIndex
         if (lastIndex < 0) return
         cancelScroll()
         followJob[0] = scope.launch {
@@ -128,46 +183,119 @@ fun ChatMessageList(
             }
         }
     }
-    DisposableEffect(thread.id, listState) {
+    DisposableEffect(threadId, listState) {
         onDispose {
             cancelScroll()
-            ChatScrollMemory.save(thread.id, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, follow)
+            // item 下标会随阶段展开/折叠变化：同时保存首可见 item 的稳定 key，切回时按 key 重新定位。
+            val firstVisibleKey = listState.layoutInfo.visibleItemsInfo.firstOrNull()?.key as? String
+            ChatScrollMemory.save(threadId, firstVisibleKey, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, follow)
         }
     }
     // 只由这一处滚动状态处理用户意图：上滑即停止跟随，程序动画不回写用户选择。
-    LaunchedEffect(listState, thread.id) {
+    LaunchedEffect(listState, threadId) {
         var manualScroll = false
         snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
             if (scrolling && !autoScrolling.value) {
                 manualScroll = true
                 follow = false
+                // 用户在加载期间主动滚动：放弃本次锚点恢复，把滚动控制权交给用户，避免加载完成时把人拽回去。
+                pendingAnchor = null
             } else if (!scrolling && manualScroll) {
                 manualScroll = false
                 follow = !listState.canScrollForward
             }
         }
     }
-    val runningThreads by graph.agent.runningThreads.collectAsState()
+
+    // ── 加载更早历史：顶部条状态、滚到顶自动加载、prepend 后恢复锚点 ──────────────────────────────
+    fun captureAnchor(): ChatScrollAnchor? {
+        val info = listState.layoutInfo
+        val first = info.visibleItemsInfo.firstOrNull { ChatItemKeys.isMessageItemKey(it.key) } ?: return null
+        return ChatScrollAnchor(key = first.key as String, topOffsetPx = first.offset - info.beforeContentPadding)
+    }
+    fun requestOlderHistory() {
+        val state = historyState ?: return
+        if (state.loading || !state.hasMore) return
+        autoLoadArmed.value = false
+        // 主动查看更早内容：停止追底，避免 prepend 后被“跟随底部”拉走锚点；用户可随时点“回到底部”恢复跟随。
+        follow = false
+        // 用 rememberUpdatedState 的最新列表形态登记，自动加载回调跨重组持有时也不会记录过期快照。
+        val currentItems = latestItems
+        pendingAnchor = PendingAnchorRequest(
+            anchor = captureAnchor(),
+            itemCount = currentItems.size,
+            firstKey = currentItems.firstOrNull()?.key,
+            lastKey = currentItems.lastOrNull()?.key,
+        )
+        if (!graph.agent.loadOlderHistory(threadId)) pendingAnchor = null
+    }
+    val latestRequestOlder by rememberUpdatedState<() -> Unit> { requestOlderHistory() }
+    // 稳定的回调实例传给 item，避免每次重组生成新 lambda 导致所有 item 失去跳过重组的机会。
+    val stableLoadOlder: () -> Unit = remember(threadId) { { latestRequestOlder() } }
+
+    LaunchedEffect(listState, threadId, historyState?.hasMore, historyState?.loading, historyState?.error, target?.messageId) {
+        val state = historyState
+        if (state == null || !state.hasMore || state.loading || state.error != null) return@LaunchedEffect
+        snapshotFlow {
+            listState.firstVisibleItemIndex == 0 &&
+                listState.firstVisibleItemScrollOffset == 0 &&
+                listState.layoutInfo.totalItemsCount > 0
+        }.distinctUntilChanged().collect { atTop ->
+            if (!atTop) {
+                autoLoadArmed.value = true
+            } else if (autoLoadArmed.value && target == null) {
+                requestOlderHistory()
+            }
+        }
+    }
+
+    LaunchedEffect(listItems, historyState?.loading, threadId) {
+        val pending = pendingAnchor ?: return@LaunchedEffect
+        if (historyState?.loading == true) return@LaunchedEffect
+        val changed = listItems.size != pending.itemCount ||
+            listItems.firstOrNull()?.key != pending.firstKey ||
+            listItems.lastOrNull()?.key != pending.lastKey
+        if (!changed) {
+            // 加载失败或没有新页：丢弃本次锚点，等用户重试或下次触发。
+            if (historyState?.error != null || historyState?.hasMore == false) pendingAnchor = null
+            return@LaunchedEffect
+        }
+        pendingAnchor = null
+        val anchor = pending.anchor ?: return@LaunchedEffect
+        val index = listItems.indexOfFirst { it.key == anchor.key }
+        if (index < 0) return@LaunchedEffect
+        autoScrolling.value = true
+        try {
+            // 先把锚点消息放到内容区顶部，再按它相对内容区顶部的旧位移滚回去：
+            // 新加载的更早 item 填在它上方，用户正在看的那条消息在屏幕上的位置保持不变。
+            listState.scrollToItem(index, 0)
+            if (anchor.topOffsetPx != 0) {
+                listState.scroll { scrollBy(-anchor.topOffsetPx.toFloat()) }
+            }
+        } finally {
+            autoScrolling.value = false
+        }
+    }
+
+    // ── 跟随底部 ────────────────────────────────────────────────────────────────
     val last = messages.lastOrNull()
-    val hasLiveBlock = last?.blocks?.any {
-        (it is ReasoningBlock && it.running) || (it is ToolCallBlock && it.tool.status == ToolCallStatus.RUNNING)
-    } == true
-    val waiting = thread.id in runningThreads && last?.streaming != true && !hasLiveBlock
     val contentSignal = listOf(
         last?.id, last?.content?.length, last?.thinking?.length, last?.blocks?.size,
         last?.blocks?.lastOrNull()?.let(::blockFingerprint), last?.toolCalls?.lastOrNull()?.result?.length,
-        last?.sendState, waiting,
+        last?.sendState, last?.streaming,
+        // 尾栏 / 交付 / 截图等 item 的增删也要触发追底（例如流式结束尾栏淡入、新截图到达）。
+        listItems.size, listItems.lastOrNull()?.key,
     ).joinToString("|")
-    LaunchedEffect(contentSignal, messages.size, thread.id) {
+    LaunchedEffect(contentSignal, messages.size, threadId) {
         // 从搜索结果继续发言时恢复跟随，异步排版暂时填不满屏幕时则保留定位。
         if (last?.sendState == SendState.SENDING && target == null) follow = true
-        if (follow && messages.isNotEmpty()) {
+        if (follow && listItems.isNotEmpty()) {
             withFrameNanos { }
             if (follow) scrollToBottom(animated = false)
         }
     }
-    // 异步排版和分栏缩放会改变尾条高度，用户上翻时停止追底。
-    LaunchedEffect(listState, thread.id) {
+    // 异步排版和分栏缩放会改变尾条高度（含阶段展开、首入动效、完成后的操作栏），用户上翻时停止追底。
+    LaunchedEffect(listState, threadId) {
         snapshotFlow {
             val layout = listState.layoutInfo
             val tail = layout.visibleItemsInfo.lastOrNull()
@@ -179,58 +307,87 @@ fun ChatMessageList(
             }
         }
     }
-    LaunchedEffect(target, thread.id) {
-        if (target != null) {
-            val index = messages.indexOfFirst { it.id == target.messageId }
-            if (index >= 0) {
-                follow = false
-                cancelScroll()
-                listState.scrollToItem(index)
-            }
-            graph.shell.clearTarget(target)
+
+    // ── 搜索 / 跳转定位：message id → item 下标；目标在更早窗口时逐页加载直到进入窗口 ─────────────
+    val targetIndex = target?.let { firstIndexByMessage[it.messageId] }
+    val targetExistsLocally = target != null && thread.messages.any { it.id == target.messageId }
+    LaunchedEffect(
+        target?.messageId, threadId, targetIndex, targetExistsLocally,
+        historyState?.hasMore, historyState?.loading, historyState?.error,
+    ) {
+        val hit = target ?: return@LaunchedEffect
+        val index = targetIndex
+        if (index != null) {
+            follow = false
+            cancelScroll()
+            listState.scrollToItem(index)
+            graph.shell.clearTarget(hit)
+            return@LaunchedEffect
+        }
+        if (!targetExistsLocally) {
+            // 本地也没有这条消息（已删除等）：清掉目标，避免一直挂着。
+            graph.shell.clearTarget(hit)
+            return@LaunchedEffect
+        }
+        val state = historyState
+        if (state == null) {
+            // 没有分页状态却不在可见列表：无法再加载，清掉目标避免卡住。
+            graph.shell.clearTarget(hit)
+            return@LaunchedEffect
+        }
+        // 目标消息在更早历史里：停止追底，按游标一页页加载，直到它进入窗口后直接跳转；失败时保留目标等手动重试。
+        follow = false
+        if (state.hasMore && !state.loading && state.error == null) {
+            pendingAnchor = null
+            graph.agent.loadOlderHistory(threadId)
+        } else if (!state.hasMore && !state.loading) {
+            graph.shell.clearTarget(hit)
         }
     }
-    val showJumpButton by remember(thread.id) { derivedStateOf { !follow && listState.canScrollForward } }
-    val totalItems = messages.size + if (waiting) 1 else 0
-    val jumpDescription = if (totalItems == 0) "" else "回到底部"
+
+    val showJumpButton by remember(threadId) { derivedStateOf { !follow && listState.canScrollForward } }
+    val actions = rememberChatItemActions(
+        graph = graph,
+        threadId = threadId,
+        projectId = thread.projectId,
+        projectName = projectName,
+        onOpenFile = onOpenFile,
+        onRevealFile = onRevealFile,
+        onEditUser = onEditUser,
+    )
+    // 动画规格只在进入列表时创建一次：重组时复用同一实例，不扰动正在进行的让位 / 淡出动画。
+    val itemFadeIn = remember { tween<Float>(ChatEntranceMillis, easing = ChatMotionEase) }
+    val itemPlacement = remember { tween<IntOffset>(ChatRevealEnterMillis, easing = ChatMotionEase) }
+    val itemFadeOut = remember { tween<Float>(ChatRevealExitMillis, easing = ChatMotionEase) }
 
     com.deskone.ui.components.WindowScene(Modifier.fillMaxSize(), body = {
         LazyColumn(
             state = listState,
             modifier = Modifier.align(Alignment.Center).widthIn(max = 960.dp).fillMaxSize(),
             contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topPadding, bottom = bottomPadding),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
+            // 消息内各 item 的间距改由 item.topGap 表达（收起阶段不生成过程 item，间距仍连续），不再统一 spacedBy。
         ) {
-            items(
-                items = messages,
-                key = { it.id },
-                contentType = { message -> if (message.role == MessageRole.USER) "user-message" else "assistant-message" },
-            ) { message ->
-                val isNew = remember(thread.id, message.id) { ChatAnimationMemory.isNew(thread.id, message.id) }
-                if (message.role == MessageRole.USER) {
-                    UserMessageRow(
-                        graph = graph,
-                        thread = thread,
-                        message = message,
-                        isNew = isNew,
-                        onEdit = { onEditUser(message.content) },
+            itemsIndexed(
+                items = listItems,
+                key = { _, item -> item.key },
+                contentType = { _, item -> item.contentType },
+            ) { index, item ->
+                val itemModifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = if (index == 0) 0.dp else item.topGap)
+                    .animateItem(
+                        // 自带首入动效（StageEntrance / 用户气泡自身淡入）的 item 不重复淡入；其余（分页条、尾栏、截图、交付等）由 animateItem 淡入。
+                        fadeInSpec = if (item.builtInEntrance) null else itemFadeIn,
+                        // 插入/删除（收起阶段、加载更早、尾栏出现）时其余 item 平滑让位；被移除的过程项约 180ms 淡出。
+                        placementSpec = itemPlacement,
+                        fadeOutSpec = itemFadeOut,
                     )
-                } else {
-                    AssistantMessageRow(
-                        graph = graph,
-                        thread = thread,
-                        message = message,
-                        projectName = projectName,
-                        isNew = isNew,
-                        onOpenFile = onOpenFile,
-                        onRevealFile = onRevealFile,
-                    )
-                }
-            }
-            if (waiting) {
-                item(key = "waiting-indicator", contentType = "running-status") {
-                    RunningStatusRow()
-                }
+                ChatItemView(
+                    item = item,
+                    actions = actions,
+                    onLoadOlder = stableLoadOlder,
+                    modifier = itemModifier,
+                )
             }
         }
     }) {
@@ -267,298 +424,4 @@ private fun blockFingerprint(block: MessageContentBlock): String = when (block) 
     is ApprovalBlock -> "a:${block.gate.status}"
     is QuestionBlock -> "q:${block.gate.eventId}"
     is ErrorBlock -> "e:${block.message.length}"
-}
-
-@Composable
-private fun UserMessageRow(
-    graph: AppGraph,
-    thread: ChatThread,
-    message: ChatMessage,
-    isNew: Boolean,
-    onEdit: () -> Unit,
-) {
-    val palette = LocalDeskPalette.current
-    val progress = remember(message.id) { Animatable(if (isNew) 0f else 1f) }
-    LaunchedEffect(isNew, message.id) {
-        if (isNew) progress.animateTo(1f, deskTween(260))
-    }
-    Column(
-        modifier = Modifier.fillMaxWidth().graphicsLayer {
-            val p = progress.value.coerceIn(0f, 1f)
-            alpha = p
-            translationY = (1f - p) * 10.dp.toPx()
-            scaleX = 0.985f + 0.015f * p
-            scaleY = scaleX
-        },
-        horizontalAlignment = Alignment.End,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        SentGallery(graph,thread.id,message.imageIds,false)
-        Surface(color = palette.high, shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, palette.subtle)) {
-            SelectionContainer {
-                Text(
-                    text = message.content,
-                    color = palette.textPrimary,
-                    fontSize = DeskType.reading,
-                    lineHeight = 24.sp,
-                    modifier = Modifier.widthIn(max = 560.dp).padding(horizontal = 15.dp, vertical = 10.dp),
-                )
-            }
-        }
-        when (message.sendState) {
-            SendState.SENDING -> Text("正在提交…", color = palette.textMuted, fontSize = DeskType.caption)
-            SendState.ACCEPTED -> Text("已受理，等待主机确认", color = palette.textMuted, fontSize = DeskType.caption)
-            SendState.FAILED, SendState.UNKNOWN -> {
-                val color = if (message.sendState == SendState.FAILED) palette.danger else palette.approval
-                message.error?.takeIf { it.isNotBlank() }?.let { error ->
-                    Text(
-                        text = error, color = color, fontSize = DeskType.caption, lineHeight = 18.sp,
-                        textAlign = TextAlign.End, modifier = Modifier.widthIn(max = 560.dp),
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    MessageTextAction("重试", accent = true) { graph.agent.retrySend(thread.id, message.id) }
-                    MessageTextAction("编辑后重发", accent = true, onClick = onEdit)
-                }
-            }
-            SendState.SENT -> MessageActionIconBar(
-                copyText = message.content,
-                copyDescription = "复制消息",
-                onEdit = { graph.agent.startEdit(thread.id, message.id, graph.shell::showToast) },
-                onBranch = { graph.agent.branchFromMessage(thread.id, message.id, graph.shell::showToast) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun AssistantMessageRow(
-    graph: AppGraph,
-    thread: ChatThread,
-    message: ChatMessage,
-    projectName: String,
-    isNew: Boolean,
-    onOpenFile: (String) -> Unit,
-    onRevealFile: (String) -> Unit,
-) {
-    val palette = LocalDeskPalette.current
-    val progress = remember(message.id) { Animatable(if (isNew) 0f else 1f) }
-    LaunchedEffect(isNew, message.id) {
-        if (isNew) progress.animateTo(1f, deskTween(280))
-    }
-    val baseBlocks = remember(message.id, message.blocks, message.content, message.thinking, message.toolCalls, message.safetyGate, message.questionGate, message.error) {
-        val base = if (message.blocks.isNotEmpty()) message.blocks else legacyMessageBlocks(message)
-        buildList {
-            addAll(base)
-            if (base.none { it is ApprovalBlock }) message.safetyGate?.let { add(ApprovalBlock("gate:${it.id}", it)) }
-            if (base.none { it is QuestionBlock }) message.questionGate?.let { add(QuestionBlock("question:${it.eventId}", it)) }
-            if (base.none { it is ErrorBlock }) message.error?.let { add(ErrorBlock("error:${message.id}", it)) }
-        }
-    }
-    val inlineGate = if (baseBlocks.none { it is ApprovalBlock }) message.safetyGate else null
-    val modelLabel = remember(message.modelId) { ModelLabels.extractModelId(message.modelId) }
-    val hasReasoningRunning = baseBlocks.any { it is ReasoningBlock && it.running }
-    val hasToolRunning = baseBlocks.any { it is ToolCallBlock && it.tool.status == ToolCallStatus.RUNNING }
-    val hasToolAttention = baseBlocks.any {
-        it is ToolCallBlock && (it.tool.status == ToolCallStatus.WAITING_APPROVAL || it.tool.status == ToolCallStatus.FAILED)
-    }
-    val reasoningCount = baseBlocks.count { it is ReasoningBlock }
-    val toolCount = baseBlocks.count { it is ToolCallBlock }
-    val hasProcess = reasoningCount + toolCount > 0
-    val processRunning = hasReasoningRunning || hasToolRunning
-    var processExpandedOverride by remember(message.id) { mutableStateOf<Boolean?>(null) }
-    val showLive by remember(message.id, hasProcess) { mutableStateOf(message.streaming || processRunning) }
-    val processExpanded = processExpandedOverride ?: (message.interrupted || showLive || hasToolAttention || reasoningCount + toolCount <= 1 ||
-        baseBlocks.any { it is ToolCallBlock && (it.tool.name == "subagent" || it.tool.isViewedImage()) })
-    val hasText = baseBlocks.any { it is TextBlock && it.text.isNotBlank() }
-    val replyCopyText = remember(baseBlocks, message.content) {
-        baseBlocks.filterIsInstance<TextBlock>().map { it.text }.filter { it.isNotBlank() }.joinToString("\n\n")
-            .ifBlank { message.content }
-    }
-    var rawErrorExpanded by remember(message.id) { mutableStateOf(false) }
-
-    Column(
-        modifier = Modifier.fillMaxWidth().graphicsLayer {
-            val p = progress.value.coerceIn(0f, 1f)
-            alpha = p
-            translationY = (1f - p) * 6.dp.toPx()
-        },
-    ) {
-        val previous = thread.messages.getOrNull(thread.messages.indexOfFirst { it.id == message.id } - 1)
-        if (previous?.role == MessageRole.USER && previous.imageIds.isNotEmpty() &&
-            (message.content.isNotEmpty() || message.thinking.isNotEmpty() || message.toolCalls.isNotEmpty())) {
-            SentGallery(graph, thread.id, previous.imageIds, true)
-        }
-        ProcessReveal(hasProcess, isNew) {
-            TurnProcessToggleRow(
-                reasoningCount = reasoningCount,
-                toolCount = toolCount,
-                running = processRunning,
-                expanded = processExpanded,
-                onToggle = { processExpandedOverride = !processExpanded },
-            )
-            Spacer(Modifier.height(if (processExpanded) 6.dp else 8.dp))
-        }
-        var index = 0
-        while (index < baseBlocks.size) {
-            val block = baseBlocks[index]
-            when (block) {
-                is ReasoningBlock -> key(block.id) {
-                    ProcessReveal(processExpanded, isNew) {
-                        ReasoningBlockRow(block)
-                        Spacer(Modifier.height(4.dp))
-                    }
-                }
-                is TextBlock -> key(block.id) {
-                    if (block.text.isNotBlank()) {
-                        val streaming = message.streaming && index == baseBlocks.lastIndex
-                        ProcessReveal(true, isNew) {
-                            SelectionContainer {
-                                MarkdownText(
-                                    source = block.text,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    streaming = streaming,
-                                    onOpenLink = onOpenFile,
-                                    imageLoader = { path -> graph.workspace.readBytes(path) },
-                                )
-                            }
-                        }
-                    }
-                }
-                is ToolCallBlock -> {
-                    val tools = ArrayList<com.deskone.core.model.ToolCallState>()
-                    val images = block.tool.isViewedImage()
-                    while (index < baseBlocks.size && baseBlocks[index] is ToolCallBlock) {
-                        val next = (baseBlocks[index] as ToolCallBlock).tool
-                        if (next.isViewedImage() != images) break
-                        tools += next
-                        index++
-                    }
-                    val groupId = "tools:${tools.first().id}"
-                    key(groupId) {
-                        ProcessReveal(processExpanded, isNew) {
-                            if (images) ViewedImages(graph, thread.id, tools)
-                            else ToolGroupRow(
-                                groupId = groupId,
-                                tools = tools,
-                                gate = inlineGate?.takeIf { gate -> tools.any { it.id == gate.toolCallId } || gate.toolCallId.isBlank() },
-                                projectName = projectName,
-                                onOpenFile = onOpenFile,
-                                onApprove = { graph.agent.approveGate(thread.id, it) },
-                                onDeny = { graph.agent.denyGate(thread.id, it) },
-                            )
-                        }
-                    }
-                    continue
-                }
-                is ApprovalBlock -> key(block.id) {
-                    Spacer(Modifier.height(4.dp))
-                    SafetyGateCard(
-                        gate = block.gate,
-                        onApprove = { graph.agent.approveGate(thread.id, block.gate.id) },
-                        onDeny = { graph.agent.denyGate(thread.id, block.gate.id) },
-                    )
-                }
-                is QuestionBlock -> key(block.id) {
-                    Spacer(Modifier.height(4.dp))
-                    QuestionGateCard(
-                        gate = block.gate,
-                        onAnswer = { selected, custom -> graph.agent.answerQuestion(thread.id, block.gate.eventId, selected, custom) },
-                        onReject = { graph.agent.rejectQuestion(thread.id, block.gate.eventId) },
-                    )
-                }
-                is ErrorBlock -> key(block.id) {
-                    val friendly = remember(block.message) { ErrorMessages.explain(block.message) }
-                    Spacer(Modifier.height(8.dp))
-                    Column(
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(palette.diffDelBg).padding(horizontal = 14.dp, vertical = 11.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                    ) {
-                        Text(friendly.title, color = palette.danger, fontSize = DeskType.body, fontWeight = FontWeight.SemiBold)
-                        if (friendly.detail.isNotBlank()) Text(friendly.detail, color = palette.textSecondary, fontSize = DeskType.detail, lineHeight = 20.sp)
-                        if (block.message.isNotBlank() && block.message != friendly.detail) {
-                            if (rawErrorExpanded) {
-                                SelectionContainer {
-                                    Text(block.message, color = palette.textMuted, fontSize = DeskType.caption, lineHeight = 18.sp, fontFamily = MonoFamily)
-                                }
-                            }
-                            MessageTextAction(if (rawErrorExpanded) "收起原始错误" else "查看原始错误") { rawErrorExpanded = !rawErrorExpanded }
-                        }
-                    }
-                }
-            }
-            index++
-        }
-        if (message.interrupted && thread.messages.lastOrNull()?.id == message.id) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("已中断", color = palette.textMuted, fontSize = DeskType.caption)
-                MessageTextAction("继续生成", accent = true) {
-                    graph.agent.send(thread.id, "请从上次中断处继续，保留已完成的内容，不要重复输出或重复执行已完成的操作。")
-                }
-            }
-        }
-        if (!hasText && !hasReasoningRunning && !hasToolRunning && message.streaming) {
-            Text("正在等待回复…", color = palette.textMuted, fontSize = DeskType.detail)
-        }
-        if (!message.streaming) FileDeliverySection(graph, thread, message, onOpenFile, onRevealFile)
-        if (!message.streaming) {
-            val tokenText = if (message.inputTokens != null || message.outputTokens != null) {
-                "输入 ${message.inputTokens ?: 0} · 输出 ${message.outputTokens ?: 0} tokens"
-            } else null
-            val meta = listOfNotNull(modelLabel.takeIf { it.isNotBlank() }, tokenText).joinToString(" · ")
-            if (replyCopyText.isNotBlank() || meta.isNotBlank()) {
-                Spacer(Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    MessageActionIconBar(
-                        copyText = replyCopyText,
-                        copyDescription = "复制回复",
-                        onBranch = { graph.agent.branchFromMessage(thread.id, message.id, graph.shell::showToast) },
-                    )
-                    Spacer(Modifier.weight(1f))
-                    if (meta.isNotBlank()) {
-                        Text(
-                            text = meta,
-                            color = palette.textMuted,
-                            fontSize = DeskType.caption,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MessageTextAction(text: String, accent: Boolean = false, onClick: () -> Unit) {
-    val palette = LocalDeskPalette.current
-    Text(
-        text = text,
-        color = if (accent) palette.accent else palette.textMuted,
-        fontSize = DeskType.caption,
-        fontWeight = if (accent) FontWeight.Medium else FontWeight.Normal,
-        modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClick = onClick).padding(horizontal = 5.dp, vertical = 4.dp),
-    )
-}
-
-/** 只在等待真正开始时出现的轻量运行提示，不是假进度；到达首个思考或工具后自动让位。 */
-@Composable
-private fun RunningStatusRow() {
-    val palette = LocalDeskPalette.current
-    val pulse = remember { Animatable(0.35f) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            pulse.animateTo(1f, deskTween(900))
-            pulse.animateTo(0.35f, deskTween(900))
-        }
-    }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.size(6.dp).graphicsLayer { alpha = pulse.value }.clip(RoundedCornerShape(99.dp)).background(palette.accent))
-        Text("Agent 正在处理…", color = palette.textMuted, fontSize = DeskType.detail)
-    }
 }

@@ -44,22 +44,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.deskone.AppGraph
 import com.deskone.core.model.ChatMessage
-import com.deskone.core.model.ChatThread
 import com.deskone.state.WorkspaceController
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import java.util.Locale
 
-/** 只展示经工作区核验确实存在的交付文件；不存在时明确提示，不画成功卡片。 */
+/** 只展示经工作区核验确实存在的交付文件；不存在时明确提示，不画成功卡片。按阶段拆 item 后只接收 projectId，避免整条线程对象变化触发重组。 */
 @Composable
 fun FileDeliverySection(
     graph: AppGraph,
-    thread: ChatThread,
+    projectId: String,
     message: ChatMessage,
     onOpenFile: (String) -> Unit,
     onRevealFile: (String) -> Unit,
 ) {
-    val project = graph.threads.project(thread.projectId)
+    val project = graph.threads.project(projectId)
     val candidates = remember(message.blocks, message.toolCalls, message.content, project?.id) {
         DeliveryFiles.candidates(message, project)
     }
