@@ -156,7 +156,7 @@ class WorkspaceRepository(private val context: Context) {
 
     fun headText(project: Project, path: String): String? = GitWorkspaceService(root(project)).headText(path)
 
-    fun commitAll(project: Project, message: String): String = GitWorkspaceService(root(project)).commitAll(message)
+    fun commitAll(project: Project, message: String, stagedOnly: Boolean = false): String = GitWorkspaceService(root(project)).commitAll(message, stagedOnly)
 
     fun initializeEmptyGitIfNeeded(project: Project) {
         GitWorkspaceService(root(project)).initializeIfNeeded("初始化 ${project.name}")

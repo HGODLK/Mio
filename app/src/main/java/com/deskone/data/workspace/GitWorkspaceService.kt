@@ -62,9 +62,13 @@ class GitWorkspaceService(private val root: File) {
 
             val changes = statuses.toSortedMap().map { (path, code) ->
                 val newFile = File(root, path)
-                val oldBytes = readHeadBytes(repo, path)
-                val newBytes = if (newFile.isFile) newFile.readBytes() else null
-                val binary = isBinary(oldBytes) || isBinary(newBytes) || isBinaryPath(path)
+                val skip = isBinaryPath(path) || newFile.length() > 2_000_000L ||
+                    newFile.canonicalFile != File(root.canonicalFile, path) || java.nio.file.Files.isSymbolicLink(newFile.toPath())
+                val oldObject = if (skip || headId == null) null else repo.resolve("HEAD:$path")?.let { repo.open(it) }
+                val oversized = (oldObject?.size ?: 0) > 2_000_000L
+                val oldBytes = if (oversized) null else oldObject?.bytes
+                val newBytes = if (!skip && !oversized && newFile.isFile) newFile.readBytes() else null
+                val binary = skip || oversized || isBinary(oldBytes) || isBinary(newBytes)
                 val diff = if (binary) {
                     FileDiff(path, emptyList(), 0, 0, isBinary = true)
                 } else {
@@ -80,14 +84,17 @@ class GitWorkspaceService(private val root: File) {
         }
     }
 
-    fun commitAll(message: String): String {
+    fun commitAll(message: String, stagedOnly: Boolean = false): String {
         require(isRepository) { "当前工作区不是 Git 仓库" }
         require(message.isNotBlank()) { "提交说明不能为空" }
         openRepository().use { repo ->
             Git(repo).use { git ->
-                git.add().addFilepattern(".").call()
-                git.add().setUpdate(true).addFilepattern(".").call()
-                if (git.status().call().isClean) error("没有可提交的更改")
+                if (!stagedOnly) {
+                    git.add().addFilepattern(".").call()
+                    git.add().setUpdate(true).addFilepattern(".").call()
+                }
+                val status = git.status().call()
+                check(status.added.isNotEmpty() || status.changed.isNotEmpty() || status.removed.isNotEmpty()) { "没有已暂存的更改" }
                 val commit = git.commit()
                     .setMessage(message.trim())
                     .setAuthor(PersonIdent("DeskOne", "deskone@local"))

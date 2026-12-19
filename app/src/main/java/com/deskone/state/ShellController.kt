@@ -28,6 +28,7 @@ data class ShellUiState(
     val settingsSection: SettingsSection = SettingsSection.GENERAL,
     val splitRatio: Float = 0.44f,
     val composerFocus: Long = 0,
+    val reviewOpen: Boolean = false,
     val tasksOpen: Boolean = false,
     val filesOpen: Boolean = false,
     val commandsOpen: Boolean = false,
@@ -66,6 +67,7 @@ class ShellController(
     }
 
     fun focusComposer() = _state.update { it.copy(composerFocus = it.composerFocus + 1) }
+    fun setReview(open: Boolean) = _state.update { it.copy(reviewOpen = open) }
     fun setTasks(open: Boolean) = _state.update { it.copy(tasksOpen = open) }
     fun setFiles(open: Boolean) = _state.update { it.copy(filesOpen = open) }
     fun setCommands(open: Boolean) = _state.update { it.copy(commandsOpen = open) }

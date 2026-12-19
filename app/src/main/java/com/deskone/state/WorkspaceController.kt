@@ -88,11 +88,19 @@ class WorkspaceController(
         }
     }
 
+    internal fun reviewFor(project: Project) =
+        com.deskone.data.workspace.ChangeReview(repository.root(project))
+
     suspend fun pathsForPicker(project: Project): List<String> = withContext(Dispatchers.IO) {
         repository.listFiles(project).filterNot { it.isDirectory }.map { it.relativePath }
     }
 
-    fun openFile(path: String) {
+    fun openFile(path: String) = loadEditor(path, null)
+
+    internal fun previewRevert(path: String, expected: String, replacement: String) =
+        loadEditor(path, expected to replacement)
+
+    private fun loadEditor(path: String, preview: Pair<String, String>?) {
         val project = currentProject ?: return
         val projectId = project.id
         val projectGen = projectGeneration
@@ -121,6 +129,7 @@ class WorkspaceController(
             }
             if (projectGen != projectGeneration || currentProject?.id != projectId || generation != documentGeneration || _state.value.selectedPath != path) return@launch
             val draft = tabs.draft(path)
+            val canPreview = preview != null && draft == null && snapshot.editable && snapshot.text == preview.first
             lastDiskHash = draft?.hash ?: snapshot.hash
             _state.update {
                 it.copy(
@@ -133,9 +142,14 @@ class WorkspaceController(
                     editorExternalConflict = draft != null && draft.hash != snapshot.hash,
                     selectedDiff = snapshot.diff,
                     git = snapshot.git,
-                    statusMessage = snapshot.error,
+                    statusMessage = when {
+                        canPreview -> "已生成撤销草稿，保存后才会写入磁盘"
+                        preview != null -> "有未保存编辑或磁盘已变动，未生成撤销草稿"
+                        else -> snapshot.error
+                    },
                 )
             }
+            if (canPreview) onEditorChange(checkNotNull(preview).second)
         }
     }
 
@@ -303,13 +317,13 @@ class WorkspaceController(
         }
     }
 
-    fun commitAll(message: String) {
+    fun commitAll(message: String, stagedOnly: Boolean = false) {
         val project = currentProject ?: return
         val projectGen = projectGeneration
         scope.launch {
             val outcome = runCatching {
                 withContext(Dispatchers.IO) {
-                    val hash = repository.commitAll(project, message)
+                    val hash = repository.commitAll(project, message, stagedOnly)
                     hash to repository.changes(project)
                 }
             }

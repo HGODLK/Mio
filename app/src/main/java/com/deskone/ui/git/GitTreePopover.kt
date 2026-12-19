@@ -65,13 +65,21 @@ fun GitTreePopover(graph: AppGraph, onDismiss: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.weight(1f)) {
                 Text("更改", color = palette.textPrimary, fontSize = DeskType.detail, fontWeight = FontWeight.SemiBold)
-                Text("双节点 Git 变更树 · 已跟踪", color = palette.textMuted, fontSize = DeskType.caption)
+                Text(if (git.isRepository) "本地 Git 仓库" else "未初始化 Git", color = palette.textMuted, fontSize = DeskType.caption)
             }
+            Text("审查", color = palette.accent, fontSize = DeskType.caption, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
+                onDismiss()
+                graph.shell.setReview(true)
+            }.padding(horizontal = 8.dp, vertical = 4.dp))
             Text("刷新", color = palette.accent, fontSize = DeskType.caption, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
                 graph.workspace.refresh(true)
             }.padding(horizontal = 8.dp, vertical = 4.dp))
         }
 
+        if (!git.isRepository) {
+            Text("打开审查面板可初始化本地仓库", color = palette.textSecondary, fontSize = DeskType.detail)
+            return@Column
+        }
         Row(
             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(palette.low).padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -149,6 +157,10 @@ fun GitTreePopover(graph: AppGraph, onDismiss: () -> Unit) {
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
+                Text("提交暂存", color = palette.accent, fontSize = DeskType.caption,
+                    modifier = Modifier.clickable(enabled = message.isNotBlank()) {
+                        graph.workspace.commitAll(message, stagedOnly = true)
+                    }.padding(vertical = 6.dp))
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
