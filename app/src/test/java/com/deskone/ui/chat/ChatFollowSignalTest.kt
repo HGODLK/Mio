@@ -18,10 +18,9 @@ import org.junit.Test
 
 /**
  * 自动追底触发源的纯逻辑测试：
- * - 折叠 / 展开（item 移除 / 新增）、分页条变化等纯 UI 结构变化不改变 [chatFollowSignal]，不会触发 scrollToBottom
- *   （即不再打断 animateItem 移除/位移动画留下 ghost item）；
+ * - 折叠 / 展开（item 移除 / 新增）、分页条变化等纯 UI 结构变化不改变 [chatFollowSignal]，不会凭空重启追底弹簧；
  * - 流式文本/思考增量、新阶段/新块、工具状态/结果变化、新消息、流式结束、发送/中断状态、新截图仍会改变信号并正常追底；
- * - 尾部异步排版补追底 [tailCatchUpNeeded] 只认同一条尾 item 自身变高或视口/内边距变化，不认折叠引起的尾项换身份/变矮。
+ * - 连续追底每帧读取的真实尾部距离 [chatTailGapPx] 覆盖逐屏追赶、贴底、底部内边距、视口变化与内容不足一屏。
  */
 class ChatFollowSignalTest {
 
@@ -123,7 +122,7 @@ class ChatFollowSignalTest {
             assertEquals(expanded.size - 2, collapsed.size)
 
             // 关键断言：消息与截图完全没变，追底信号在“展开 → 收起”前后完全相同
-            // → LaunchedEffect(followSignal) 不重启、不会 scrollToBottom、animateItem 移除/位移动画可完整播完。
+            // → LaunchedEffect(followSignal) 不重启、不会凭空启动追底弹簧；纯折叠后是否继续跟随只由真实尾部距离决定。
             assertEquals(signalWhileExpanded, chatFollowSignal(messages, captures))
 
             // 再展开：item 重新增多，信号仍一致（展开同样不触发追底，停在原锚点）
@@ -304,50 +303,58 @@ class ChatFollowSignalTest {
         assertEquals(one, chatFollowSignal(messages, browserCapturesForThread(listOf(c1, c1), threadId)))
     }
 
-    // ---------- 尾部异步排版补追底判定 ----------
+    // ---------- 连续追底每帧读取的真实尾部距离 ----------
 
-    @Test fun tailCatchUpIgnoresFoldStructuralChangesButCatchesAsyncGrowth() {
-        val footer = TailLayoutSnapshot(viewportHeight = 2000, afterContentPadding = 96, tailKey = "m:a1:footer", tailSize = 80)
+    private fun tailLayout(
+        canScrollForward: Boolean = true,
+        totalItems: Int = 12,
+        lastIndex: Int? = 11,
+        lastOffset: Int? = 600,
+        lastSize: Int? = 120,
+        viewportHeight: Int = 800,
+        viewportEndOffset: Int = 800,
+        afterContentPadding: Int = 96,
+    ) = ChatTailLayout(
+        canScrollForward = canScrollForward,
+        totalItemsCount = totalItems,
+        lastVisibleIndex = lastIndex,
+        lastVisibleOffset = lastOffset,
+        lastVisibleSize = lastSize,
+        viewportHeight = viewportHeight,
+        viewportEndOffset = viewportEndOffset,
+        afterContentPadding = afterContentPadding,
+    )
 
-        // 首次基线不追底；没有任何变化不追底
-        assertFalse(tailCatchUpNeeded(null, footer))
-        assertFalse(tailCatchUpNeeded(footer, footer.copy()))
+    @Test fun tailGapReadsRealTailDistanceInsteadOfCachedTailIdentity() {
+        // 尾项已可见且还能向下滚动：真实距离 = 尾项底边 + 底部内边距 − 视口末端。
+        assertEquals(16f, chatTailGapPx(tailLayout()), 0.001f)
+        // 流式汇报在同一尾项里异步变高：偏移不变、高度增长直接反映为更大的距离。
+        assertEquals(136f, chatTailGapPx(tailLayout(lastSize = 240)), 0.001f)
+        // 尾栏出现、截图到达、折叠换尾项都不需要缓存旧身份：读到哪一项就用哪一项的真实位置。
+        assertEquals(
+            4f,
+            chatTailGapPx(tailLayout(totalItems = 11, lastIndex = 10, lastOffset = 700, lastSize = 80, afterContentPadding = 24, viewportEndOffset = 800)),
+            0.001f,
+        )
+        // 已经贴底或内容不足以滚动：一律为 0，不请求滚动帧，也不会在纯折叠后凭空滚动。
+        assertEquals(0f, chatTailGapPx(tailLayout(canScrollForward = false, lastOffset = 880)), 0.001f)
+        assertEquals(0f, chatTailGapPx(tailLayout(lastOffset = 560, lastSize = 100, afterContentPadding = 96)), 0.001f)
+    }
 
-        // 折叠中间阶段（尾项一直是 footer，key/size 不变）→ 不追底
-        assertFalse(tailCatchUpNeeded(footer, footer))
-        // 折叠收起“最后的过程项”：尾项从被移除的工具组变成阶段头 / footer → 尾项换身份，不在这里追底（由内容信号负责）
-        val toolTail = footer.copy(tailKey = "m:a1#tools:c1", tailSize = 56)
-        val headerTail = footer.copy(tailKey = "m:a1#stage:r:1:0#header", tailSize = 36)
-        assertFalse(tailCatchUpNeeded(toolTail, footer))
-        assertFalse(tailCatchUpNeeded(toolTail, headerTail))
-        // 折叠过程中瞬时把被移除项/别的项当尾项、或之后回到 footer：一律不触发
-        assertFalse(tailCatchUpNeeded(footer, toolTail))
-        assertFalse(tailCatchUpNeeded(toolTail, footer.copy(tailSize = 200)))
-        assertFalse(tailCatchUpNeeded(footer.copy(tailSize = 80), footer.copy(tailSize = 80, tailKey = "m:a1#t:1:1")))
-
-        // 展开阶段：尾项仍是同一条 footer（item 增多但尾项 key/size 不变）→ 不追底，保持原锚点、不自动贴底
-        assertFalse(tailCatchUpNeeded(footer, footer.copy()))
-        // 新 item 插入导致尾项换身份（截图到达 / 尾栏出现 / 新助手消息）→ 由 chatFollowSignal 负责，这里不触发
-        assertFalse(tailCatchUpNeeded(footer, footer.copy(tailKey = "m:a1:captures", tailSize = 320)))
-
-        // 同一条尾 item 自身异步变高（如流式汇报重排后变长）→ 需要补追底
-        val reportTail = footer.copy(tailKey = "m:a1#t:1:1", tailSize = 300)
-        assertTrue(tailCatchUpNeeded(reportTail, reportTail.copy(tailSize = 456)))
-        // 同一条尾 item 变矮（尾项内部折叠/展开收起、内容被替换变短）→ 不触发
-        assertFalse(tailCatchUpNeeded(reportTail.copy(tailSize = 456), reportTail))
-
-        // 视口高度 / 底部内边距变化且尾项不变（分栏缩放、键盘/窗口变化）→ 需要补追底
-        assertTrue(tailCatchUpNeeded(footer, footer.copy(viewportHeight = 1500)))
-        assertTrue(tailCatchUpNeeded(footer, footer.copy(afterContentPadding = 60)))
-        // 视口变化但尾项同时换身份：保守不在这里追底
-        assertFalse(tailCatchUpNeeded(footer, footer.copy(viewportHeight = 1500, tailKey = "m:a1:captures", tailSize = 320)))
-        // 视口变化但尾项同时变矮：仍按视口变化补追底（分栏缩放可能同时触发内部重排，跟随时应贴底）
-        assertTrue(tailCatchUpNeeded(reportTail, reportTail.copy(viewportHeight = 1200, tailSize = 280)))
-
-        // 没有尾部 item（空列表等）→ 不追底；从“无尾项”恢复也不当作追底
-        val noTail = footer.copy(tailKey = null, tailSize = null)
-        assertFalse(tailCatchUpNeeded(footer, noTail))
-        assertFalse(tailCatchUpNeeded(noTail, footer))
+    @Test fun tailGapChasesViewportByViewportUntilLastItemIsVisible() {
+        // 最后一项还在屏外：不论可见尾项多靠上，都先按一整屏的距离逐屏追赶，不跳过屏外消息。
+        assertEquals(800f, chatTailGapPx(tailLayout(lastIndex = 8, lastOffset = 200, lastSize = 80)), 0.001f)
+        // 视口缩小 / 分栏变化后按新的视口高度追赶；最后一项已可见时按新的视口末端重算真实距离。
+        assertEquals(700f, chatTailGapPx(tailLayout(lastIndex = 8, viewportHeight = 700, viewportEndOffset = 700)), 0.001f)
+        assertEquals(116f, chatTailGapPx(tailLayout(viewportHeight = 700, viewportEndOffset = 700)), 0.001f)
+        // 底部内边距随输入区/安全区变化：距离同步变化，仍不足一屏时夹回 0。
+        assertEquals(60f, chatTailGapPx(tailLayout(afterContentPadding = 140)), 0.001f)
+        assertEquals(0f, chatTailGapPx(tailLayout(afterContentPadding = 60)), 0.001f)
+        // 空列表 / 尚未布局 / 尾项数据缺失：等待下一帧，不用假距离驱动滚动。
+        assertEquals(0f, chatTailGapPx(tailLayout(totalItems = 0, lastIndex = null)), 0.001f)
+        assertEquals(0f, chatTailGapPx(tailLayout(lastIndex = null)), 0.001f)
+        assertEquals(0f, chatTailGapPx(tailLayout(lastOffset = null)), 0.001f)
+        assertEquals(0f, chatTailGapPx(tailLayout(lastSize = null)), 0.001f)
     }
 
     @Test fun foldGuardConstantCoversPlacementAnimation() {

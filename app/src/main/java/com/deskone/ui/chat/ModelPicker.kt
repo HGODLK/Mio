@@ -20,6 +20,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.deskone.AppGraph
 import com.deskone.core.model.AgentBackend
 import com.deskone.core.model.ChatThread
@@ -41,6 +42,7 @@ import com.deskone.ui.components.AnchoredPopup
  * 官方登录只列出官方能力模型；服务商只列出当前渠道由主机裁剪确认的模型，换服务商时原子切换来源。
  * 旧会话（来源隔离之前创建，主机没有来源记录）只读提示新建对话，不再展示混合模型列表。
  * 模型名称始终使用真实 ID，不美化大小写、不删除版本后缀。
+ * 根页在下一轮可选项之后只读展示 [replyUsage]（最近一条已完成回复的实际模型与 Token），无数据时整块不显示。
  */
 @Composable
 internal fun AgentModelPicker(
@@ -49,6 +51,7 @@ internal fun AgentModelPicker(
     caps: AgentSessionCapabilities?,
     setupHint: String?,
     busy: Boolean,
+    replyUsage: ReplyUsage? = null,
 ) {
     val palette = LocalDeskPalette.current
     var expanded by remember(thread.id, thread.backend) { mutableStateOf(false) }
@@ -157,6 +160,19 @@ internal fun AgentModelPicker(
                     } else {
                         ChoiceRow("模型", displayModel.ifBlank { "—" }) { page = 1 }
                         if (!caps?.efforts.isNullOrEmpty()) ChoiceRow("推理等级", effort ?: caps.effort.orEmpty()) { page = 2 }
+                        // 最近一次已完成回复的用量只读展示：只出现在根页且非旧会话，用分隔线与下一轮可选设置区分；
+                        // 不用带“›”的 ChoiceRow 或可点 PopupOption，避免被当成可切换的模型/推理选项。长模型名允许换行。
+                        replyUsage?.let { usage ->
+                            PopupDivider()
+                            PopupHeading("最近回复")
+                            Text(
+                                text = usage.text,
+                                color = palette.textMuted,
+                                fontSize = DeskType.caption,
+                                lineHeight = 18.sp,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
                     }
                 }
                 2 -> {

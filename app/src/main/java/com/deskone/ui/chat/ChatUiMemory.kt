@@ -145,9 +145,9 @@ internal object ChatStageFoldMemory {
 }
 
 /*
- * 追底触发纯逻辑：只由“真实尾部变化”驱动自动跟随，纯 item 增删（折叠/展开阶段、阶段头计数、分页条变化、
- * 交付/尾栏等结构变化）不改变追底信号、不触发程序化滚动，避免 scrollToItem 打断 LazyColumn animateItem
- * 的移除/位移动画而留下 ghost item。
+ * 追底触发纯逻辑：只由“真实尾部变化”驱动连续弹簧跟随的启动，纯 item 增删（折叠/展开阶段、阶段头计数、
+ * 分页条变化、交付/尾栏等结构变化）不会把刚停下的弹簧凭空拉起；追底循环每帧还会直接读取真实尾部距离，
+ * 异步排版与视口变化由 [chatTailGapPx] 覆盖。
  */
 
 /** 折叠让位动画保护窗口（毫秒）：覆盖 animateItem placement 240ms 并留一帧余量。 */
@@ -172,7 +172,7 @@ internal fun contentBlockFingerprint(block: MessageContentBlock): String = when 
  * - 当前会话的浏览器截图列表（数量 + 最后一张 id：新截图到达、淘汰后变化）。
  *
  * 不包含任何 item 列表形态（不分页条、不取 items 数量/末尾 key、不看折叠 override/everLive）：折叠或展开阶段导致的
- * 纯 item 增删得到完全相同的信号，`LaunchedEffect(followSignal)` 不会重启，也不会调用 scrollToBottom。
+ * 纯 item 增删得到完全相同的信号，`LaunchedEffect(followSignal)` 不会重启、不会凭空启动追底弹簧。
  */
 internal data class ChatFollowSignal(
     val messageCount: Int,
@@ -217,28 +217,44 @@ internal fun chatFollowSignal(
     )
 }
 
-/** LazyColumn 尾部布局快照：视口高度、底部内容内边距、最后一个可见 item 的稳定 key 与其高度。 */
-internal data class TailLayoutSnapshot(
+/**
+ * 某一帧尾部布局中与“离真正底部还有多远”有关的只读快照，供 [chatTailGapPx] 纯逻辑计算与单测使用。
+ * 所有偏移与尺寸都是 LazyColumn 当前布局的真实像素值。
+ */
+internal data class ChatTailLayout(
+    /** 列表当前是否还能向下滚动；内容不足以溢出或已经贴底时为 false。 */
+    val canScrollForward: Boolean,
+    /** 列表 item 总数。 */
+    val totalItemsCount: Int,
+    /** 最后一个可见 item 的下标；列表尚未布局时为 null。 */
+    val lastVisibleIndex: Int?,
+    /** 最后一个可见 item 相对视口起点的偏移。 */
+    val lastVisibleOffset: Int?,
+    /** 最后一个可见 item 的高度。 */
+    val lastVisibleSize: Int?,
+    /** 视口高度（viewportEndOffset - viewportStartOffset）。 */
     val viewportHeight: Int,
+    /** 视口末端偏移，通常是视口高度。 */
+    val viewportEndOffset: Int,
+    /** 内容区底部内边距。 */
     val afterContentPadding: Int,
-    val tailKey: Any?,
-    val tailSize: Int?,
 )
 
 /**
- * 尾部异步排版补追底判定（用于“视口/分栏缩放、尾条自身异步变高”等非消息信号能覆盖的情况）：
- * - 只有“同一条尾部 item”自身变高，或视口高度 / 底部内边距变化，才需要重新贴底；
- * - 尾 item 身份变化（折叠收起最后的过程项使尾 item 变化、新 item 插入/删除、滚动改变首尾可见项等结构变化）
- *   一律不在这里追底：这些由 [ChatFollowSignal] 的真实内容增长负责，避免在 animateItem 动画期间打断移除/位移；
- * - 同一条尾 item 变矮（如尾项内部的折叠/展开收起）也不触发，避免把内部折叠误当成追底需求。
- * - [previous] 为 null 表示首次基线，不触发；当前没有尾部 item 时不触发。
+ * 连续追底每帧读取的“当前底部距离”（像素）：
+ * - 不能继续向下滚、列表为空或尚未布局 → 0，不请求滚动帧；
+ * - 最后一项还没进入视口 → 先按一整屏逐屏追赶，不跳过屏外消息；
+ * - 最后一项已可见 → 用“尾项底边 + 底部内边距 − 视口末端”得到真实剩余距离。
+ *
+ * 折叠/展开造成 item 增删时，这里直接给出新布局下的真实距离，由追底循环决定是否继续；不会再像固定尾项快照那样漏掉回填。
  */
-internal fun tailCatchUpNeeded(previous: TailLayoutSnapshot?, current: TailLayoutSnapshot): Boolean {
-    if (previous == null) return false
-    val key = current.tailKey ?: return false
-    if (key != previous.tailKey) return false
-    val viewportChanged = current.viewportHeight != previous.viewportHeight ||
-        current.afterContentPadding != previous.afterContentPadding
-    val tailGrew = current.tailSize != null && previous.tailSize != null && current.tailSize > previous.tailSize
-    return viewportChanged || tailGrew
+internal fun chatTailGapPx(layout: ChatTailLayout): Float {
+    if (!layout.canScrollForward || layout.totalItemsCount <= 0) return 0f
+    val lastIndex = layout.lastVisibleIndex ?: return 0f
+    if (lastIndex != layout.totalItemsCount - 1) {
+        return layout.viewportHeight.coerceAtLeast(0).toFloat()
+    }
+    val offset = layout.lastVisibleOffset ?: return 0f
+    val size = layout.lastVisibleSize ?: return 0f
+    return (offset + size + layout.afterContentPadding - layout.viewportEndOffset).coerceAtLeast(0).toFloat()
 }

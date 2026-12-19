@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -295,30 +294,20 @@ private fun InterruptedRow(actions: ChatItemActions) {
     }
 }
 
-/** 回复尾栏：复制 / 分叉图标与模型、Token 元信息；出现在截图组之后。 */
+/** 回复尾栏：只渲染左侧复制 / 分叉动作栏（元信息已移到模型选择器弹窗的“最近回复”）；出现在截图组之后。 */
 @Composable
 private fun FooterRow(item: ChatFooterItem, actions: ChatItemActions) {
-    val palette = LocalDeskPalette.current
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        MessageActionIconBar(
+        AssistantReplyActionBar(
+            threadId = actions.threadId,
+            messageId = item.messageId,
             copyText = item.copyText,
-            copyDescription = "复制回复",
+            branchState = item.branchState,
             onBranch = { actions.branch(item.messageId) },
         )
-        Spacer(Modifier.weight(1f))
-        if (item.meta.isNotBlank()) {
-            Text(
-                text = item.meta,
-                color = palette.textMuted,
-                fontSize = DeskType.caption,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
     }
 }
 

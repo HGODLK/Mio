@@ -56,10 +56,11 @@ import com.deskone.theme.LocalDeskPalette
 import com.deskone.theme.MonoFamily
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.withContext
 import java.util.Collections
 
-/** 解析缓存只保存已完成消息的不可变块；流式过程按 36ms 合并，稳定块由数据结构相等跳过重组。 */
+/** 解析缓存只保存已完成消息的不可变块；流式过程始终解析最新正文，不固定等待，稳定块由数据结构相等跳过重组。 */
 internal object MarkdownParseCache {
     private val cache = Collections.synchronizedMap(object : LinkedHashMap<String, List<MdBlock>>(24, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<MdBlock>>?): Boolean = size > 96
@@ -84,11 +85,11 @@ fun MarkdownText(
 ) {
     val latest by androidx.compose.runtime.rememberUpdatedState(source)
     val state = remember { mutableStateOf<List<MdBlock>?>(MarkdownParseCache.get(source)) }
-    // 连续输出时按帧批量取最新正文，避免每个 token 都取消尚未完成的解析。
+    // 参考 MusicOne Mio：收到新内容就后台解析最新全文，保留上一份富文本直到新结果就绪；
+    // 不额外固定等待，解析期间到达的更多增量由 conflate 合并，只处理最新一份，不补跑旧帧。
     LaunchedEffect(streaming, if (streaming) null else source) {
         if (streaming) {
-            androidx.compose.runtime.snapshotFlow { latest }.collect {
-                delay(36)
+            androidx.compose.runtime.snapshotFlow { latest }.conflate().collect {
                 val batch = latest
                 state.value = withContext(Dispatchers.Default) { MarkdownParser.parse(batch) }
             }

@@ -31,6 +31,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -41,6 +42,10 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -58,6 +63,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
+/** 首次打开或恢复跟随到底部时把尾项滚到视口底部使用的足够大偏移；LazyList 会自动夹到真实最大滚动位置。 */
 private const val BOTTOM_SCROLL_OFFSET = 100_000
 
 /** 一次加载更早历史的滚动锚点请求：记录发起时的首可见消息锚点与列表形态，加载成功后据此恢复不跳。 */
@@ -104,16 +110,20 @@ fun ChatMessageList(
     // 逐阶段折叠记忆：订阅 revision，手动展开/收起或登记“运行中曾展开”后重建 item 列表。
     // 状态本身是普通并发 Map（不依赖 Compose 运行时，便于纯 JVM 单测），按 线程 + 消息 + 稳定阶段 id 隔离。
     val foldRevision by ChatStageFoldMemory.revision.collectAsState()
-    // 用户手动展开/收起计数：折叠让位动画期间暂缓程序化追底，避免打断 animateItem 留下 ghost item。
+    // 用户手动展开/收起计数：折叠让位动画期间暂缓程序化追底，避免追底弹簧推动与列表内部回填互相干扰。
     val foldToggleRevision by ChatStageFoldMemory.userToggleRevision.collectAsState()
+    // 整轮运行状态：回复动作栏据此区分“本轮结束后可原生分叉”与可点击态，不再随某次 attempt 结束闪进闪出。
+    val runningThreads by graph.agent.runningThreads.collectAsState()
+    val threadRunning = threadId in runningThreads
     val lastThreadMessageId = thread.messages.lastOrNull()?.id
-    val built = remember(threadId, messages, lastThreadMessageId, project, captures, historyBar, foldRevision) {
+    val built = remember(threadId, messages, lastThreadMessageId, project, captures, historyBar, foldRevision, threadRunning) {
         buildChatListItems(
             messages = messages,
             lastThreadMessageId = lastThreadMessageId,
             project = project,
             captures = captures,
             historyBar = historyBar,
+            threadRunning = threadRunning,
             overrideOf = { messageId, stageId -> ChatStageFoldMemory.override(threadId, messageId, stageId) },
             everLiveOf = { messageId, stageId -> ChatStageFoldMemory.everLive(threadId, messageId, stageId) },
             deliveryLookup = deliveryLookup,
@@ -142,6 +152,8 @@ fun ChatMessageList(
 
     val shell by graph.shell.state.collectAsState()
     val target = shell.messageTarget?.takeIf { it.threadId == threadId }
+    // 长生命周期滚动循环/连接只捕获稳定 State，搜索目标变化后不会继续按首次组合时的旧引用判断。
+    val latestTarget by rememberUpdatedState(target)
     val saved = remember(threadId) { ChatScrollMemory.get(threadId) }
     val initialHit = remember(threadId) { target?.let { hit -> firstIndexByMessage[hit.messageId] } }
     val listState = remember(threadId) {
@@ -154,12 +166,15 @@ fun ChatMessageList(
     val scope = rememberCoroutineScope()
     var follow by remember(threadId) { mutableStateOf(initialHit == null && (saved?.follow ?: true)) }
     val latestItems by rememberUpdatedState(listItems)
-    val autoScrolling = remember(threadId) { mutableStateOf(false) }
+    // 程序化滚动计数：追底弹簧与锚点恢复可能短暂重叠，用计数而不是布尔值，旧任务收尾不会清掉新任务的状态。
+    val autoScrollDepth = remember(threadId) { mutableIntStateOf(0) }
     val followJob = remember(threadId) { arrayOfNulls<Job>(1) }
-    // 用户折叠/展开后的动画保护窗口：期间“真实内容增长”触发的追底先记账，等 animateItem 让位/淡出动画结束再补一次；
-    // 纯折叠/展开不会把 pending 置位，所以保护窗口结束也不滚动（折叠后内容变短自然贴底、展开后停在原锚点不自动贴底）。
+    // 首次打开或上次离开时正跟随底部的会话：先一次性瞬移到真实底部，再进入连续跟随。
+    // 否则会从保存的顶部/默认第一条开始，被追底弹簧一路“滚过”整段历史（含离开期间新长出的内容）。
+    var initialTailPending by remember(threadId) { mutableStateOf(initialHit == null && follow) }
+    // 用户折叠/展开后的追底保护窗口：折叠瞬间先停掉正在跑的追底弹簧，等列表让位动画结束再看真实尾部距离决定是否继续。
+    // 纯折叠/展开在底部时距离为 0，不会触发滚动；期间新到的流式内容会在窗口结束后补上；用户手动上翻仍以 follow=false 为准。
     var foldGuardActive by remember(threadId) { mutableStateOf(false) }
-    var pendingFollowDuringFold by remember(threadId) { mutableStateOf(false) }
     // 每个会话进入组合时以当前计数为基线：切回旧会话不会被别的会话此前的折叠误触发保护窗口。
     val observedFoldToggle = remember(threadId) { mutableStateOf(foldToggleRevision) }
     // 一次“加载更早”的锚点请求：记录发起时的首可见消息锚点与列表形态，加载成功后据此恢复不跳。
@@ -167,67 +182,132 @@ fun ChatMessageList(
     // 首次进入线程时先不武装自动加载：等初始定位（默认追底/恢复位置）落定后，只有离开顶部再回到顶部才自动翻页，
     // 避免打开会话的瞬间就被顶部触发加载。
     val autoLoadArmed = remember(threadId) { mutableStateOf(false) }
-    fun cancelScroll() {
+    fun cancelFollow() {
         followJob[0]?.cancel()
         followJob[0] = null
     }
-    fun scrollToBottom(animated: Boolean) {
-        val lastIndex = latestItems.lastIndex
-        if (lastIndex < 0) return
-        cancelScroll()
-        followJob[0] = scope.launch {
-            autoScrolling.value = true
+
+    /** 当前一帧尾部布局快照：每帧直接读真实布局，不在内容信号里缓存旧值。 */
+    fun currentTailLayout(): ChatTailLayout {
+        val layout = listState.layoutInfo
+        val last = layout.visibleItemsInfo.lastOrNull()
+        return ChatTailLayout(
+            canScrollForward = listState.canScrollForward,
+            totalItemsCount = layout.totalItemsCount,
+            lastVisibleIndex = last?.index,
+            lastVisibleOffset = last?.offset,
+            lastVisibleSize = last?.size,
+            viewportHeight = (layout.viewportEndOffset - layout.viewportStartOffset).coerceAtLeast(0),
+            viewportEndOffset = layout.viewportEndOffset,
+            afterContentPadding = layout.afterContentPadding,
+        )
+    }
+
+    /**
+     * 启动连续追底弹簧：一次连续追底复用同一个 `scroll` 会话与速度，不因每个 token / 每次布局变化重启。
+     * 每帧读取最新尾部距离交给 [ChatFollowMotion]，新内容把目标推远时承接上一帧速度继续滚；
+     * 手指触碰会由嵌套滚动先行取消，`follow=false`、折叠保护窗口或搜索定位期间不启动。
+     */
+    fun startFollow() {
+        if (!follow || foldGuardActive || initialTailPending || latestTarget != null) return
+        if (latestItems.isEmpty()) return
+        if (followJob[0]?.isActive == true) return
+        val job = scope.launch {
+            autoScrollDepth.intValue += 1
             try {
-                if (animated) listState.animateScrollToItem(lastIndex, BOTTOM_SCROLL_OFFSET)
-                else listState.scrollToItem(lastIndex, BOTTOM_SCROLL_OFFSET)
+                listState.scroll {
+                    val motion = ChatFollowMotion()
+                    var previousFrame = withFrameNanos { it }
+                    while (follow && listState.canScrollForward) {
+                        var moved = 0f
+                        withFrameNanos { now ->
+                            val gap = chatTailGapPx(currentTailLayout())
+                            val delta = motion.advance(gap, now - previousFrame)
+                            previousFrame = now
+                            if (delta > 0f) moved = scrollBy(delta)
+                        }
+                        if (moved <= 0f) break
+                    }
+                }
             } finally {
-                autoScrolling.value = false
+                autoScrollDepth.intValue = (autoScrollDepth.intValue - 1).coerceAtLeast(0)
+            }
+        }
+        followJob[0] = job
+        job.invokeOnCompletion { if (followJob[0] === job) followJob[0] = null }
+    }
+
+    // 用户手指一碰列表就立即停跟：NestedScroll 的 UserInput 比 isScrollInProgress 更早，可避免追底弹簧与拖动争抢。
+    val userScrollConnection = remember(listState, threadId) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && available.y != 0f) {
+                    follow = false
+                    // 用户在加载期间主动滚动：放弃本次锚点恢复，把滚动控制权交给用户，避免加载完成时把人拽回去。
+                    pendingAnchor = null
+                    cancelFollow()
+                }
+                return Offset.Zero
             }
         }
     }
-    /**
-     * 程序化跟随底部（非用户点按）：折叠/展开动画保护窗口内先记账，窗口结束由保护计时器决定是否补追一次，
-     * 避免在 animateItem 移除/位移动画进行中调用 scrollToItem（会打断动画留下 ghost item）。
-     */
-    fun followToBottom() {
-        if (foldGuardActive) pendingFollowDuringFold = true else scrollToBottom(animated = false)
+    LaunchedEffect(threadId) {
+        if (!initialTailPending) return@LaunchedEffect
+        withFrameNanos { }
+        if (!follow || latestTarget != null) {
+            initialTailPending = false
+            return@LaunchedEffect
+        }
+        val lastIndex = latestItems.lastIndex
+        if (lastIndex >= 0) {
+            cancelFollow()
+            autoScrollDepth.intValue += 1
+            try {
+                listState.scrollToItem(lastIndex, BOTTOM_SCROLL_OFFSET)
+            } finally {
+                autoScrollDepth.intValue = (autoScrollDepth.intValue - 1).coerceAtLeast(0)
+            }
+        }
+        initialTailPending = false
+        if (follow) startFollow()
     }
     DisposableEffect(threadId, listState) {
         onDispose {
-            cancelScroll()
+            cancelFollow()
             // item 下标会随阶段展开/折叠变化：同时保存首可见 item 的稳定 key，切回时按 key 重新定位。
             val firstVisibleKey = listState.layoutInfo.visibleItemsInfo.firstOrNull()?.key as? String
             ChatScrollMemory.save(threadId, firstVisibleKey, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, follow)
         }
     }
-    // 只由这一处滚动状态处理用户意图：上滑即停止跟随，程序动画不回写用户选择。
+    // 滚动状态处理用户意图：程序化追底自身的滚动不回写跟随选择；用户拖动/惯性结束回到真正底部才恢复跟随。
+    // 同时观察程序化计数，用户中途打断追底弹簧时即使 isScrollInProgress 一直为 true，也能识别为手动滚动。
     LaunchedEffect(listState, threadId) {
         var manualScroll = false
-        snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
-            if (scrolling && !autoScrolling.value) {
+        snapshotFlow {
+            Triple(listState.isScrollInProgress, autoScrollDepth.intValue > 0, listState.canScrollForward)
+        }.collect { (scrolling, programmatic, canScrollForward) ->
+            if (scrolling && !programmatic) {
                 manualScroll = true
                 follow = false
-                // 用户在加载期间主动滚动：放弃本次锚点恢复，把滚动控制权交给用户，避免加载完成时把人拽回去。
                 pendingAnchor = null
             } else if (!scrolling && manualScroll) {
                 manualScroll = false
-                follow = !listState.canScrollForward
+                follow = !canScrollForward
             }
         }
     }
-    // 用户手动展开/收起：animateItem 的移除淡出（180ms）/ 让位（240ms）期间暂缓程序化追底。
-    // 这里本身不调用 scrollToBottom；窗口结束时只有期间确有真实内容增长（pending）才补追一次。
+    // 用户手动展开/收起：先取消正在跑的追底弹簧，覆盖 animateItem 让位动画（240ms）后再按真实尾部距离恢复。
+    // 折叠本身不制造虚假追底：纯折叠后已经贴底、距离为 0 时不会滚动；展开且 not follow 时保持原锚点。
     LaunchedEffect(foldToggleRevision, threadId) {
         if (foldToggleRevision == observedFoldToggle.value) return@LaunchedEffect
         observedFoldToggle.value = foldToggleRevision
+        cancelFollow()
         foldGuardActive = true
         delay(FollowScrollFoldGuardMillis)
         foldGuardActive = false
-        val catchUp = pendingFollowDuringFold
-        pendingFollowDuringFold = false
-        if (catchUp && follow && !listState.isScrollInProgress && listState.canScrollForward) {
+        if (follow && !listState.isScrollInProgress && listState.canScrollForward) {
             withFrameNanos { }
-            if (follow && !listState.isScrollInProgress) scrollToBottom(animated = false)
+            if (follow && !listState.isScrollInProgress) startFollow()
         }
     }
 
@@ -243,6 +323,7 @@ fun ChatMessageList(
         autoLoadArmed.value = false
         // 主动查看更早内容：停止追底，避免 prepend 后被“跟随底部”拉走锚点；用户可随时点“回到底部”恢复跟随。
         follow = false
+        cancelFollow()
         // 用 rememberUpdatedState 的最新列表形态登记，自动加载回调跨重组持有时也不会记录过期快照。
         val currentItems = latestItems
         pendingAnchor = PendingAnchorRequest(
@@ -289,7 +370,7 @@ fun ChatMessageList(
         val anchor = pending.anchor ?: return@LaunchedEffect
         val index = listItems.indexOfFirst { it.key == anchor.key }
         if (index < 0) return@LaunchedEffect
-        autoScrolling.value = true
+        autoScrollDepth.intValue += 1
         try {
             // 先把锚点消息放到内容区顶部，再按它相对内容区顶部的旧位移滚回去：
             // 新加载的更早 item 填在它上方，用户正在看的那条消息在屏幕上的位置保持不变。
@@ -298,45 +379,33 @@ fun ChatMessageList(
                 listState.scroll { scrollBy(-anchor.topOffsetPx.toFloat()) }
             }
         } finally {
-            autoScrolling.value = false
+            autoScrollDepth.intValue = (autoScrollDepth.intValue - 1).coerceAtLeast(0)
         }
     }
 
     // ── 跟随底部 ────────────────────────────────────────────────────────────────
     val last = messages.lastOrNull()
     // 追底信号只看“真实尾部变化”（最后消息内容/思考/块增量/工具结果/发送与流式状态/新消息/新截图），
-    // 不含 listItems 数量或末尾 key：折叠/展开等纯 item 增删信号完全不变 → LaunchedEffect 不重启 → 不调用 scrollToBottom，
-    // 从而不会在 animateItem 移除/位移动画期间滚动列表留下 ghost item（折叠/展开时保持当前锚点不动）。
+    // 不含 listItems 数量或末尾 key：折叠/展开等纯 item 增删不会凭空把正在跑的追底弹簧重新拉起，保持当前锚点不动。
     val followSignal = chatFollowSignal(messages, captures)
     LaunchedEffect(followSignal, threadId) {
         // 从搜索结果继续发言时恢复跟随，异步排版暂时填不满屏幕时则保留定位。
         if (last?.sendState == SendState.SENDING && target == null) follow = true
-        if (follow && listItems.isNotEmpty()) {
+        if (follow) {
             withFrameNanos { }
-            if (follow) followToBottom()
+            if (follow) startFollow()
         }
     }
-    // 异步排版 / 分栏缩放改变尾条高度或视口时补追底（含首入动效、完成后的操作栏）。只认“同一条尾部 item 自身尺寸变化 /
-    // 视口或底部内边距变化”；尾 item 换身份（折叠收起最后过程项、新 item 插入/删除等结构变化）不触发，避免打断 animateItem。
-    // 用户上翻（follow=false）或列表正在滚动时不追底。
+    // 连续追底的启动条件：只有当用户仍想跟随、没在手动滚动/拖拽、且当前布局确实还有底部距离时才启动。
+    // 每帧真实布局都会驱动这里重算：异步排版、Markdown 重排、视口变化、尾栏出现都会自然被读到，不依赖尾项 key 是否变化。
     LaunchedEffect(listState, threadId) {
-        var previous: TailLayoutSnapshot? = null
         snapshotFlow {
-            val layout = listState.layoutInfo
-            val tail = layout.visibleItemsInfo.lastOrNull()
-            TailLayoutSnapshot(
-                viewportHeight = layout.viewportSize.height,
-                afterContentPadding = layout.afterContentPadding,
-                tailKey = tail?.key,
-                tailSize = tail?.size,
-            )
-        }.collect { current ->
-            val needed = tailCatchUpNeeded(previous, current)
-            previous = current
-            if (needed && follow && !listState.isScrollInProgress && listState.canScrollForward) {
-                withFrameNanos { }
-                if (follow && !listState.isScrollInProgress) followToBottom()
-            }
+            val followingNow = follow
+            val scrolling = listState.isScrollInProgress
+            val programmatic = autoScrollDepth.intValue > 0
+            if (!followingNow || initialTailPending || (scrolling && !programmatic)) 0f else chatTailGapPx(currentTailLayout())
+        }.collect { gap ->
+            if (gap > 0f) startFollow()
         }
     }
 
@@ -348,11 +417,17 @@ fun ChatMessageList(
         historyState?.hasMore, historyState?.loading, historyState?.error,
     ) {
         val hit = target ?: return@LaunchedEffect
+        // 搜索/跳转定位不是“跟随底部”：所有分支先停跟并取消追底弹簧；目标失效时也保持停跟，避免之后从顶部飞滚。
+        follow = false
+        cancelFollow()
         val index = targetIndex
         if (index != null) {
-            follow = false
-            cancelScroll()
-            listState.scrollToItem(index)
+            autoScrollDepth.intValue += 1
+            try {
+                listState.scrollToItem(index)
+            } finally {
+                autoScrollDepth.intValue = (autoScrollDepth.intValue - 1).coerceAtLeast(0)
+            }
             graph.shell.clearTarget(hit)
             return@LaunchedEffect
         }
@@ -368,7 +443,6 @@ fun ChatMessageList(
             return@LaunchedEffect
         }
         // 目标消息在更早历史里：停止追底，按游标一页页加载，直到它进入窗口后直接跳转；失败时保留目标等手动重试。
-        follow = false
         if (state.hasMore && !state.loading && state.error == null) {
             pendingAnchor = null
             graph.agent.loadOlderHistory(threadId)
@@ -387,15 +461,14 @@ fun ChatMessageList(
         onRevealFile = onRevealFile,
         onEditUser = onEditUser,
     )
-    // 动画规格只在进入列表时创建一次：重组时复用同一实例，不扰动正在进行的让位 / 淡出动画。
+    // 动画规格只在进入列表时创建一次：重组时复用同一实例，不扰动正在进行的入场 / 让位动画。
     val itemFadeIn = remember { tween<Float>(ChatEntranceMillis, easing = ChatMotionEase) }
     val itemPlacement = remember { tween<IntOffset>(ChatRevealEnterMillis, easing = ChatMotionEase) }
-    val itemFadeOut = remember { tween<Float>(ChatRevealExitMillis, easing = ChatMotionEase) }
 
     com.deskone.ui.components.WindowScene(Modifier.fillMaxSize(), body = {
         LazyColumn(
             state = listState,
-            modifier = Modifier.align(Alignment.Center).widthIn(max = 960.dp).fillMaxSize(),
+            modifier = Modifier.align(Alignment.Center).widthIn(max = 960.dp).fillMaxSize().nestedScroll(userScrollConnection),
             contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topPadding, bottom = bottomPadding),
             // 消息内各 item 的间距改由 item.topGap 表达（收起阶段不生成过程 item，间距仍连续），不再统一 spacedBy。
         ) {
@@ -410,9 +483,11 @@ fun ChatMessageList(
                     .animateItem(
                         // 自带首入动效（StageEntrance / 用户气泡自身淡入）的 item 不重复淡入；其余（分页条、尾栏、截图、交付等）由 animateItem 淡入。
                         fadeInSpec = if (item.builtInEntrance) null else itemFadeIn,
-                        // 插入/删除（收起阶段、加载更早、尾栏出现）时其余 item 平滑让位；被移除的过程项约 180ms 淡出。
+                        // 插入/删除（加载更早、尾栏出现）时其余 item 平滑让位。
                         placementSpec = itemPlacement,
-                        fadeOutSpec = itemFadeOut,
+                        // 不使用退出淡出：Compose 1.11.4 的消失项坐标固定在旧视口位置、不跟随列表内部回填或滚动，
+                        // 折叠收起时旧工具行幽灵会叠到阶段头上。直接移除即从根上消除叠影，入场和让位动画仍保留。
+                        fadeOutSpec = null,
                     )
                 ChatItemView(
                     item = item,
@@ -432,8 +507,10 @@ fun ChatMessageList(
             com.deskone.ui.components.WindowGlass(
                 shape = RoundedCornerShape(99.dp),
                 modifier = Modifier.clip(RoundedCornerShape(99.dp)).clickable {
+                    pendingAnchor = null
                     follow = true
-                    scrollToBottom(animated = true)
+                    cancelFollow()
+                    startFollow()
                 },
             ) {
                 Row(

@@ -147,6 +147,9 @@ fun ComposerPane(
     val scope = rememberCoroutineScope()
     val runningThreads by graph.agent.runningThreads.collectAsState()
     val streaming = thread.id in runningThreads
+    // 最近一次已完成回复的模型与 Token：传给模型选择器弹窗只读展示；
+    // 整轮运行中以最后一条用户消息为界，不把工具间隙里的当前轮中间消息当成完成回复。
+    val replyUsage = remember(thread.id, thread.messages, streaming) { latestFinishedReplyUsage(thread.messages, streaming) }
     val allCaps by graph.agent.threadCapabilities.collectAsState()
     val caps = allCaps[thread.id]
     val snapshot by graph.agent.snapshot.collectAsState()
@@ -434,7 +437,7 @@ fun ComposerPane(
                                 CircularProgressIndicator(color = palette.accent, strokeWidth = 1.5.dp, modifier = Modifier.size(13.dp))
                                 Spacer(Modifier.width(5.dp))
                             }
-                            AgentModelPicker(graph, thread, caps, setupHint, busyOptions)
+                            AgentModelPicker(graph, thread, caps, setupHint, busyOptions, replyUsage = replyUsage)
                         }
                     }
                     Spacer(Modifier.width(6.dp))

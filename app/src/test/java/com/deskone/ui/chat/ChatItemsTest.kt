@@ -81,6 +81,7 @@ class ChatItemsTest {
         modelId: String = "",
         inputTokens: Long? = null,
         outputTokens: Long? = null,
+        nativeAnchor: String? = null,
         error: String? = null,
         safetyGate: SafetyGateState? = null,
         questionGate: QuestionGateState? = null,
@@ -96,6 +97,7 @@ class ChatItemsTest {
         modelId = modelId,
         inputTokens = inputTokens,
         outputTokens = outputTokens,
+        nativeAnchor = nativeAnchor,
         error = error,
         safetyGate = safetyGate,
         questionGate = questionGate,
@@ -144,11 +146,11 @@ class ChatItemsTest {
         // 流式刚创建、还没有任何块：不生成空 item，避免占位和多余间距。
         assertTrue(buildChatListItems(listOf(assistant("a1", emptyList(), streaming = true))).items.isEmpty())
         assertTrue(buildChatListItems(listOf(assistant("a1", emptyList()))).items.isEmpty())
-        // 没有任何正文但有模型元信息：只生成尾栏 item，顶部间距 = 消息间距 + 尾栏间距。
-        val footerOnly = buildChatListItems(listOf(assistant("a1", emptyList(), modelId = "deepseek-v4.1-flash"))).items.single()
-        assertTrue(footerOnly is ChatFooterItem)
-        assertEquals("m:a1:footer", footerOnly.key)
-        assertEquals(ChatItemSpacing.Message + ChatItemSpacing.Footer, footerOnly.topGap)
+        // 只有模型 / Token 元信息、没有任何可见内容的空白助手消息：不再生成 meta-only 尾栏（元信息已移到模型选择器弹窗）。
+        val metaOnly = buildChatListItems(
+            listOf(assistant("a1", emptyList(), modelId = "deepseek-v4.1-flash", inputTokens = 10, outputTokens = 20)),
+        )
+        assertTrue(metaOnly.items.isEmpty())
     }
 
     // ---------- 按阶段拆分 ----------
@@ -174,7 +176,7 @@ class ChatItemsTest {
 
     @Test fun expandedStagesSplitIntoFineGrainedItemsWithContinuousGaps() {
         val result = buildChatListItems(
-            messages = listOf(user("u1"), assistant("a1", twoStageBlocks())),
+            messages = listOf(user("u1"), assistant("a1", twoStageBlocks(), nativeAnchor = "anchor-a1")),
             // 手动全部展开：模拟用户逐阶段点开
             overrideOf = { _, _ -> true },
         )
@@ -227,7 +229,8 @@ class ChatItemsTest {
 
         val footer = result.items.last() as ChatFooterItem
         assertEquals("第一段汇报\n\n第二段汇报", footer.copyText)
-        assertEquals("", footer.meta)
+        assertEquals("已完成回合可原生分叉", ReplyBranchState.READY, footer.branchState)
+        assertEquals(ChatItemSpacing.Footer, footer.topGap)
         assertTrue(result.liveStages.isEmpty())
     }
 
@@ -289,8 +292,12 @@ class ChatItemsTest {
         assertTrue(result.items.none { it is ChatStageToolGroupItem && it.groupId == "tools:c1" })
         assertTrue(result.items.any { it is ChatStageToolGroupItem && it.groupId == "tools:c2" })
         assertEquals(listOf(LiveStageRef("a1", "stage:r:1:2")), result.liveStages)
-        // 流式期间不生成尾栏
-        assertTrue(result.items.none { it is ChatFooterItem })
+        // 流式期间有可见内容就生成尾栏：复制取当前已输出正文，分叉在本轮运行中置灰。
+        val footer = result.items.last() as ChatFooterItem
+        assertEquals("m:a1:footer", footer.key)
+        assertEquals("第一段汇报", footer.copyText)
+        assertEquals("流式期间分叉等待本轮结束", ReplyBranchState.WAITING_FOR_TURN_END, footer.branchState)
+        assertEquals(ChatItemSpacing.Footer, footer.topGap)
     }
 
     @Test fun everLiveStageStaysExpandedAfterCompletion() {
@@ -323,26 +330,35 @@ class ChatItemsTest {
         val header = result.items.filterIsInstance<ChatStageHeaderItem>().single()
         assertFalse(header.expanded)
         assertTrue(result.items.none { it is ChatStageReasoningItem || it is ChatStageToolGroupItem })
-        assertEquals(listOf("m:a1#stage:r:1:0#header", "m:a1#t:1:1"), keysOf(result))
+        assertEquals(listOf("m:a1#stage:r:1:0#header", "m:a1#t:1:1", "m:a1:footer"), keysOf(result))
+        // 流式期间尾栏已出现：复制当前正文，分叉仍锁定到本轮结束。
+        val footer = result.items.last() as ChatFooterItem
+        assertEquals("流式汇报", footer.copyText)
+        assertEquals(ReplyBranchState.WAITING_FOR_TURN_END, footer.branchState)
         // 运行中的最后阶段仍被登记 everLive（用户手动选择优先，不影响展开结果）
         assertEquals(listOf(LiveStageRef("a1", "stage:r:1:0")), result.liveStages)
     }
 
     @Test fun trailingRunningOnlyStageIsSingleHeaderItemWhenExpandedOrCollapsed() {
         val blocks = listOf(reasoning("r:1:0", running = true), toolBlock("c1"), toolBlock("c2"))
-        val expanded = buildChatListItems(listOf(assistant("a1", blocks, streaming = true)))
-        assertEquals(listOf("m:a1#stage:r:1:0#header", "m:a1#r:1:0", "m:a1#tools:c1"), keysOf(expanded))
-        assertEquals(listOf(20.dp, 6.dp, 4.dp), expanded.items.map { it.topGap })
+        val expanded = buildChatListItems(listOf(assistant("a1", blocks, streaming = true, nativeAnchor = "anchor-a1")))
+        assertEquals(listOf("m:a1#stage:r:1:0#header", "m:a1#r:1:0", "m:a1#tools:c1", "m:a1:footer"), keysOf(expanded))
+        assertEquals(listOf(20.dp, 6.dp, 4.dp, 6.dp), expanded.items.map { it.topGap })
         assertTrue((expanded.items.first() as ChatStageHeaderItem).running)
         assertEquals(listOf(LiveStageRef("a1", "stage:r:1:0")), expanded.liveStages)
+        // 只有过程块、尚无正文：尾栏仍占位显示，复制置灰（copyText 为空），分叉锁定。
+        val streamingFooter = expanded.items.last() as ChatFooterItem
+        assertEquals("", streamingFooter.copyText)
+        assertEquals(ReplyBranchState.WAITING_FOR_TURN_END, streamingFooter.branchState)
 
-        // 同一条消息完成后仍带元信息，但用户把唯一阶段收起：只剩阶段头 + 尾栏，尾栏间距 = 收起头后 8 + 6。
+        // 同一条消息完成后用户把唯一阶段收起：只剩阶段头 + 尾栏，尾栏间距 = 收起头后 8 + 6，分叉恢复可点。
         val collapsed = buildChatListItems(
-            listOf(assistant("a1", blocks, modelId = "deepseek-v4.1-flash")),
+            listOf(assistant("a1", blocks, modelId = "deepseek-v4.1-flash", nativeAnchor = "anchor-a1")),
             overrideOf = { _, _ -> false },
         )
         assertEquals(listOf("m:a1#stage:r:1:0#header", "m:a1:footer"), keysOf(collapsed))
         assertEquals(listOf(20.dp, 14.dp), collapsed.items.map { it.topGap })
+        assertEquals(ReplyBranchState.READY, (collapsed.items.last() as ChatFooterItem).branchState)
     }
 
     // ---------- 工具组 / 卡片 / 中断 ----------
@@ -366,13 +382,18 @@ class ChatItemsTest {
 
     @Test fun viewedImageToolGroupUsesOwnContentType() {
         val blocks = listOf(toolBlock("c1", name = "read_image", imageIds = listOf("img-1")))
-        val result = buildChatListItems(listOf(assistant("a1", blocks)))
+        val result = buildChatListItems(listOf(assistant("a1", blocks, nativeAnchor = "anchor-a1")))
         val group = result.items.filterIsInstance<ChatStageToolGroupItem>().single()
         assertTrue(group.viewedImages)
         assertEquals("stage-viewed-images", group.contentType)
         assertEquals("tools:c1", group.groupId)
         assertEquals(listOf("c1"), group.tools.map { it.id })
-        assertEquals(listOf("m:a1#stage:tool:c1#header", "m:a1#tools:c1"), keysOf(result))
+        // 只有工具过程块也算已有可见内容：完成后同样生成尾栏（正文为空，复制置灰）。
+        assertEquals(listOf("m:a1#stage:tool:c1#header", "m:a1#tools:c1", "m:a1:footer"), keysOf(result))
+        assertEquals(listOf(20.dp, 6.dp, 6.dp), result.items.map { it.topGap })
+        val footer = result.items.last() as ChatFooterItem
+        assertEquals("", footer.copyText)
+        assertEquals(ReplyBranchState.READY, footer.branchState)
     }
 
     @Test fun cardsAreAlwaysEmittedNotCountedAndKeepOrderAndGaps() {
@@ -471,9 +492,16 @@ class ChatItemsTest {
         assertEquals(0.dp, delivery.topGap)
         assertEquals("报告已生成", delivery.message.content)
 
-        // 流式期间不显示交付与尾栏
+        // 流式期间不显示交付，但有可见内容就已经有尾栏（复制当前正文、分叉锁定到本轮结束）
         val streaming = buildChatListItems(listOf(assistant("a1", blocks, streaming = true)))
-        assertTrue(streaming.items.none { it is ChatDeliveryItem || it is ChatFooterItem })
+        assertTrue(streaming.items.none { it is ChatDeliveryItem })
+        assertEquals(
+            listOf("m:a1#stage:tool:c1#header", "m:a1#tools:c1", "m:a1#t:1:1", "m:a1:footer"),
+            keysOf(streaming),
+        )
+        val streamingFooter = streaming.items.last() as ChatFooterItem
+        assertEquals("报告已生成", streamingFooter.copyText)
+        assertEquals(ReplyBranchState.WAITING_FOR_TURN_END, streamingFooter.branchState)
 
         // 没有交付候选（普通回答）→ 不生成空的交付 item
         val plain = buildChatListItems(listOf(assistant("a1", listOf(text("t:1:1", "普通回答，没有文件。")))))
@@ -504,24 +532,87 @@ class ChatItemsTest {
         assertTrue(queried.isEmpty())
     }
 
-    @Test fun footerCarriesCopyTextAndMetaWithStableGaps() {
+    @Test fun footerCarriesCopyTextAndBranchStateWithStableGaps() {
         val message = assistant(
             "a1", listOf(reasoning("r:1:0"), toolBlock("c1"), text("t:1:1", "最终答案")),
             modelId = "[\"deskone-gateway\",\"claude-sonnet-4\"]", inputTokens = 10, outputTokens = 20,
+            nativeAnchor = "anchor-a1",
         )
         val result = buildChatListItems(listOf(message))
         val footer = result.items.last() as ChatFooterItem
         assertEquals("m:a1:footer", footer.key)
         assertEquals("footer", footer.contentType)
         assertEquals("最终答案", footer.copyText)
-        assertEquals("claude-sonnet-4 · 输入 10 · 输出 20 tokens", footer.meta)
+        assertEquals(ReplyBranchState.READY, footer.branchState)
         assertEquals(ChatItemSpacing.Footer, footer.topGap)
 
-        // 只有元信息、没有正文：只有尾栏 item，间距为消息间距 + 6
-        val metaOnly = buildChatListItems(listOf(assistant("a1", emptyList(), outputTokens = 5))).items.single() as ChatFooterItem
-        assertEquals("", metaOnly.copyText)
-        assertEquals("输入 0 · 输出 5 tokens", metaOnly.meta)
-        assertNotNull(metaOnly)
+        // 只有元信息、没有可见内容：不生成任何 item（不再有 meta-only 尾栏）
+        assertTrue(buildChatListItems(listOf(assistant("a1", emptyList(), outputTokens = 5))).items.isEmpty())
+        // 有原生锚点但暂时没有正文：尾栏照样生成，复制置灰（copyText 为空）、可分叉，间距为消息间距 + 6
+        val anchorOnly = buildChatListItems(listOf(assistant("a1", emptyList(), nativeAnchor = "anchor-1"))).items.single() as ChatFooterItem
+        assertNotNull(anchorOnly)
+        assertEquals("m:a1:footer", anchorOnly.key)
+        assertEquals("", anchorOnly.copyText)
+        assertEquals(ReplyBranchState.READY, anchorOnly.branchState)
+        assertEquals(ChatItemSpacing.Message + ChatItemSpacing.Footer, anchorOnly.topGap)
+    }
+
+    @Test fun streamingFooterTracksCurrentCopyTextAndUnlocksBranchOnlyAfterTurnEnds() {
+        // 正文流式增长：尾栏 key 稳定、copyText 跟随当前已输出正文，分叉在运行中始终锁定。
+        val first = buildChatListItems(listOf(user("u1"), assistant("a1", listOf(reasoning("r:1:0"), text("t:1:1", "正在输")), streaming = true, nativeAnchor = "anchor-a1")))
+        val firstFooter = first.items.last() as ChatFooterItem
+        assertEquals("m:a1:footer", firstFooter.key)
+        assertEquals("正在输", firstFooter.copyText)
+        assertEquals(ReplyBranchState.WAITING_FOR_TURN_END, firstFooter.branchState)
+
+        val grown = buildChatListItems(listOf(user("u1"), assistant("a1", listOf(reasoning("r:1:0"), text("t:1:1", "正在输出更多内容")), streaming = true, nativeAnchor = "anchor-a1")))
+        val grownFooter = grown.items.last() as ChatFooterItem
+        assertEquals("m:a1:footer", grownFooter.key)
+        assertEquals("正在输出更多内容", grownFooter.copyText)
+        assertEquals(ReplyBranchState.WAITING_FOR_TURN_END, grownFooter.branchState)
+
+        // 同一消息流式结束：尾栏原位保留，分叉恢复可点，复制仍是完整正文。
+        val done = buildChatListItems(listOf(user("u1"), assistant("a1", listOf(reasoning("r:1:0"), text("t:1:1", "正在输出更多内容")), streaming = false, nativeAnchor = "anchor-a1")))
+        val doneFooter = done.items.last() as ChatFooterItem
+        assertEquals("m:a1:footer", doneFooter.key)
+        assertEquals("正在输出更多内容", doneFooter.copyText)
+        assertEquals(ReplyBranchState.READY, doneFooter.branchState)
+        assertEquals(firstFooter.topGap, doneFooter.topGap)
+
+        // 整轮仍在运行（threadRunning=true）：即使该助手消息自身已非 streaming（工具间隙里的中间消息），分叉仍不可点。
+        val gapBlocks = listOf(text("t:1:1", "中间汇报"))
+        val duringTurn = buildChatListItems(
+            listOf(user("u1"), assistant("a1", gapBlocks, nativeAnchor = "anchor-a1")),
+            threadRunning = true,
+        ).items.last() as ChatFooterItem
+        assertEquals(ReplyBranchState.WAITING_FOR_TURN_END, duringTurn.branchState)
+        assertEquals("中间汇报", duringTurn.copyText)
+        val afterTurn = buildChatListItems(
+            listOf(user("u1"), assistant("a1", gapBlocks, nativeAnchor = "anchor-a1")),
+            threadRunning = false,
+        ).items.last() as ChatFooterItem
+        assertEquals(ReplyBranchState.READY, afterTurn.branchState)
+        // 已完成正文但没有后端锚点：尾栏仍可复制，分叉明确不可用而不是点了才报错。
+        val noAnchor = buildChatListItems(listOf(user("u1"), assistant("a1", gapBlocks))).items.last() as ChatFooterItem
+        assertEquals("中间汇报", noAnchor.copyText)
+        assertEquals(ReplyBranchState.UNAVAILABLE, noAnchor.branchState)
+    }
+
+    @Test fun pseudoAssistantMessagesNeverGetReplyActionFooter() {
+        // 本地错误条、主机通知、提问占位仍以助手角色渲染各自的卡片/提示，但不是“回复”，不能出现复制分叉尾栏。
+        val localError = ChatMessage(id = "agent-error-1", role = MessageRole.ASSISTANT, error = "连接失败")
+        val notice = ChatMessage(id = "n7", role = MessageRole.ASSISTANT, content = "会话已结束", createdAt = 0L)
+        val question = ChatMessage(
+            id = "question-q1",
+            role = MessageRole.ASSISTANT,
+            questionGate = QuestionGateState(eventId = "q1", sessionId = "s1", question = "选哪个？"),
+        )
+        val result = buildChatListItems(listOf(user("u1"), localError, notice, question))
+        assertTrue("伪助手消息不生成回复尾栏", result.items.none { it is ChatFooterItem })
+        // 内容本身照常显示：错误卡、通知正文、提问卡都不因排除尾栏而消失。
+        assertTrue(result.items.any { it is ChatStageCardItem && it.block is ErrorBlock })
+        assertTrue(result.items.any { it is ChatStageReportItem && it.block.text == "会话已结束" })
+        assertTrue(result.items.any { it is ChatStageCardItem && it.block is QuestionBlock })
     }
 
     // ---------- 浏览器截图 ----------
@@ -541,8 +632,12 @@ class ChatItemsTest {
         assertEquals("m:a2:captures", item.key)
         assertEquals("browser-captures", item.contentType)
         assertEquals(listOf(c1, c2), item.captures)
-        // 流式进行中挂在当前助手消息内容末尾（无尾栏）
-        assertEquals("m:a2:captures", result.items.last().key)
+        // 流式进行中挂在当前助手消息内容末尾、尾栏之前；尾栏已提前出现且分叉锁定
+        assertEquals("m:a2:captures", result.items[result.items.lastIndex - 1].key)
+        val footer = result.items.last() as ChatFooterItem
+        assertEquals("m:a2:footer", footer.key)
+        assertEquals("第二轮回答", footer.copyText)
+        assertEquals(ReplyBranchState.WAITING_FOR_TURN_END, footer.branchState)
         // 汇报正文之后留 10dp 间距
         assertEquals(ChatItemSpacing.BeforeCaptures, item.topGap)
         // 上一轮助手消息不挂截图

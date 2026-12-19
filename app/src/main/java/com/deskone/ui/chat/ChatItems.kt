@@ -8,7 +8,6 @@ import com.deskone.core.model.ChatMessage
 import com.deskone.core.model.ErrorBlock
 import com.deskone.core.model.MessageContentBlock
 import com.deskone.core.model.MessageRole
-import com.deskone.core.model.ModelLabels
 import com.deskone.core.model.Project
 import com.deskone.core.model.ReasoningBlock
 import com.deskone.core.model.SafetyGateState
@@ -243,12 +242,30 @@ internal data class ChatBrowserCapturesItem(
     override val contentType: String get() = "browser-captures"
 }
 
-/** 回复尾栏：复制 / 分叉按钮与模型、Token 元信息；仅非流式且确有内容时生成。 */
+/** 回复尾栏分叉按钮的状态：只有整轮结束且消息带后端原生锚点时才真正可用。 */
+internal enum class ReplyBranchState {
+    /** 可原生分叉。 */
+    READY,
+
+    /** 本轮尚未结束（含工具间隙），结束后自动启用。 */
+    WAITING_FOR_TURN_END,
+
+    /** 这条回复缺少后端锚点，无法原生分叉。 */
+    UNAVAILABLE,
+}
+
+/**
+ * 回复尾栏：只保留左侧复制 / 分叉操作（模型与 Token 已移到模型选择器弹窗的“最近回复”）。
+ * 真实助手回复一旦有可复制正文或原生分叉锚点就生成并保持，正文流式输出与工具间隙期间都不消失；
+ * 主机通知、本地错误条、提问占位等伪助手消息不生成回复动作栏。
+ */
 @Immutable
 internal data class ChatFooterItem(
     override val messageId: String,
+    /** 当前已输出的可复制正文快照（流式期间随正文增长）。 */
     val copyText: String,
-    val meta: String,
+    /** 分叉按钮当前状态：就绪 / 等本轮结束 / 缺少锚点。 */
+    val branchState: ReplyBranchState,
     override val topGap: Dp,
 ) : ChatItem {
     override val key: String get() = ChatItemKeys.footer(messageId)
@@ -273,6 +290,7 @@ internal data class ChatListBuildResult(
  * @param project 当前工作区，用于判断是否存在交付文件候选。
  * @param captures 当前会话的浏览器截图（已按 threadId 过滤去重），挂到最后一个助手消息末尾。
  * @param historyBar 顶部分页条状态；null 表示不显示（旧/离线线程）。
+ * @param threadRunning 整轮是否仍在运行（含工具间隙）；为 true 时所有助手尾栏的分叉都置灰，回合结束后恢复。
  * @param overrideOf 用户手动展开/收起（按消息 id + 稳定阶段 id 查询）。
  * @param everLiveOf 该阶段是否运行中曾自动展开过（按消息 id + 稳定阶段 id 查询）。
  * @param deliveryLookup 可选的交付候选判定（列表侧按消息实例缓存的 O(1) 查询，避免每个流式增量都对全部历史消息重跑路径正则）；
@@ -284,6 +302,7 @@ internal fun buildChatListItems(
     project: Project? = null,
     captures: List<BrowserCapture> = emptyList(),
     historyBar: HistoryBarUi? = null,
+    threadRunning: Boolean = false,
     overrideOf: (messageId: String, stageId: String) -> Boolean? = { _, _ -> null },
     everLiveOf: (messageId: String, stageId: String) -> Boolean = { _, _ -> false },
     deliveryLookup: ((ChatMessage) -> Boolean)? = null,
@@ -394,12 +413,22 @@ internal fun buildChatListItems(
             emitted = true
             gap = 0.dp
         }
-        if (!message.streaming) {
-            val copyText = replyCopyText(message, baseBlocks)
-            val meta = messageMetaText(message)
-            if (copyText.isNotBlank() || meta.isNotBlank()) {
-                items += ChatFooterItem(messageId = messageId, copyText = copyText, meta = meta, topGap = gap + ChatItemSpacing.Footer)
+        // 尾栏：真实助手回复一旦有可复制正文或原生分叉锚点就生成并保持，不再以整条消息非流式为前提。
+        // 主机通知、本地错误条、提问占位等伪助手消息没有可执行动作，不生成尾栏；空白占位仍不产生任何 item。
+        val copyText = replyCopyText(message, baseBlocks)
+        val branchable = !message.nativeAnchor.isNullOrBlank()
+        if (isAssistantReplyMessage(message) && (copyText.isNotBlank() || branchable)) {
+            val branchState = when {
+                threadRunning || message.streaming -> ReplyBranchState.WAITING_FOR_TURN_END
+                !branchable -> ReplyBranchState.UNAVAILABLE
+                else -> ReplyBranchState.READY
             }
+            items += ChatFooterItem(
+                messageId = messageId,
+                copyText = copyText,
+                branchState = branchState,
+                topGap = gap + ChatItemSpacing.Footer,
+            )
         }
     }
     return ChatListBuildResult(items = items, liveStages = liveStages)
@@ -409,15 +438,6 @@ internal fun buildChatListItems(
 internal fun replyCopyText(message: ChatMessage, baseBlocks: List<MessageContentBlock> = chatMessageBlocks(message)): String =
     baseBlocks.filterIsInstance<TextBlock>().map { it.text }.filter { it.isNotBlank() }.joinToString("\n\n")
         .ifBlank { message.content }
-
-/** 尾栏右侧元信息：模型名（若有）与 Token 统计（仅主机真实上报时）。 */
-internal fun messageMetaText(message: ChatMessage): String {
-    val modelLabel = ModelLabels.extractModelId(message.modelId)
-    val tokenText = if (message.inputTokens != null || message.outputTokens != null) {
-        "输入 ${message.inputTokens ?: 0} · 输出 ${message.outputTokens ?: 0} tokens"
-    } else null
-    return listOfNotNull(modelLabel.takeIf { it.isNotBlank() }, tokenText).joinToString(" · ")
-}
 
 /** 消息 id → 该消息首个 item 在列表中的下标；搜索定位 target 与部分恢复逻辑必须用这张映射，不能拿消息下标当 item 下标。 */
 internal fun chatMessageFirstItemIndices(items: List<ChatItem>): Map<String, Int> {
