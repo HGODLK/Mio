@@ -387,7 +387,7 @@ internal fun SidebarHomePage(
                                 .padding(horizontal = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(Icons.Rounded.Folder, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.Folder, contentDescription = null, tint = if (isCurrent) palette.accent else palette.textMuted, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(7.dp))
                             Text(
                                 text = project.name,
@@ -406,6 +406,7 @@ internal fun SidebarHomePage(
                                     modifier = Modifier.size(12.dp),
                                 )
                             }
+                            if (isCollapsed) Text(live.count { it.projectId == project.id }.toString(), color = if (isCurrent) palette.accent else palette.textMuted, fontSize = DeskType.caption)
                             DeskIconButton(
                                 Icons.Rounded.EditNote,
                                 "在${project.name}中新建对话",

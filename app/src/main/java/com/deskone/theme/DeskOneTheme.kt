@@ -170,9 +170,9 @@ internal val LightScheme = lightColorScheme(
 @Composable
 fun DeskOneTheme(forceLight: Boolean?, content: @Composable () -> Unit) {
     val light = forceLight ?: !isSystemInDarkTheme()
-    val palette = animatedDeskPalette(light)
+    val palette = animatedDeskPalette(light).withAccent(light)
     CompositionLocalProvider(LocalDeskPalette provides palette) {
-        MaterialTheme(colorScheme = if (light) LightScheme else DarkScheme, typography = DeskTypography) {
+        MaterialTheme(colorScheme = (if (light) LightScheme else DarkScheme).copy(primary = palette.accent), typography = DeskTypography) {
             CompositionLocalProvider(
                 LocalIndication provides DeskIndication(light),
                 LocalTextStyle provides MaterialTheme.typography.bodyMedium,

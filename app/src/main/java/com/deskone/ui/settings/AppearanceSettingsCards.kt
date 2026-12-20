@@ -79,6 +79,7 @@ internal fun AppearanceSettingsSection(graph: AppGraph, scrollState: ScrollState
     val systemDark = isSystemInDarkTheme()
     SettingsPage(scrollState) {
         SettingsGroupTitle("主题", Modifier.searchTarget("theme"))
+        SettingsCard { com.deskone.theme.AccentChoices() }
         ThemePreviewCard(
             selected = themeModeOf(theme),
             systemDark = systemDark,

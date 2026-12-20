@@ -44,12 +44,12 @@ fun DeskModalDialog(
     val progress = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     var closing by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { progress.animateTo(1f, deskTween(220)) }
+    LaunchedEffect(Unit) { progress.animateTo(1f, deskTween(280)) }
     val requestClose: () -> Unit = {
         if (!closing) {
             closing = true
             scope.launch {
-                progress.animateTo(0f, deskTween(150))
+                progress.animateTo(0f, deskTween(190))
                 onDismissRequest()
             }
         }
@@ -59,7 +59,10 @@ fun DeskModalDialog(
         ProvideUiScaleDensity {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.14f)).clickable(interactionSource = null, indication = null, onClick = requestClose), contentAlignment = Alignment.Center) {
                 com.deskone.ui.components.WindowGlass(
-                    modifier = modifier.graphicsLayer { val p = progress.value.coerceIn(0f, 1f); alpha = p; scaleX = 0.97f + 0.03f * p; scaleY = scaleX }.clickable { },
+                    modifier = modifier.graphicsLayer { val p = progress.value.coerceIn(0f, 1f); alpha = p
+                        scaleX = 0.92f + 0.08f * p
+                        scaleY = scaleX
+                        translationY = 18.dp.toPx() * (1f - p) }.clickable { },
                 ) {
                     Column(Modifier.animateContentSize(deskTween(230)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = { content(requestClose) })
                 }

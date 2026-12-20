@@ -95,19 +95,25 @@ internal fun SidebarSelectionSurface(
     val visible = remember { Animatable(0f) }
     val pulse = remember { Animatable(0f) }
     var shown by remember { mutableStateOf(false) }
+    var lastKey by remember { mutableStateOf<String?>(null) }
     val selectedRect = selectedKey?.let { tracker.bounds[it] }
     LaunchedEffect(selectedKey, selectedRect) {
         if (selectedRect == null) {
-            if (visible.value > 0f) visible.animateTo(0f, deskTween(150))
+            visible.snapTo(0f)
+            shown = false
         } else if (!shown || visible.value <= 0.01f) {
             move.snapTo(selectedRect)
             visible.animateTo(1f, deskTween(180))
             shown = true
+        } else if (lastKey == selectedKey) {
+            move.snapTo(selectedRect)
+            visible.snapTo(1f)
         } else {
             if (visible.value < 1f) visible.animateTo(1f, deskTween(120))
             // 快速、连续跟随选中迁移，不弹跳，不打断正在进行的移动。
-            move.animateTo(selectedRect, deskTween(240))
+            move.animateTo(selectedRect, deskTween(210))
         }
+        lastKey = selectedKey
     }
     val flashRect = flashKey?.let { tracker.bounds[it] }
     LaunchedEffect(flashKey, flashNonce, flashRect != null) {

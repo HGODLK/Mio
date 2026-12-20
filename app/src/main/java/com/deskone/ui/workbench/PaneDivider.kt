@@ -212,20 +212,21 @@ internal fun PaneDivider(
                                 var activeSnap = snapTargetOf(startRatio)
                                 var draggingNow = false
                                 var lastRatio = startRatio
+                                var travel = 0f
                                 while (true) {
                                     val next = awaitPointerEvent(PointerEventPass.Main)
                                     val change = next.changes.firstOrNull { it.id == down.id } ?: break
                                     val released = change.previousPressed && !change.pressed
                                     if (released || !change.pressed) break
-                                    val along = axis.alongOf(change.position)
-                                    if (!draggingNow && abs(along - axis.alongOf(down.position)) > touchSlop) {
+                                    travel += axis.crossOf(change.position - change.previousPosition)
+                                    if (!draggingNow && abs(travel) > touchSlop) {
                                         draggingNow = true
                                         dragging = true
                                         onDragStartState.value()
                                     }
                                     if (draggingNow) {
                                         change.consume()
-                                        val deltaDp = (along - axis.alongOf(down.position)) / density
+                                        val deltaDp = travel / density
                                         val usableNow = usableState.value
                                         val raw = startRatio + if (usableNow > 0f) deltaDp / usableNow else 0f
                                         val resolved = resolveSplitDrag(raw, usableNow, activeSnap, limitsState.value)
