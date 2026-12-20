@@ -368,3 +368,38 @@ test('缺少 fork 或 rewind 原生能力时报 unsupported', async () => {
     await ctx.close();
   }
 });
+
+test('DeskOne 两个忙碌会话不阻塞第三个草稿，切换后端关闭旧会话', async t => {
+  const saved = process.env.DESKONE_ACP;
+  process.env.DESKONE_ACP = '1';
+  t.after(() => {
+    if (saved === undefined) delete process.env.DESKONE_ACP;
+    else process.env.DESKONE_ACP = saved;
+  });
+  const dataRoot = await mkdtemp(join(tmpdir(), 'deskone-parallel-'));
+  let count = 0;
+  let closed = 0;
+  const hub = new AgentHub({
+    dataRoot, maxLive: 2,
+    cliEnv: { cachedEnv: () => ({}), resolve: async () => ({}) },
+    load: async () => ({
+      ACP_PRESETS: [],
+      claudeBackend: { id: 'demo', open: async () => ({
+        ref: { sessionId: String(++count) },
+        status: 'running', subscribe: () => () => {}, history: async () => [],
+        dispose: async () => { closed++; }, capabilities: {},
+      }) },
+      codexBackend: { id: 'other' },
+    }),
+  });
+  t.after(async () => {
+    await hub.dispose();
+    await rm(dataRoot, { recursive: true, force: true });
+  });
+  for (let i = 0; i < 3; i++) {
+    await hub.start({ backendId: 'demo', target: { kind: 'create', cwd: dataRoot }, prepared: i === 2 });
+  }
+  assert.equal(closed, 0);
+  assert.deepEqual(await hub.closeAll('demo'), { closed: 3 });
+  assert.equal(closed, 3);
+});

@@ -262,14 +262,21 @@ class ProviderController(
         val channel = agent.channelOrNull()
         if (channel == null) { onResult(Result.failure(IllegalStateException("运行时没起来：Agent 主机尚未就绪"))); return }
         val base = ProviderValidator.normalizeBaseUrl(draft.baseUrl) ?: run { onResult(Result.failure(IllegalArgumentException("Base URL 格式不正确"))); return }
-        val key = draft.newKey.trim().takeIf { draft.keyTouched && it.isNotEmpty() }
-        if (key == null && (draft.keyRemoved || draft.id == null || draft.id.startsWith("pending-"))) {
+        val pending = draft.id?.takeIf { it.startsWith("pending-") }
+        val key = when {
+            draft.keyRemoved -> null
+            draft.keyTouched -> draft.newKey.trim().takeIf { it.isNotEmpty() }
+            pending != null -> vault.get(pendingKeyId(pending))
+            else -> null
+        }
+        val saved = if (pending == null) draft.id else draft.replaceId
+        if (key == null && (draft.keyRemoved || draft.keyTouched || saved == null)) {
             onResult(Result.failure(IllegalArgumentException("请先填写 API 密钥"))); return
         }
         scope.launch {
             runCatching {
                 channel.channelModels(
-                    channelId = draft.id?.takeIf { !it.startsWith("pending-") && key == null },
+                    channelId = saved?.takeIf { key == null },
                     endpoints = mapOf(draft.protocol.wire to base), key = key,
                 )
             }.onSuccess { onResult(Result.success(it)) }.onFailure { onResult(Result.failure(it)) }
@@ -280,14 +287,21 @@ class ProviderController(
         val channel = agent.channelOrNull()
         if (channel == null) { onResult(Result.failure(IllegalStateException("运行时没起来：Agent 主机尚未就绪"))); return }
         val base = ProviderValidator.normalizeBaseUrl(draft.baseUrl) ?: run { onResult(Result.failure(IllegalArgumentException("Base URL 格式不正确"))); return }
-        val key = draft.newKey.trim().takeIf { draft.keyTouched && it.isNotEmpty() }
-        if (key == null && (draft.keyRemoved || draft.id == null || draft.id.startsWith("pending-"))) {
+        val pending = draft.id?.takeIf { it.startsWith("pending-") }
+        val key = when {
+            draft.keyRemoved -> null
+            draft.keyTouched -> draft.newKey.trim().takeIf { it.isNotEmpty() }
+            pending != null -> vault.get(pendingKeyId(pending))
+            else -> null
+        }
+        val saved = if (pending == null) draft.id else draft.replaceId
+        if (key == null && (draft.keyRemoved || draft.keyTouched || saved == null)) {
             onResult(Result.failure(IllegalArgumentException("请先填写 API 密钥"))); return
         }
         scope.launch {
             runCatching {
                 channel.channelTest(
-                    channelId = draft.id?.takeIf { !it.startsWith("pending-") && key == null },
+                    channelId = saved?.takeIf { key == null },
                     protocol = draft.protocol.wire, baseUrl = base, key = key,
                     model = ProviderValidator.modelIds(draft.models).firstOrNull(),
                 )

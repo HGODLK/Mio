@@ -1427,7 +1427,8 @@ export class AgentHub {
         await Promise.all(this.#closing);
         continue;
       }
-      if (this.#live.size < this.#maxLive) break;
+      // DeskOne 允许并行会话和新草稿共存，空闲会话仍按超时回收。
+      if (process.env.DESKONE_ACP === '1' || this.#live.size < this.#maxLive) break;
       const victim = [...this.#live.values()].filter(live => this.#idle(live)).sort((a, b) => a.lastActive - b.lastActive)[0]
         ?? [...this.#live.values()].filter(live => this.#parkable(live)).sort((a, b) => a.lastActive - b.lastActive)[0];
       if (victim === undefined) {

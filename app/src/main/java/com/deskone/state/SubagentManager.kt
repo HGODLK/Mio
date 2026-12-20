@@ -175,6 +175,19 @@ internal class SubagentManager {
     private fun applyEvent(thread: ThreadLanes, event: JSONObject): Boolean {
         val type = jsonStr(event, "type") ?: return false
         return when (type) {
+            "tool.call" -> {
+                val parent = jsonStr(event, "parentCallId")
+                if (parent != null) return routeToLane(thread, parent, event)
+                if (jsonStr(event, "name") != "agy_subagent") return false
+                val call = jsonStr(event, "callId") ?: return false
+                val args = runCatching { JSONObject(event.optString("argsJson")) }.getOrNull()
+                val description = listOf("description", "task", "prompt", "message").firstNotNullOfOrNull {
+                    args?.optString(it)?.takeIf(String::isNotBlank)
+                } ?: event.optJSONObject("presentation")?.optString("title")
+                subagentStart(thread, JSONObject().put("agentId", "agy:$call").put("parentCallId", call)
+                    .put("description", description).put("kind", "Antigravity").put("time", timeOf(event)))
+                true
+            }
             "subagent.start" -> { subagentStart(thread, event); true }
             "subagent.progress" -> subagentProgress(thread, event)
             "subagent.end" -> subagentEnd(thread, event)
@@ -270,6 +283,7 @@ internal class SubagentManager {
         if (lane.status != SubagentStatus.RUNNING || lane.background) return false
         lane.status = if (event.optBoolean("isError", false)) SubagentStatus.FAILED else SubagentStatus.COMPLETED
         lane.endedAtMs = timeOf(event)
+        if (lane.agentId == "agy:$callId") lane.summary = (jsonStr(event, "errorText") ?: jsonStr(event, "text"))?.take(4000)
         lane.endedByToolResult = true
         return true
     }
@@ -400,7 +414,7 @@ internal class SubagentManager {
 
     fun runningAgentIds(threadId: String): List<String> = synchronized(lock) {
         threads[threadId]?.lanes?.values
-            ?.filter { it.status == SubagentStatus.RUNNING }
+            ?.filter { it.status == SubagentStatus.RUNNING && !it.agentId.startsWith("agy:") }
             ?.map { it.agentId }
             ?.distinct()
             ?: emptyList()
@@ -408,6 +422,7 @@ internal class SubagentManager {
 
     /** 标记某个子代理正在停止；重复调用或在非运行状态下返回 false。 */
     fun beginStop(threadId: String, agentId: String): Boolean {
+        if (agentId.startsWith("agy:")) return false
         var started = false
         synchronized(lock) {
             val thread = threads[threadId]

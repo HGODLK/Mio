@@ -106,7 +106,7 @@ internal object AgentToolNormalizer {
                 args.str("prompt")?.let { put("prompt", it) }
             })
             "WebSearch", "web_search" -> to("web_search", JSONObject().put("query", first("query") ?: title ?: ""))
-            "Agent", "Task", "collab_agent", "spawn_agent", "subagent", "delegate_task" ->
+            "Agent", "Task", "collab_agent", "spawn_agent", "subagent", "delegate_task", "agy_subagent" ->
                 to("subagent", JSONObject(args.toString()).apply {
                     put("description", first("description", "nickname", "name") ?: title ?: "")
                     first("prompt", "message")?.let { put("prompt", it) }

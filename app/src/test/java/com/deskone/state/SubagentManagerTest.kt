@@ -13,6 +13,19 @@ import org.junit.Test
 
 /** 子代理名册、lane 隔离、授权优先、停止与历史分页的状态机测试。 */
 class SubagentManagerTest {
+    @Test fun agy委派随工具结果结束且不冒充可控制的远端会话() {
+        val manager = SubagentManager()
+        val call = event("tool.call").put("name", "agy_subagent").put("callId", "c")
+            .put("argsJson", JSONObject().put("task", "整理目录").toString())
+        manager.reset("t", listOf(call))
+        assertEquals("整理目录", manager.states.value.getValue("t").items.single().description)
+        assertFalse(manager.beginStop("t", "agy:c"))
+        manager.applyEvents("t", listOf(event("tool.result").put("callId", "c").put("text", "完成")))
+        val item = manager.states.value.getValue("t").items.single()
+        assertEquals(SubagentStatus.COMPLETED, item.status)
+        assertEquals("完成", item.summary)
+    }
+
     private fun event(type: String, time: Long = 1000L) = JSONObject().put("type", type).put("time", time)
 
     @Test fun 名册来自真实subagent事件并保留用量状态与时间() {

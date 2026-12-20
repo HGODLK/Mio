@@ -28014,7 +28014,9 @@ var AcpTranslator = class {
     }
     this.afterTool = true;
     const todo = this.agentKey === "agy" && call.name === "update_steps";
-    const name = todo ? "update_steps" : acpToolName(call);
+    // agy 在 ACP 的通用工具类别之外提供原始工具名，保留委派语义。
+    const delegated = this.agentKey === "agy" && /^(?:spawn_agent|delegate_task|(?:run_|invoke_|call_|spawn_)?sub_?agent|new_task)$/i.test(call.name ?? "");
+    const name = delegated ? "agy_subagent" : todo ? "update_steps" : acpToolName(call);
     this.tools.set(call.toolCallId, { step: this.step, name, todo, call: { toolCallId: call.toolCallId }, output: "" });
     events.push({ type: "tool.call", seq: ++this.seq, turn: this.turn, step: this.step, callId: call.toolCallId, name, argsJson: JSON.stringify(acpToolInput(call)), presentation: todo ? { card: "todo" } : acpCallPresentation(call, this.paths), time: now() });
     events.push(...this.toolUpdate(call));

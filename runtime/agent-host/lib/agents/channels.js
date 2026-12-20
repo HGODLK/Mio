@@ -284,12 +284,12 @@ function authCandidates(protocol, defaultAuths, key, authHeader) {
 
 /** The model ids in a list answer: OpenAI's and Anthropic's `data`, Gemini's `models`, or a bare list. */
 function modelIds(body) {
-  const rows = [body, body?.data, body?.models].find(Array.isArray);
+  const rows = [body, body?.data, body?.models, body?.data?.models, body?.data?.list, body?.result?.data, body?.result?.models].find(Array.isArray);
   if (rows === undefined) return [];
   const ids = rows
     // Gemini also lists what cannot chat (embeddings and the like).
     .filter(row => !Array.isArray(row?.supportedGenerationMethods) || row.supportedGenerationMethods.includes('generateContent'))
-    .map(row => (typeof row === 'string' ? row : row?.id ?? row?.name))
+    .map(row => (typeof row === 'string' ? row : row?.id ?? row?.model_id ?? row?.model ?? row?.name))
     .filter(id => text(id, 256))
     .map(id => id.trim().replace(/^models\//, ''));
   return [...new Set(ids)].sort();
@@ -302,28 +302,37 @@ function modelIds(body) {
 export async function listChannelModels({ endpoints, key, authHeader, headers: extraHeaders }, { timeoutMs = 15_000 } = {}) {
   let failure;
   for (const protocol of Object.keys(MODEL_LISTS).filter(each => endpoints[each] !== undefined)) {
-    const [urls, defaultAuths] = MODEL_LISTS[protocol](endpoints[protocol], key);
+    const original = endpoints[protocol];
+    const base = original.replace(/\/(?:chat\/completions|responses|messages|models)\/?$/i, '').replace(/\/+$/, '');
+    const [urls, defaultAuths] = MODEL_LISTS[protocol](original, key);
+    if (original !== base && base) urls.push(...MODEL_LISTS[protocol](base, key)[0]);
+    // 兼容网关可能只提供无分页参数的列表，或要求显式带 v1。始终留在配置的地址下。
+    if (base && protocol !== 'gemini') {
+      if (!base.endsWith('/v1')) urls.push(base + '/v1/models');
+      urls.push(base + '/models');
+    }
     const auths = authCandidates(protocol, defaultAuths, key, authHeader);
-    for (const url of urls) {
-      let tryNextUrl = false;
+    for (const url of new Set(urls)) {
       for (const auth of auths) {
         const headers = extraHeaders ? { ...extraHeaders, ...auth } : auth;
         try {
           const response = await fetch(url, { headers, redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) });
           if (!response.ok) {
             failure ??= `HTTP ${response.status}`;
-            if (response.status === 404 || response.status === 405) tryNextUrl = true;
+            if ([404, 405].includes(response.status)) break;
+            if (response.status === 429) throw new AgentError('models-unavailable', 'HTTP 429');
             continue;
           }
           const ids = modelIds(await response.json());
           if (ids.length > 0) return ids.slice(0, 1000);
           failure ??= 'no model list';
         } catch (error) {
+          if (error instanceof AgentError) throw error;
           failure ??= error.name === 'TimeoutError' ? 'timeout' : error.name === 'SyntaxError' ? 'no model list' : 'unreachable';
         }
         break;
       }
-      if (!tryNextUrl) break;
+
     }
   }
   throw new AgentError('models-unavailable', failure ?? 'no address to ask');
