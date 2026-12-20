@@ -100,7 +100,8 @@ import java.util.Locale
 internal fun DeviceWorkspaceFlow(
     graph: AppGraph,
     onClose: () -> Unit,
-    onBound: (Project) -> Unit,
+    onBound: (Project) -> Unit = {},
+    onBrowse: ((String) -> Unit)? = null,
     embedded: Boolean = false,
     onSystemPick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -120,6 +121,7 @@ internal fun DeviceWorkspaceFlow(
             graph = graph,
             onDismiss = onClose,
             onBound = onBound,
+            onBrowse = onBrowse,
             embedded = embedded,
             onSystemPick = onSystemPick,
             modifier = modifier,
@@ -226,7 +228,8 @@ private fun InlineDeviceAccessCard(
 internal fun DeviceFolderPicker(
     graph: AppGraph,
     onDismiss: () -> Unit,
-    onBound: (Project) -> Unit,
+    onBound: (Project) -> Unit = {},
+    onBrowse: ((String) -> Unit)? = null,
     embedded: Boolean = false,
     onSystemPick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -239,7 +242,10 @@ internal fun DeviceFolderPicker(
     var selectedLocation by remember { mutableStateOf<String?>(null) }
     var locating by remember { mutableStateOf(true) }
     var locationsError by remember { mutableStateOf<String?>(null) }
-    var currentPath by remember { mutableStateOf<String?>(null) }
+    var currentPath by remember {
+        val initial = graph.workspace.currentProject()?.guestPath
+        mutableStateOf(initial?.takeIf { onBrowse != null && DevicePathPolicy.isDirectPath(it) })
+    }
     var volumeRoot by remember { mutableStateOf("") }
     var rootLabel by remember { mutableStateOf("内部存储") }
     var crumbs by remember { mutableStateOf<List<DeviceCrumb>>(emptyList()) }
@@ -298,7 +304,7 @@ internal fun DeviceFolderPicker(
             canWrite = listing.canWrite
             entries = listing.entries
             selectedPath = selectedPath?.takeIf { selected -> listing.entries.any { it.path == selected } }
-                ?: listing.entries.firstOrNull { it.isDirectory }?.path
+
         }.onFailure { error ->
             entries = emptyList()
             selectedPath = null
@@ -386,9 +392,16 @@ internal fun DeviceFolderPicker(
         }
     }
 
+    val selectedEntry = entries.firstOrNull { it.path == selectedPath && it.isDirectory }
+    val target = folderTarget(currentPath, selectedEntry?.path)
+
     fun bindCurrent() {
-        val path = currentPath ?: return
-        if (binding) return
+        val path = target ?: return
+        if (binding || loading || loadError != null) return
+        if (onBrowse != null) {
+            runCatching { onBrowse(path) }.onFailure { bindError = it.message ?: "无法打开目录" }
+            return
+        }
         binding = true
         bindError = null
         runCatching { graph.workspaceManager.setDeviceWorkspace(path) }
@@ -417,8 +430,13 @@ internal fun DeviceFolderPicker(
         selectedLocation = locations[next].path
     }
 
-    val selectedEntry = entries.firstOrNull { it.path == selectedPath }
-    val autoName = currentPath?.let { DevicePathPolicy.displayName(it) }
+    val autoName = target?.takeIf { onBrowse == null }?.let { DevicePathPolicy.displayName(it) }
+    val confirmLabel = when {
+        binding -> "正在创建工作区…"
+        onBrowse != null -> if (selectedEntry != null) "打开选中文件夹" else "打开当前目录"
+        selectedEntry != null -> "选中文件夹作为工作区"
+        else -> "当前目录作为工作区"
+    }
 
     val content: @Composable (onCancel: () -> Unit) -> Unit = { onCancel ->
         Column(
@@ -428,7 +446,7 @@ internal fun DeviceFolderPicker(
             if (!embedded) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        "打开设备文件夹",
+                        if (onBrowse != null) "切换浏览目录" else "打开设备文件夹",
                         color = palette.textPrimary, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                     )
@@ -448,7 +466,8 @@ internal fun DeviceFolderPicker(
                 }
             }
             Text(
-                "开启全盘访问后，可直连的目录会直接修改原文件。其他目录使用同步副本。",
+                if (onBrowse != null) "仅切换文件树目录，编辑将直接写入原文件。"
+                else "开启全盘访问后，可直连的目录会直接修改原文件。其他目录使用同步副本。",
                 color = palette.textSecondary, fontSize = DeskType.detail, lineHeight = 20.sp,
             )
 
@@ -622,7 +641,7 @@ internal fun DeviceFolderPicker(
                                 entry = entry,
                                 selected = entry.path == selectedPath,
                                 onClick = {
-                                    selectedPath = entry.path
+                                    selectedPath = entry.path.takeUnless { it == selectedPath }
                                     runCatching { listFocus.requestFocus() }
                                 },
                                 onDoubleClick = { if (entry.isDirectory) enter(entry.path, volumeRoot, rootLabel) },
@@ -637,7 +656,7 @@ internal fun DeviceFolderPicker(
             Text(
                 when {
                     currentPath == null -> "请选择存储位置"
-                    selectedEntry?.isDirectory == true -> "已选文件夹：${selectedEntry.name}（双击或 Enter 进入）"
+                    selectedEntry != null -> "已选文件夹：${selectedEntry.name}（双击或 Enter 进入）"
                     else -> "当前目录：${DevicePathPolicy.displayName(currentPath.orEmpty())}"
                 },
                 color = palette.textMuted, fontSize = DeskType.caption, maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -652,7 +671,7 @@ internal fun DeviceFolderPicker(
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (currentPath != null) {
                         SettingsChoice(
-                            if (binding) "正在创建工作区…" else "用当前目录创建工作区",
+                            confirmLabel,
                             true,
                             ::bindCurrent,
                             enabled = !loading && !binding && loadError == null,
@@ -668,7 +687,7 @@ internal fun DeviceFolderPicker(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                     if (currentPath != null) {
                         SettingsChoice(
-                            if (binding) "正在创建工作区…" else "当前目录作为工作区",
+                            confirmLabel,
                             true,
                             ::bindCurrent,
                             enabled = !loading && !binding && loadError == null,
@@ -771,3 +790,6 @@ private fun formatDeviceSize(bytes: Long): String = when {
     bytes < 1024L * 1024L * 1024L -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
     else -> String.format(Locale.US, "%.1f GB", bytes / (1024.0 * 1024.0 * 1024.0))
 }
+
+internal fun folderTarget(current: String?, selectedDirectory: String?): String? =
+    current?.let { selectedDirectory ?: it }

@@ -190,6 +190,7 @@ fun ChatPane(
                         },
                         onRevealFile = { path ->
                             graph.shell.selectTab(WorkbenchTab.CODE)
+                            graph.fileBrowser.follow(false)
                             graph.workspace.openFile(path)
                         },
                         onEditUser = { content ->
@@ -372,12 +373,13 @@ fun ChatPane(
  * 消息里的工作区路径按文件类型进入对应工作台：文档 / 图片 / 音频 / 视频等由 [OfficeFileTypes.isListed] 收录的类型
  * 统一进 Office 预览（避免音频、视频等落到代码编辑器），其余源码与普通文本仍走代码区。
  */
-internal fun openWorkspaceFile(graph: AppGraph, path: String) {
+internal fun openWorkspaceFile(graph: AppGraph, path: String, fromBrowser: Boolean = false) {
     if (OfficeFileTypes.isListed(path)) {
         val office = OfficeFileTypes.isOffice(path)
         graph.shell.selectTab(if (office) WorkbenchTab.OFFICE else WorkbenchTab.DOCUMENTS)
-        (if (office) graph.office else graph.documents).openPath(path)
+        (if (office) graph.office else graph.documents).openPath(path, graph.workspace.currentProject())
     } else {
+        if (!fromBrowser) graph.fileBrowser.follow(false)
         graph.shell.selectTab(WorkbenchTab.CODE)
         graph.workspace.openFile(path)
     }

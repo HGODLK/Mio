@@ -79,6 +79,7 @@ internal fun AppGraph.handleShortcut(event: KeyEvent): Boolean {
     if (WorkbenchTab.CODE in shellState.panes &&
         event.keyCode in listOf(KeyEvent.KEYCODE_S, KeyEvent.KEYCODE_W, KeyEvent.KEYCODE_PAGE_DOWN)
     ) {
+        val workspace = fileBrowser.editor.value
         val editor = workspace.state.value
         val path = editor.selectedPath ?: return false
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {

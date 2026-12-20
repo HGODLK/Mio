@@ -60,10 +60,10 @@ object WorkspaceScanner {
     }
 
     fun listChildren(rootInput: File, relativeDir: String = ""): List<WorkspaceFile> {
-        val root = runCatching { rootInput.canonicalFile }.getOrNull() ?: return emptyList()
-        val dir = if (relativeDir.isBlank()) root else outside(root, relativeDir) ?: return emptyList()
-        if (!dir.isDirectory) return emptyList()
-        val children = runCatching { dir.listFiles() }.getOrNull() ?: return emptyList()
+        val root = rootInput.canonicalFile
+        val dir = if (relativeDir.isBlank()) root else outside(root, relativeDir) ?: error("目录路径不可访问")
+        check(dir.isDirectory) { "目录不存在或无法访问" }
+        val children = dir.listFiles() ?: error("读取目录失败，请检查访问权限和存储设备")
         return children.mapNotNull { child ->
             val name = child.name
             val relative = if (relativeDir.isBlank()) name else "$relativeDir/$name"

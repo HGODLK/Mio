@@ -96,10 +96,22 @@ private enum class EditorMode { EDIT, DIFF }
 
 @Composable
 fun CodeTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
+    val editor by graph.fileBrowser.editor.collectAsState()
+    val browserGraph = remember(graph, editor) { graph.copy(workspace = editor) }
+    FileEditorPane(browserGraph, modifier)
+}
+
+@Composable
+private fun FileEditorPane(graph: AppGraph, modifier: Modifier) {
     val palette = LocalDeskPalette.current
     val context = LocalContext.current
     val state by graph.workspace.state.collectAsState()
-    var notified by remember { mutableStateOf<String?>(null) }
+    val syncStates by graph.workspaceManager.syncStates.collectAsState()
+    val syncedAt = syncStates[state.projectId]?.lastSyncAt ?: 0L
+    LaunchedEffect(state.projectId, syncedAt) {
+        if (syncedAt > 0L) graph.workspace.refresh()
+    }
+    var notified by remember(state.projectId) { mutableStateOf<String?>(null) }
     // 新建、删除、改名、移动、保存与冲突结果同时给一条轻量提示，不必只盯顶部状态文字。
     LaunchedEffect(state.statusMessage) {
         val message = state.statusMessage ?: return@LaunchedEffect

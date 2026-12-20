@@ -92,7 +92,7 @@ internal fun Explorer(graph: AppGraph, state: WorkspaceUiState, onOperation: (Fi
             // 图片与音视频走文档工作台端内预览，其余文件仍进入代码编辑器。
             val kind = OfficeFileTypes.kindOf(row.path)
             if (kind == OfficeFileKind.IMAGE || kind == OfficeFileKind.AUDIO || kind == OfficeFileKind.VIDEO || kind == OfficeFileKind.PDF || OfficeFileTypes.isOffice(row.path)) {
-                com.mio.ui.chat.openWorkspaceFile(graph, row.path)
+                com.mio.ui.chat.openWorkspaceFile(graph, row.path, fromBrowser = true)
             } else {
                 graph.workspace.openFile(row.path)
             }
@@ -123,8 +123,12 @@ internal fun Explorer(graph: AppGraph, state: WorkspaceUiState, onOperation: (Fi
     }
     Column(Modifier.fillMaxHeight().width(204.dp).background(palette.low.copy(alpha = .32f))) {
         Row(Modifier.fillMaxWidth().height(32.dp).padding(start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(state.projectName, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                fontWeight = FontWeight.SemiBold, color = palette.textPrimary, fontSize = DeskType.caption)
+            Row(Modifier.weight(1f).fillMaxHeight().clickable { deviceWorkspaceOpen = true },
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(state.projectName, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    fontWeight = FontWeight.SemiBold, color = palette.textPrimary, fontSize = DeskType.caption)
+                Icon(Icons.Rounded.KeyboardArrowDown, "切换浏览目录", Modifier.size(16.dp), tint = palette.textMuted)
+            }
             DeskIconButton(Icons.Rounded.NoteAdd, "新建文件", { action("新建文件") }, size = 25.dp, iconSize = 15.dp)
             DeskIconButton(Icons.Rounded.CreateNewFolder, "新建文件夹", { action("新建文件夹") }, size = 25.dp, iconSize = 15.dp)
             DeskIconButton(Icons.Rounded.Refresh, "刷新文件树", { graph.workspace.refresh() }, size = 25.dp, iconSize = 15.dp)
@@ -132,6 +136,10 @@ internal fun Explorer(graph: AppGraph, state: WorkspaceUiState, onOperation: (Fi
             Box(Modifier.onGloballyPositioned { anchor = it.boundsInWindow() }) {
                 DeskIconButton(Icons.Rounded.MoreHoriz, "文件操作", { menu = anchor }, size = 25.dp, iconSize = 15.dp)
             }
+        }
+        if (graph.workspace.currentProject()?.browserOnly == true) {
+            Text("‹ 返回当前工作区", color = palette.accent, fontSize = DeskType.caption,
+                modifier = Modifier.fillMaxWidth().clickable { graph.fileBrowser.follow() }.padding(8.dp))
         }
         AnchoredPopup(menu != null, { menu = null }, anchorBounds = menu ?: anchor, alignEnd = false, modifier = Modifier.width(222.dp)) {
             PopupCard {
@@ -141,14 +149,11 @@ internal fun Explorer(graph: AppGraph, state: WorkspaceUiState, onOperation: (Fi
             }
         }
         if (rows.isEmpty()) Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(if (state.loading) "加载中…" else "空文件夹", color = palette.textMuted, fontSize = DeskType.caption)
-            if (!state.loading) {
-                DeskPill(
-                    "设备文件",
-                    color = palette.accent,
-                    background = palette.accentSoft,
-                    onClick = { deviceWorkspaceOpen = true },
-                )
+            Text(if (state.loading) "加载中…" else state.treeError ?: "空文件夹",
+                color = if (state.treeError == null) palette.textMuted else palette.danger, fontSize = DeskType.caption)
+            if (state.treeError != null) {
+                DeskPill("重试", color = palette.accent, background = palette.accentSoft,
+                    onClick = { graph.workspace.refresh() })
             }
         }
         ExplorerList(rows, open, cursor, Modifier.fillMaxSize().focusRequester(focus).onPreviewKeyEvent { event ->
@@ -174,7 +179,11 @@ internal fun Explorer(graph: AppGraph, state: WorkspaceUiState, onOperation: (Fi
             activate = { row -> focus.requestFocus(); activate(row) })
     }
     if (deviceWorkspaceOpen) {
-        DeviceWorkspaceFlow(graph = graph, onClose = { deviceWorkspaceOpen = false }, onBound = { deviceWorkspaceOpen = false })
+        DeviceWorkspaceFlow(graph = graph, onClose = { deviceWorkspaceOpen = false },
+            onBrowse = { path ->
+                graph.fileBrowser.browse(path)
+                deviceWorkspaceOpen = false
+            })
     }
 }
 

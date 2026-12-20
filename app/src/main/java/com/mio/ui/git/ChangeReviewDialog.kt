@@ -143,6 +143,7 @@ internal fun ChangeReviewDialog(graph: AppGraph) {
                     if (path.staged || dirty || current.before == null || current.after == null) null
                     else { block ->
                         if (graph.threads.selectedProjectId.value == project.id) {
+                            graph.fileBrowser.follow(false)
                             graph.workspace.previewRevert(path.name, current.after.text, current.applyBlock(block, true)!!.text)
                             graph.shell.selectTab(WorkbenchTab.CODE)
                             close()

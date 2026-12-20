@@ -129,6 +129,8 @@ data class Project(
     /** SAF 源目录授权 URI；运行时操作的是 rootfs 内真实工作副本。 */
     val sourceTreeUri: String? = null,
     val locationLabel: String = "/root/workspace",
+    /** 仅供本地文件窗口使用，不进入工作区列表、会话或运行时。 */
+    val browserOnly: Boolean = false,
 )
 
 enum class WorkspaceStorageKind(val label: String) {

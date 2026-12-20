@@ -26,7 +26,7 @@ import java.nio.file.StandardCopyOption
 class WorkspaceController(
     private val repository: WorkspaceRepository,
     private val scope: CoroutineScope,
-    private val workbench: WorkspaceWorkbenchController,
+    private val workbench: WorkspaceWorkbenchController?,
 ) {
     private val _state = MutableStateFlow(WorkspaceUiState())
     val state: StateFlow<WorkspaceUiState> = _state.asStateFlow()
@@ -38,14 +38,14 @@ class WorkspaceController(
     private val tabs get() = tabsFor(_state.value.projectId)
 
     private fun tabsFor(projectId: String): EditorTabs = editors.getOrPut(projectId) {
-        val saved = workbench.stateOf(projectId).editor
+        val saved = workbench?.stateOf(projectId)?.editor ?: return@getOrPut EditorTabs()
         EditorTabs.restored(saved.openPaths, saved.selectedPath)
     }
 
     /** 把当前工作区的打开页签与当前文件写回工作台记忆；未保存草稿仍只在本进程的 EditorTabs 中保留。 */
     private fun persistEditorMemory(projectId: String, openPaths: List<String>, selectedPath: String?) {
         if (projectId.isBlank()) return
-        workbench.rememberEditor(projectId, openPaths, selectedPath)
+        workbench?.rememberEditor(projectId, openPaths, selectedPath)
     }
 
     private val saves = mutableSetOf<Pair<String, String>>()
@@ -60,34 +60,45 @@ class WorkspaceController(
         if (currentProject?.id == project.id && currentProject?.guestPath == project.guestPath && (loadedProjectId == project.id || _state.value.loading)) {
             currentProject = project
             _state.update { it.copy(projectName = project.name) }
-            workbench.selectWorkspace(project.id)
+            workbench?.selectWorkspace(project.id)
             return
         }
         val previousId = _state.value.projectId
         if (previousId.isNotBlank() && previousId != project.id) {
             persistEditorMemory(previousId, tabs.openPaths, _state.value.selectedPath ?: tabs.current)
         }
-        workbench.selectWorkspace(project.id)
+        workbench?.selectWorkspace(project.id)
         currentProject = project
+        loadedProjectId = null
         val generation = ++projectGeneration
         documentGeneration++
         fileJob?.cancel()
         directoryRequests.clear()
-        directoryGeneration++
+        val initialTree = ++directoryGeneration
         lastDiskHash = null
         _state.value = WorkspaceUiState(projectId = project.id, projectName = project.name, loading = true)
         scope.launch {
             val result = withContext(Dispatchers.IO) {
-                runCatching { repository.listChildren(project) }.getOrDefault(emptyList()) to runCatching { repository.changes(project) }.getOrElse { GitChangeSet() }
+                runCatching {
+                    val rows = repository.listChildren(project)
+                    Triple(rows, runCatching { repository.changes(project) }.getOrElse { GitChangeSet() },
+                        repository.root(project).absolutePath)
+                }
             }
             if (generation != projectGeneration || currentProject?.id != project.id) return@launch
+            if (initialTree != directoryGeneration) return@launch
+            val loaded = result.getOrElse { error ->
+                loadedProjectId = null
+                _state.update { it.copy(loading = false, treeError = error.message ?: "读取目录失败") }
+                return@launch
+            }
             loadedProjectId = project.id
             _state.update { it.copy(
                 projectId = project.id,
                 projectName = project.name,
-                rootPath = runCatching { repository.root(project).absolutePath }.getOrDefault(""),
-                directoryChildren = it.directoryChildren + ("" to result.first),
-                git = result.second,
+                rootPath = loaded.third,
+                directoryChildren = it.directoryChildren + ("" to loaded.first),
+                git = loaded.second,
                 loading = false,
             ) }
             if (_state.value.selectedPath == null) tabs.current?.let(::openFile)
@@ -104,10 +115,15 @@ class WorkspaceController(
         directoryRequests[relativeDir] = dirGen
         scope.launch {
             val children = withContext(Dispatchers.IO) {
-                runCatching { repository.listChildren(project, relativeDir) }.getOrElse { emptyList() }
+                runCatching { repository.listChildren(project, relativeDir) }
             }
             if (projectGen != projectGeneration || dirGen != directoryGeneration || currentProject?.id != project.id) return@launch
-            _state.update { it.copy(directoryChildren = it.directoryChildren + (relativeDir to children)) }
+            directoryRequests.remove(relativeDir)
+            children.onSuccess { rows ->
+                _state.update { it.copy(directoryChildren = it.directoryChildren + (relativeDir to rows)) }
+            }.onFailure { error ->
+                _state.update { it.copy(statusMessage = error.message ?: "读取子目录失败") }
+            }
         }
     }
 
@@ -282,6 +298,12 @@ class WorkspaceController(
     }
 
     fun refresh(markMessage: Boolean = false) {
+        if (_state.value.treeError != null || _state.value.loading && loadedProjectId != currentProject?.id) {
+            loadedProjectId = null
+            _state.update { it.copy(loading = false) }
+            currentProject?.let(::setProject)
+            return
+        }
         refreshInternal(null, if (markMessage) "工作区与 Git 状态已刷新" else null)
     }
 
@@ -300,27 +322,33 @@ class WorkspaceController(
         val refreshGen = ++directoryGeneration
         directoryRequests.clear()
         scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                val rootChildren = repository.listChildren(project)
-                val git = repository.changes(project)
-                val selected = before.selectedPath
-                var diskText: String? = null
-                var diskHash: String? = null
-                var conflict = false
-                var deleted = false
-                if (selected != null && baseline != null) {
-                    val file = runCatching { repository.safeFile(project, selected) }.getOrNull()
-                    if (file != null && file.isFile) {
-                        diskHash = runCatching { repository.sha256(file) }.getOrNull()
-                        if (diskHash != baseline) {
-                            if (!before.editorDirty) diskText = runCatching { repository.readText(project, selected) }.getOrNull()
-                            else conflict = true
-                        }
-                    } else if (file != null && !file.isFile) deleted = true
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching {
+                    val rootChildren = repository.listChildren(project)
+                    val git = runCatching { repository.changes(project) }.getOrElse { GitChangeSet() }
+                    val selected = before.selectedPath
+                    var diskText: String? = null
+                    var diskHash: String? = null
+                    var conflict = false
+                    var deleted = false
+                    if (selected != null && baseline != null) {
+                        val file = runCatching { repository.safeFile(project, selected) }.getOrNull()
+                        if (file != null && file.isFile) {
+                            diskHash = runCatching { repository.sha256(file) }.getOrNull()
+                            if (diskHash != baseline) {
+                                if (!before.editorDirty) diskText = runCatching { repository.readText(project, selected) }.getOrNull()
+                                else conflict = true
+                            }
+                        } else if (file != null && !file.isFile) deleted = true
+                    }
+                    RefreshResult(rootChildren, git, diskText, diskHash, conflict, deleted, selected)
                 }
-                RefreshResult(rootChildren, git, diskText, diskHash, conflict, deleted, selected)
             }
             if (projectGen != projectGeneration || refreshGen != directoryGeneration || currentProject?.id != projectId) return@launch
+            val result = outcome.getOrElse { error ->
+                _state.update { it.copy(loading = false, directoryChildren = emptyMap(), treeError = error.message ?: "读取目录失败") }
+                return@launch
+            }
             if (documentGeneration != documentGen || lastDiskHash != baseline || _state.value.editorText != before.editorText) {
                 _state.update { it.copy(directoryChildren = mapOf("" to result.rootChildren), treeVersion = it.treeVersion + 1, git = result.git) }
                 return@launch

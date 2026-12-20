@@ -175,7 +175,9 @@ class WorkspaceRepository(private val context: Context) {
         val guest = project.guestPath ?: project.relativePath
         if (project.storageKind == WorkspaceStorageKind.DEVICE_DIRECT) {
             val file = File(guest).canonicalFile
-            require(directAllowed(context) && file.path == guest && DevicePathPolicy.isDirectPath(guest) && file.isDirectory && file.canRead()) {
+            val allowed = if (project.browserOnly) com.mio.data.storage.DeviceStorageAccess(context).refresh().granted
+                else directAllowed(context)
+            require(allowed && file.path == guest && DevicePathPolicy.isDirectPath(guest) && file.isDirectory && file.canRead()) {
                 "设备目录不可用，请检查存储设备和全盘访问权限"
             }
             return file
@@ -191,7 +193,7 @@ class WorkspaceRepository(private val context: Context) {
 
     /** 按需读取单层目录；大目录不会在展开前递归扫描。 */
     fun listChildren(project: Project, relativeDir: String = ""): List<WorkspaceFile> {
-        val root = runCatching { root(project).canonicalFile }.getOrNull() ?: return emptyList()
+        val root = root(project).canonicalFile
         return WorkspaceScanner.listChildren(root, relativeDir)
     }
 

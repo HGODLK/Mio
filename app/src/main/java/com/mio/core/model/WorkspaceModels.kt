@@ -49,6 +49,7 @@ data class WorkspaceUiState(
     val editorExternalConflict: Boolean = false,
     val selectedDiff: FileDiff? = null,
     val loading: Boolean = false,
+    val treeError: String? = null,
     val statusMessage: String? = null,
 )
 

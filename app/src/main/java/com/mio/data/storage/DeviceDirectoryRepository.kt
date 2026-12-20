@@ -85,7 +85,11 @@ class DeviceDirectoryRepository(
             )
         }
         val volumeRoot = volumeRootFor(normalized)
-        val rootLabel = if (volumeRoot == internalRoot()) "内部存储" else "SD 卡"
+        val rootLabel = when (volumeRoot) {
+            internalRoot() -> "内部存储"
+            DevicePathPolicy.MUMU_ROOT -> "MuMu 共享文件"
+            else -> "SD 卡"
+        }
         DeviceListing(
             path = normalized,
             volumeRoot = volumeRoot,

@@ -7,7 +7,10 @@ import com.mio.ui.chat.openWorkspaceFile
 
 @Composable
 internal fun FileChooser(graph: AppGraph, dismiss: () -> Unit, insert: ((String) -> Unit)? = null) {
-    val project = remember { graph.threads.currentProject() }
+    val browser by graph.fileBrowser.editor.collectAsState()
+    val editor = if (insert == null) browser else graph.workspace
+    val editorState by editor.state.collectAsState()
+    val project = editor.currentProject() ?: graph.threads.currentProject()
     val accessMode by graph.features.fileAccessMode.collectAsState()
     val whitelist by graph.features.selectedFiles.collectAsState()
     val materialized by graph.features.materializedSelectedPaths.collectAsState()
@@ -18,14 +21,15 @@ internal fun FileChooser(graph: AppGraph, dismiss: () -> Unit, insert: ((String)
             whitelist.filter { it.guestPath in materialized }.associate { it.guestPath to it.name }
         } else emptyMap()
     }
-    val paths by produceState<List<String>?>(null, project.id, whitelistPaths) {
-        value = (whitelistPaths.keys + graph.workspace.pathsForPicker(project)).distinct()
+    val paths by produceState<List<String>?>(null, project.id, editorState.treeVersion, whitelistPaths) {
+        value = null
+        value = (whitelistPaths.keys + editor.pathsForPicker(project)).distinct()
     }
     val verb = if (insert == null) "打开" else "引用"
     SearchChooser("$verb · ${project.name} / 搜索文件路径", dismiss) { query ->
         val files = paths
         if (files == null) listOf(Entry("正在读取工作区…", "") {})
-        else remember(files, query) {
+        else remember(files, query, project.id, editor) {
             val needle = query.trim()
             files.asSequence().filter { path -> path.contains(needle, true) || whitelistPaths[path]?.contains(needle, true) == true }
                 .sortedBy { path -> !(whitelistPaths[path] ?: path.substringAfterLast('/')).startsWith(needle, true) }
@@ -36,12 +40,12 @@ internal fun FileChooser(graph: AppGraph, dismiss: () -> Unit, insert: ((String)
                         title = whitelistName ?: path.substringAfterLast('/'),
                         hint = if (whitelistName != null) "全局白名单" else path.substringBeforeLast('/', "根目录"),
                     ) {
-                        if (graph.threads.selectedProjectId.value != project.id) {
+                        if (editor.currentProject()?.id != project.id || (insert == null && graph.fileBrowser.editor.value !== editor)) {
                             graph.shell.showToast("工作区已切换，请重新选择")
                         } else if (insert != null) {
                             insert(path)
                         } else {
-                            openWorkspaceFile(graph, path)
+                            openWorkspaceFile(graph.copy(workspace = editor), path, fromBrowser = true)
                         }
                     }
                 }.toList()

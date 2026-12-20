@@ -49,6 +49,7 @@ class OfficeController(
 
     private val documentPaths = mutableMapOf<String, String>()
     private fun rememberPath(projectId: String, path: String) {
+        if (projectId.startsWith("browse:")) return
         if (documents) documentPaths[projectId] = path else workbench.rememberOffice(projectId, path)
     }
 
@@ -57,13 +58,13 @@ class OfficeController(
         if (previousId.isNotBlank() && previousId != project.id) {
             _state.value.selectedPath?.let { path -> rememberPath(previousId, path) }
         }
-        workbench.selectWorkspace(project.id)
+        if (!project.browserOnly) workbench.selectWorkspace(project.id)
         currentProject = project
         listGeneration++
         documentGeneration++
         listJob?.cancel()
         documentJob?.cancel()
-        val savedPath = if (documents) documentPaths[project.id] else workbench.stateOf(project.id).officePath?.takeIf(OfficeFileTypes::isOffice)
+        val savedPath = if (project.browserOnly) null else if (documents) documentPaths[project.id] else workbench.stateOf(project.id).officePath?.takeIf(OfficeFileTypes::isOffice)
         _state.value = OfficeUiState(projectId = project.id, loading = true)
         launchList(project, projectId = project.id, preferred = savedPath, generation = ++listGeneration, silentMissing = true)
     }
@@ -133,7 +134,8 @@ class OfficeController(
     }
 
     /** 从聊天文件卡片打开：立即选中并解析，同时刷新文档列表。 */
-    fun openPath(path: String) {
+    fun openPath(path: String, source: Project? = null) {
+        if (source != null && source != currentProject) setProject(source)
         val project = currentProject ?: return
         selectFile(path)
         launchList(project, project.id, preferred = path, generation = ++listGeneration, reloadSelected = false)

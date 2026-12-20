@@ -46,6 +46,7 @@ data class AppGraph(
     val features: FeatureSettingsController,
     val threads: ThreadRepository,
     val workspace: WorkspaceController,
+    val fileBrowser: com.mio.state.FileBrowser,
     val office: OfficeController,
     val documents: OfficeController,
     val terminal: TerminalController,
@@ -106,6 +107,7 @@ class AppContainer(private val app: Application) {
                     initialThreads = initialThreads,
                 )
                 val workspaceController = WorkspaceController(workspaceRepository, scope, workbench)
+                val fileBrowser = com.mio.state.FileBrowser(workspaceController, workspaceRepository, scope)
                 val officeController = OfficeController(app, workspaceRepository, scope, workbench)
                 val documents = OfficeController(app, workspaceRepository, scope, workbench, documents = true)
                 val pty = GuestPty(app, scope)
@@ -158,7 +160,7 @@ class AppContainer(private val app: Application) {
                     scope.launch { agentController.releasePreparedFor(old.id) }
                 }
                 threadRepository.onProjectChanged = { project ->
-                    workspaceController.setProject(project)
+                    fileBrowser.onWorkspaceSelected(project)
                     officeController.setProject(project)
                     documents.setProject(project)
                     terminalController.setProject(project)
@@ -188,6 +190,7 @@ class AppContainer(private val app: Application) {
                     features = featureSettings,
                     threads = threadRepository,
                     workspace = workspaceController,
+                    fileBrowser = fileBrowser,
                     office = officeController,
                     documents = documents,
                     terminal = terminalController,

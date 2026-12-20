@@ -144,7 +144,7 @@ fun GitTreePopover(graph: AppGraph, onDismiss: () -> Unit) {
                         onLocate = {
                             graph.shell.selectTab(WorkbenchTab.CODE)
                             if (change.status == 'D') graph.shell.showToast("${change.path} 已删除，无法在编辑器中打开")
-                            else graph.workspace.openFile(change.path)
+                            else { graph.fileBrowser.follow(false); graph.workspace.openFile(change.path) }
                             onDismiss()
                         },
                         // 刷新后新增/移除的更改行淡入一次并让位，不重播未变化的行。
