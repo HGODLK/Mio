@@ -1,5 +1,7 @@
 package com.deskone.ui.code
 
+import androidx.compose.foundation.layout.size
+
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -57,6 +59,8 @@ internal fun EditorTabStrip(graph: AppGraph, state: WorkspaceUiState) {
                     .padding(start = 9.dp, end = 2.dp).height(29.dp), verticalAlignment = Alignment.CenterVertically) {
                     val basename = path.substringAfterLast('/')
                     val name = if (state.openPaths.count { it.substringAfterLast('/') == basename } > 1) path else basename
+                    com.deskone.ui.components.FileSymbol(path, 15.dp)
+                    androidx.compose.foundation.layout.Spacer(Modifier.size(5.dp))
                     Text(name, Modifier.widthIn(max = 180.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
                         fontSize = DeskType.caption, color = label)
                     if (dirty) Text("  ●  ", color = palette.approval, fontSize = DeskType.caption)

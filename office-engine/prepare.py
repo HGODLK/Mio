@@ -1,5 +1,8 @@
 """从官方源码构建 Android 接入层，只从校验过的发行包取引擎和资源。"""
 import hashlib
+import io
+import tarfile
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -37,8 +40,15 @@ with zipfile.ZipFile(apk) as z:
     for name in z.namelist():
         if name.startswith(("lib/" + abi + "/", "assets/")) and not name.startswith("assets/dexopt/"):
             z.extract(name, out)
+# Office 预览允许读取含宏文件，默认禁止执行文档脚本。
+registry = out / "assets/share/registry/main.xcd"
+xml = registry.read_bytes()
+pos = xml.index(b'oor:name="DisableMacrosExecution"')
+flag = xml.index(b"<value>", pos)
+if not xml.startswith(b"<value>false</value>", flag):
+    raise ValueError("请核对 Office 宏安全配置")
+registry.write_bytes(xml[:flag] + xml[flag:].replace(b"<value>false</value>", b"<value>true</value>", 1))
 with subprocess.Popen(git + ["archive", "--format=zip", rev + ":android/lib/src/main", "java", "res"], stdout=subprocess.PIPE) as proc:
-    import io
     with zipfile.ZipFile(io.BytesIO(proc.stdout.read())) as z:
         z.extractall(out)
     if proc.wait():
@@ -49,3 +59,47 @@ for file in (out / "java").rglob("*.java"):
     file.write_text("\n".join(line for line in lines if not line.strip().startswith(
         ("import com.android.tools.r8.keepanno.", "@UsedByNative"))) + "\n", encoding="utf8")
 (out / "res/values/deskone.xml").write_text('<resources><string name="app_name">DeskOne</string></resources>')
+
+# 技能包独立压缩，运行时仅按任务解开所需目录。
+def artifact(name, url, checksum):
+    target = cache / name
+    if not target.exists():
+        subprocess.run(["curl", "-fLsS", "--retry", "2", url, "-o", str(target)], check=True)
+    if hashlib.sha256(target.read_bytes()).hexdigest() != checksum:
+        raise ValueError(f"{name} 校验失败")
+    return target
+
+tools = out / "assets" / "deskone-office"
+tools.mkdir(exist_ok=True)
+arch = "arm64" if abi == "arm64-v8a" else "x64"
+cli = artifact("cli-" + arch, "https://github.com/iOfficeAI/OfficeCLI/releases/download/v1.0.165/officecli-linux-" + arch,
+    "c70f153ade9e0a141b5054f6aa9b98b26d2066de121c35da9541cf25f5d30c48" if arch == "arm64" else
+    "cd86f8811322388cbc3790f720aa712271182b467b94b21cc4e32b7d124e9396")
+shutil.copyfile(cli, tools / "officecli")
+packs = [
+    ("iOfficeAI/OfficeCLI", "b7f745c47e596795ca699e083dc23a43eed23c88",
+     "b908ab19cdcf903dac71234bfa5903e2f58f1e32b7b25efd67767d046666783c",
+     ["officecli", "officecli-docx", "officecli-pptx", "officecli-xlsx"]),
+    ("hugohe3/ppt-master", "73ced775da71a3d7bf3490ce7f7daefb031da5b5",
+     "8b67534422c6d1a8db824a7df19775b41c1583025c514da635329cf016352a07", ["ppt-master"]),
+    ("anthropics/skills", "c82f95bc9d46711013adb11f692bcd915f559ce0",
+     "65c026a92ff7d26e338efefb8815249233d1d5f25c0d99ffb0bda7a13cc6041c", ["docx", "pptx", "xlsx", "pdf"]),
+]
+for repo_name, revision, checksum, skills in packs:
+    source = artifact(revision + ".zip", f"https://codeload.github.com/{repo_name}/zip/{revision}", checksum)
+    with zipfile.ZipFile(source) as z, tarfile.open(tools / (skills[0] + ".tgz"), "w:gz", compresslevel=4) as bundle:
+        for entry in z.infolist():
+            path = entry.filename.split("/", 1)[-1]
+            if entry.is_dir() or ".." in path.split("/") or path.startswith("/"):
+                continue
+            if path in ("LICENSE", "NOTICE", "THIRD-PARTY-NOTICES.txt", "THIRD_PARTY_NOTICES.md"):
+                path = repo_name.replace("/", "-") + "/" + path
+            elif any(path.startswith("skills/" + name + "/") for name in skills):
+                path = path[7:]
+            else:
+                continue
+            data = z.read(entry)
+            info = tarfile.TarInfo(path)
+            info.size = len(data)
+            info.mode = 0o755 if path.endswith((".py", ".sh")) else 0o644
+            bundle.addfile(info, io.BytesIO(data))

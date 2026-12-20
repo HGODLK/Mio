@@ -57,6 +57,9 @@ class AgentHostProcess(
         runCatching { syncAgyRule(rootfs, nativePrompt) }.onFailure {
             android.util.Log.w("DeskOne", "Antigravity 全局规则同步失败")
         }
+        runCatching { registerAgyHistory(rootfs) }.onFailure {
+            android.util.Log.w("DeskOne", "Antigravity 子代理索引不可用")
+        }
         val tmp = File(context.cacheDir, "proot-tmp").apply { mkdirs() }
         val nativeLibDir = context.applicationInfo.nativeLibraryDir
         val hostJson = AgentHostLaunch.hostJsonPath(rootfs)
@@ -66,7 +69,7 @@ class AgentHostProcess(
         val modules = listOf(
             "hub.js", "browser-mcp.mjs", "acp-env.js", "deskone-acp.mjs",
             "channels.js", "api-keys.js", "commands.js", "gateway.js", "login.js",
-            "subagent-settings.js", "subagent-messages.js",
+            "subagent-settings.js", "subagent-messages.js", "agent-install.js", "agy-history.mjs",
         ).map { name ->
             File(tmp, name).also { file ->
                 context.assets.open(name).use { input -> file.outputStream().use { input.copyTo(it) } }
@@ -76,14 +79,17 @@ class AgentHostProcess(
         val vendorOverlay = File(tmp, "deskone-agent-backends.mjs").also { file ->
             context.assets.open("deskone-agent-backends.mjs").use { input -> file.outputStream().use { input.copyTo(it) } }
         }
+        val office = runCatching { officeTools(context) }.getOrNull()
+        val targets = mutableMapOf(vendorOverlay.name to "/opt/deskone/agent-host/lib/vendor/agent-backends/agent-backends.mjs")
+        if (office != null) targets[office.name] = "/opt/deskone/office"
         val argv = AgentHostLaunch.prootArgv(
             nativeLibDir = nativeLibDir,
             rootfs = rootfs,
             tmpDir = tmp.absolutePath,
             manifest = manifest,
             extraEnv = AgentHostLaunch.launchExtraEnv(extraEnv, nativePrompt),
-            hostModules = modules + vendorOverlay,
-            overlayTargets = mapOf(vendorOverlay.name to "/opt/deskone/agent-host/lib/vendor/agent-backends/agent-backends.mjs"),
+            hostModules = modules + vendorOverlay + listOfNotNull(office),
+            overlayTargets = targets,
             phoneStorageBinds = phoneStorageBinds,
         )
         val builder = ProcessBuilder(argv).directory(context.filesDir)

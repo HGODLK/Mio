@@ -32,6 +32,15 @@ class MainActivity : ComponentActivity() {
     private var pendingNotificationRetry: String? = null
     private var resumed = false
 
+    internal var closeOfficeChild: ((android.app.Activity) -> Boolean)? = null
+
+    @Deprecated("用于面板内的本地子窗口")
+    override fun finishFromChild(child: android.app.Activity) {
+        if (closeOfficeChild?.invoke(child) != true && child !is org.libreoffice.androidlib.LOActivity) {
+            super.finishFromChild(child)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()

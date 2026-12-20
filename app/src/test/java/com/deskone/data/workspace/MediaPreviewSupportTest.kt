@@ -185,7 +185,7 @@ class MediaPreviewSupportTest {
         val noExtension = OfficeParser.parse(touch("README")) as OfficeDocument.Unsupported
         assertTrue("缺少扩展名应给出明确提示：${noExtension.message}", noExtension.message.contains("缺少扩展名"))
         val legacy = OfficeParser.parse(touch("旧版.xls")) as OfficeDocument.Unsupported
-        assertTrue(legacy.message.contains("旧版 Office"))
+        assertTrue(legacy.message.contains("快速预览"))
     }
 
     @Test fun emptyMissingAndDirectoryMediaAreRejectedWithoutCrash() {

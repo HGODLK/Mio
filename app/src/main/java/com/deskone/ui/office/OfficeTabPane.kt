@@ -100,25 +100,32 @@ fun OfficeTabPane(graph: AppGraph, modifier: Modifier = Modifier, documents: Boo
         if (lastIndex[0] < 0 || selectedIndex < 0) 0 else selectedIndex.compareTo(lastIndex[0])
     }
     androidx.compose.runtime.SideEffect { lastIndex[0] = selectedIndex }
-    var original by remember(state.projectId, source) { mutableStateOf(true) }
-    var immersive by remember(state.selectedPath, state.projectId) { mutableStateOf(false) }
-    val file = remember(source, state.projectId, state.loading) { source?.let { controller.absoluteFile(it) } }
+    val preferred by controller.preferCollabora.collectAsState()
+    val selected = state.selectedPath
+    var embedded by remember(state.projectId, selected, preferred) {
+        mutableStateOf(preferred && selected != null && com.deskone.state.supportsCollabora(selected))
+    }
+    var immersive by remember(selected, state.projectId) { mutableStateOf(false) }
+    val file = remember(selected, state.projectId, state.loading) { selected?.let { controller.absoluteFile(it) } }
+    val host = rememberOfficeHost(if (embedded) file else null) { embedded = false }
     if (immersive) OfficeFullscreenGate(onExited = { immersive = false }) { close ->
         Box(Modifier.fillMaxSize().background(palette.base)) {
-            if (original && file != null) LocalOfficeView(file, Modifier.fillMaxSize())
+            if (host != null) OfficeSurface(host, Modifier.fillMaxSize())
+            else if (source != null && file != null) LocalOfficeView(file, Modifier.fillMaxSize())
             else state.document?.let { DocumentPreview(graph, it, state.selectedPath.orEmpty(), Modifier.fillMaxSize()) }
             DeskIconButton(Icons.Rounded.Close, "退出完全全屏", close, Modifier.align(Alignment.TopEnd))
         }
     }
     Column(modifier.background(palette.base)) {
-        OfficeToolbar(controller, state, documents, source != null, original, file != null,
-            togglePreview = { original = !original }, enterFullscreen = { immersive = true })
+        OfficeToolbar(controller, state, documents, embedded, file != null,
+            togglePreview = { embedded = !embedded }, enterFullscreen = { immersive = true })
         DeskDivider()
         Row(Modifier.weight(1f).fillMaxWidth()) {
-            OfficeDirectory(controller, state.projectId, state.files, state.selectedPath, controller::openSelection)
+            OfficeDirectory(controller, state.projectId, state.files, state.selectedPath, controller::selectFile)
             Box(Modifier.width(1.dp).fillMaxHeight().background(palette.subtle))
             if (immersive) Spacer(Modifier.weight(1f))
-            else if (original && file != null) {
+            else if (host != null) OfficeSurface(host, Modifier.weight(1f).fillMaxHeight())
+            else if (source != null && file != null) {
                 LocalOfficeView(file, Modifier.weight(1f).fillMaxHeight())
             } else Box(Modifier.weight(1f).fillMaxHeight().retainedSwitch(state.selectedPath, !state.loading, direction)) {
                 when {
@@ -145,15 +152,12 @@ fun OfficeTabPane(graph: AppGraph, modifier: Modifier = Modifier, documents: Boo
 @Composable
 internal fun OfficeFileRow(file: WorkspaceFile, selected: Boolean, onClick: () -> Unit) {
     val palette = LocalDeskPalette.current
-    val ext = file.relativePath.substringAfterLast('.', "").uppercase()
     val nameColor = if (selected) palette.textPrimary else palette.textSecondary
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
         .selectable(selected = selected, interactionSource = null, indication = null, onClick = onClick)) {
         Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.clip(RoundedCornerShape(5.dp)).background(palette.container).padding(horizontal = 4.dp, vertical = 1.dp)) {
-                    Text(ext.take(4).ifBlank { "FILE" }, color = palette.textSecondary, fontSize = DeskType.micro, fontWeight = FontWeight.Medium)
-                }
+                com.deskone.ui.components.FileSymbol(file.relativePath, 22.dp)
                 Spacer(Modifier.width(6.dp))
                 Text(file.relativePath.substringAfterLast('/'), color = nameColor, fontSize = DeskType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             }

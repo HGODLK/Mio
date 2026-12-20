@@ -747,12 +747,7 @@ private fun DeviceEntryRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Icon(
-            if (entry.isDirectory) Icons.Rounded.Folder else Icons.Rounded.InsertDriveFile,
-            null,
-            Modifier.size(18.dp),
-            tint = if (entry.isDirectory) palette.accent else palette.textMuted,
-        )
+        com.deskone.ui.components.FileSymbol(entry.name, 18.dp, entry.isDirectory)
         Column(Modifier.weight(1f)) {
             Text(
                 entry.name,

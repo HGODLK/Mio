@@ -91,9 +91,17 @@ internal fun SubagentConversation(
 
     LaunchedEffect(thread.id, item.agentId, detail?.liveMessages?.isEmpty(), detail?.historyLoaded, detail?.historyLoading, historySupported) {
         val current = detail ?: return@LaunchedEffect
-        if (historySupported && current.liveMessages.isEmpty() && !current.historyLoaded && !current.historyLoading) {
+        if (!item.agentId.startsWith("agy:") && historySupported && current.liveMessages.isEmpty() && !current.historyLoaded && !current.historyLoading) {
             graph.agent.loadSubagentHistory(thread.id, item.agentId, older = false)
         }
+    }
+
+    LaunchedEffect(foldKey, historySupported, item.running) {
+        if (!historySupported || !item.agentId.startsWith("agy:")) return@LaunchedEffect
+        do {
+            graph.agent.loadSubagentHistory(thread.id, item.agentId)
+            kotlinx.coroutines.delay(2500)
+        } while (item.running)
     }
 
     val mailboxes by graph.agent.childMessages.state.collectAsState()

@@ -11,7 +11,7 @@ internal fun OfficeSettingsSection(office: OfficeController, scroll: ScrollState
     val enabled by office.preferCollabora.collectAsState()
     SettingsPage(scroll) {
         SettingsCard(Modifier.searchTarget("office-engine")) {
-            SettingsRow("默认使用 Collabora", "在独立窗口打开文档、表格和演示文稿。关闭后在工作区快速预览。",
+            SettingsRow("默认使用 Collabora", "直接在 Office 面板中渲染。关闭后使用快速预览。",
                 onClick = { office.preferCollabora(!enabled) }) {
                 Switch(checked = enabled, onCheckedChange = office::preferCollabora)
             }

@@ -4,7 +4,7 @@ import { installationOf, versionMismatch, agyRelease } from '../agent-host/lib/a
 import { dshModelId, dshModelKey, selectDshModel } from '../agent-host/lib/agents/acp-env.js';
 import { CLAUDE_SDK_VERSION } from '../agent-host/lib/vendor/agent-backends/agent-backends.mjs';
 
-test('DeskOne 0.0.1 固定内置安装版本', () => {
+test('DeskOne 0.0.1 内置推荐安装版本', () => {
   const before = agyRelease.platform;
   try {
     for (const platform of ['linux_amd64', 'linux_arm64']) {

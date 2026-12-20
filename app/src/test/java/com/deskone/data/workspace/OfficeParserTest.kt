@@ -17,6 +17,12 @@ import java.util.zip.ZipOutputStream
 class OfficeParserTest {
     @Test fun 文档和办公文件分组并保留多级父目录() {
         assertTrue(OfficeFileTypes.isOffice("预算.XLSX"))
+        for (ext in listOf("docm", "XLSB", "PPSX", "odt", "ods", "odp", "ott", "ots", "otp", "rtf")) {
+            val file = "测试.$ext"
+            assertTrue(file, OfficeFileTypes.isOffice(file))
+            assertTrue(file, com.deskone.state.supportsCollabora(file))
+            assertTrue(file, OfficeFileTypes.mimeTypeOf(file) != "application/octet-stream")
+        }
         assertTrue(!OfficeFileTypes.isOffice("说明.md"))
         assertTrue(!OfficeFileTypes.isOffice("参考.pdf"))
         assertEquals(listOf("a", "a/b"), com.deskone.ui.office.officeFolders(listOf("a/b/表格.xlsx", "a/报告.docx", "模板.pptx")))
@@ -127,7 +133,7 @@ class OfficeParserTest {
         assertEquals("你好", (OfficeParser.parse(text) as OfficeDocument.Text).source)
         val old = File(temp.root, "旧版.xls").apply { writeBytes(byteArrayOf(1, 2, 3)) }
         val unsupported = OfficeParser.parse(old) as OfficeDocument.Unsupported
-        assertTrue(unsupported.message.contains("旧版 Office"))
+        assertTrue(unsupported.message.contains("快速预览"))
         assertTrue(unsupported.message.contains("用…打开"))
     }
 

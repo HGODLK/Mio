@@ -68,7 +68,7 @@ object DeliveryFiles {
         val ext = segments.last().substringAfterLast('.', "").lowercase()
         if (ext.isEmpty()) return null
         // 只把明确的交付物列成卡片；Markdown 正文里的普通目录路径不当作文件。
-        if (ext !in deliverableExt) return null
+        if (ext !in deliverableExt && !com.deskone.data.workspace.OfficeFileTypes.isOffice(path)) return null
         return path
     }
 }

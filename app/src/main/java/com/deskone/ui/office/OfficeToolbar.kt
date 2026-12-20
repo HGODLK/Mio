@@ -23,7 +23,7 @@ import com.deskone.ui.components.*
 @Composable
 internal fun OfficeToolbar(
     controller: OfficeController, state: OfficeUiState, documents: Boolean,
-    switchable: Boolean, original: Boolean, fileReady: Boolean,
+    embedded: Boolean, fileReady: Boolean,
     togglePreview: () -> Unit, enterFullscreen: () -> Unit,
 ) {
     val palette = LocalDeskPalette.current
@@ -38,10 +38,10 @@ internal fun OfficeToolbar(
             Text(state.statusMessage ?: path?.substringAfterLast('/') ?: if (documents) "文档" else "Office",
                 color = palette.textPrimary, fontSize = DeskType.detail, maxLines = 1,
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            if (!narrow && collabora) Text("Collabora", color = palette.accent, fontSize = DeskType.detail,
-                modifier = Modifier.clickable { controller.launchViewer(true) }.padding(8.dp))
+            if (!narrow && collabora) Text(if (embedded) "快速预览" else "Collabora", color = palette.accent, fontSize = DeskType.detail,
+                modifier = Modifier.clickable { togglePreview() }.padding(8.dp))
             if (!narrow && path != null) Text("用…打开", color = palette.textSecondary, fontSize = DeskType.detail,
-                modifier = Modifier.clickable { controller.launchViewer(false) }.padding(8.dp))
+                modifier = Modifier.clickable { controller.openWith() }.padding(8.dp))
             DeskIconButton(Icons.Rounded.Fullscreen, "完全全屏", enterFullscreen,
                 enabled = state.document != null || fileReady, size = 32.dp, iconSize = 19.dp)
             DeskIconButton(Icons.Rounded.MoreHoriz, "更多文件操作", { more = true },
@@ -49,17 +49,13 @@ internal fun OfficeToolbar(
         }
         AnchoredPopup(more, { more = false }, anchor, Modifier.width(192.dp)) {
             PopupCard {
-                if (narrow && collabora) PopupOption("Collabora", null, false) {
+                if (narrow && collabora) PopupOption(if (embedded) "快速预览" else "Collabora", null, false) {
                     more = false
-                    controller.launchViewer(true)
+                    togglePreview()
                 }
                 if (narrow && path != null) PopupOption("用…打开", null, false) {
                     more = false
-                    controller.launchViewer(false)
-                }
-                if (switchable) PopupOption(if (original) "基础预览" else "排版预览", null, false) {
-                    more = false
-                    togglePreview()
+                    controller.openWith()
                 }
                 PopupOption("刷新文件列表", null, false) {
                     more = false

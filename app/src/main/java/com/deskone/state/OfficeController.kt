@@ -135,7 +135,7 @@ class OfficeController(
     /** 从聊天文件卡片打开：立即选中并解析，同时刷新文档列表。 */
     fun openPath(path: String) {
         val project = currentProject ?: return
-        openSelection(path)
+        selectFile(path)
         launchList(project, project.id, preferred = path, generation = ++listGeneration, reloadSelected = false)
     }
 
@@ -148,15 +148,10 @@ class OfficeController(
         options.edit().putBoolean("collabora", enabled).apply()
     }
 
-    fun openSelection(path: String) {
-        selectFile(path)
-        if (!documents && preferCollabora.value && supportsCollabora(path)) launchViewer(true)
-    }
-
-    fun launchViewer(embedded: Boolean) {
+    fun openWith() {
         val project = currentProject ?: return
         val path = _state.value.selectedPath ?: run {
-            _state.update { it.copy(statusMessage = "请先选择要精修的文件") }
+            _state.update { it.copy(statusMessage = "请先选择文件") }
             return
         }
         val file = runCatching { repository.safeFile(project, path) }.getOrNull()
@@ -173,9 +168,7 @@ class OfficeController(
         val intent = Intent(Intent.ACTION_VIEW)
             .setDataAndType(uri, mimeTypeFor(path))
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        val target = if (embedded) {
-            intent.setClassName(context, "org.libreoffice.androidlib.LOActivity")
-        } else Intent.createChooser(intent, "用…打开")
+        val target = Intent.createChooser(intent, "用…打开")
         runCatching { context.startActivity(target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             .onFailure { error -> _state.update { it.copy(statusMessage = "打开失败：${error.message}") } }
     }
@@ -237,5 +230,4 @@ class OfficeController(
     private fun mimeTypeFor(path: String): String = OfficeFileTypes.mimeTypeOf(path)
 }
 
-internal fun supportsCollabora(path: String) = OfficeFileTypes.extensionOf(path) in
-    setOf("docx", "xlsx", "pptx", "doc", "xls", "ppt", "odt", "ods", "odp")
+internal fun supportsCollabora(path: String) = OfficeFileTypes.isOffice(path)

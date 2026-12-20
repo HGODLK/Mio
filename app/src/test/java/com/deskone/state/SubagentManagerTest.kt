@@ -224,6 +224,26 @@ class SubagentManagerTest {
         assertTrue(merged.savedMessages.any { it.content.contains("历史回答") })
     }
 
+    @Test fun agy刷新尾页保留之前加载的历史并替换重叠部分() {
+        val manager = SubagentManager()
+        val id = "agy:c1"
+        manager.reset("t1", listOf(event("subagent.start", 1000L).put("agentId", id).put("parentCallId", "c1")))
+        manager.select("t1", id)
+        fun page(start: Int) {
+            val request = manager.beginHistory("t1", id, false)!!
+            val events = (start..start+1).map { i ->
+                event("user.message", 2000L + i).put("seq", i * 2 + 1).put("id", "u$i")
+                    .put("parentCallId", "c1").put("text", "任务$i")
+            }
+            manager.applyHistory("t1", id, request, AgentSubagentHistoryPage(events, null, emptyList(), start > 0, start, null))
+        }
+        page(0)
+        page(1)
+        val detail = manager.states.value.getValue("t1").detail!!
+        assertEquals(3, detail.savedMessages.size)
+        assertFalse(detail.historyHasOlder)
+    }
+
     @Test fun 重置窗口不清空已加载的子代理历史且保留选中() {
         val manager = SubagentManager()
         manager.reset("t1", listOf(event("subagent.start", 1000L).put("agentId", "a1").put("parentCallId", "c1").put("description", "子任务")))

@@ -313,9 +313,12 @@ export function createAgentCommands(hub, {
       if (limit !== undefined && !(Number.isInteger(limit) && limit > 0)) throw bad('limit must be a positive integer');
       return hub.preview(str(message.backend, 128) ?? '', sessionId, { cwd: folderOf(str(message.cwd)), limit });
     },
+    async 'install-versions'(message) {
+      return hub.installVersions(str(message.backend, 128) ?? '');
+    },
     async install(message) {
       const backend = str(message.backend, 128) ?? '';
-      return hub.install(backend, progress => push({ op: 'install-progress', backend, requestId: message.id, ...progress }));
+      return hub.install(backend, progress => push({ op: 'install-progress', backend, requestId: message.id, ...progress }), message.version);
     },
     async auth(message) {
       // With a backend: sign that CLI in on the host. With a key: a live session's own sign-in.

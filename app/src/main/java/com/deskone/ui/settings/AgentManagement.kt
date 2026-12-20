@@ -177,13 +177,7 @@ private fun AgentCard(
                     }
                 },
                 secondary = {
-                    SettingsChoice(
-                        label = actions.maintenanceLabel,
-                        selected = false,
-                        onClick = { graph.agent.installBackend(backend.wire) },
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled = actions.maintenanceEnabled,
-                    )
+                    AgentVersionPicker(graph, backend, info, actions.maintenanceLabel, actions.maintenanceEnabled)
                 },
             )
             if (progress != null) {

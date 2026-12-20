@@ -1,5 +1,7 @@
 package com.deskone.state
 
+import com.deskone.tools.officeHint
+
 import com.deskone.core.model.AgentBackend
 import com.deskone.core.model.ChatHistoryMerge
 import com.deskone.core.model.ChatMessage
@@ -1054,7 +1056,7 @@ class AgentChatController internal constructor(
     private suspend fun turnInstructions(thread: ChatThread, text: String): String {
         if (isNativeCommandText(text, thread.backend)) return ""
         return listOf(featureSettings.devicePathGuide(), featureSettings.promptInjection.value.effectivePerTurn,
-            library.injection(thread)).filter { it.isNotBlank() }.joinToString("\n")
+            library.injection(thread), library.officeHint(text, thread)).filter { it.isNotBlank() }.joinToString("\n")
     }
 
     fun send(threadId: String, rawText: String, images: List<AgentInputImage> = emptyList(), replaceMessageId: String? = null): Boolean {
@@ -2121,13 +2123,20 @@ class AgentChatController internal constructor(
         }
     }
 
-    fun installBackend(backend: String) {
+    internal suspend fun availableVersions(backend: String): List<String> {
+        val response = ensureChannel()?.request("install-versions", JSONObject().put("backend", backend), 15_000)
+            ?: error("运行时未连接")
+        val versions = response.optJSONArray("versions") ?: error("无法取得版本")
+        return (listOf(response.getString("latest")) + List(versions.length()) { versions.getString(it) }).distinct()
+    }
+
+    fun installBackend(backend: String, version: String? = null) {
         scope.launch {
             val opened = ensureChannel()
             if (opened == null) { _notice.value = unavailableMessage(); return@launch }
             _busy.update { it + backend }
             _installProgress.update { it + (backend to AgentInstallProgress(backend = backend, stage = "starting")) }
-            runCatching { opened.install(backend) }
+            runCatching { opened.install(backend, version) }
                 .onSuccess { result ->
                     _notice.value = if (result.ok) "$backend 安装完成" else "安装失败：${result.tail.lastOrNull() ?: "未知原因"}"
                     runCatching { opened.list(refresh = true) }.onSuccess { _snapshot.value = it }

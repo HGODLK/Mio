@@ -40,6 +40,12 @@ internal fun entries(raw: String): List<Entry> {
 class Library internal constructor(context: Context, vault: SecretVault, internal val files: WorkspaceRepository, scope: CoroutineScope) {
     private val prefs = context.getSharedPreferences("deskone_library",0)
     internal val items = MutableStateFlow(runCatching { entries(prefs.getString("items","[]")!!) }.getOrDefault(emptyList()))
+    init {
+        if (!prefs.getBoolean("officeSkills165", false)) {
+            replace((items.value + builtInOfficeSkills()).distinctBy { it.id })
+            prefs.edit().putBoolean("officeSkills165", true).apply()
+        }
+    }
     internal val auto = MutableStateFlow(prefs.getBoolean("auto",false))
     internal val mcp = ToolRegistry(context,vault)
     internal val artifacts = Artifacts(context, files, scope)

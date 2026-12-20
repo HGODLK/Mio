@@ -218,16 +218,8 @@ internal fun ExplorerItem(row: ExplorerRow, selected: Boolean, expanded: Boolean
         if (row.folder) {
             Icon(Icons.Rounded.KeyboardArrowRight, if (expanded) "折叠" else "展开",
                 Modifier.size(16.dp).graphicsLayer { rotationZ = angle }, tint = p.textSecondary)
-        } else {
-            val (icon, tint) = when (row.path.substringAfterLast('.').lowercase()) {
-                "kt", "kts", "java", "js", "ts", "py", "html", "css", "sh" -> Icons.Rounded.Code to p.cdp
-                "json", "toml", "xml", "yaml", "yml", "properties" -> Icons.Rounded.Settings to p.approval
-                "png", "jpg", "jpeg", "gif", "webp" -> Icons.Rounded.Image to p.accent
-                "docx", "pdf", "md", "txt" -> Icons.Rounded.Description to p.accent
-                else -> Icons.Rounded.InsertDriveFile to p.textMuted
-            }
-            Icon(icon, null, Modifier.size(15.dp), tint = tint)
         }
+        com.deskone.ui.components.FileSymbol(row.path, 16.dp, row.folder)
         Text(row.label, Modifier.weight(1f).padding(start = 4.dp), color = if (status != null) p.approval else p.textPrimary,
             maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = DeskType.caption)
         if (dirty || status != null) Text(if (dirty) "●" else status.orEmpty(), color = p.approval, fontSize = DeskType.micro)

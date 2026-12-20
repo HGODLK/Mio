@@ -30,7 +30,7 @@ import com.deskone.ui.components.DeskModalDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal data class Entry(val title: String, val hint: String, val run: () -> Unit)
+internal data class Entry(val title: String, val hint: String, val filePath: String? = null, val run: () -> Unit)
 
 @Composable
 internal fun CommandPalette(graph: AppGraph) {
@@ -141,6 +141,7 @@ internal fun SearchChooser(
                     .background(selection.value)
                     .clickable { choose(index) }.padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    entry.filePath?.let { com.deskone.ui.components.FileSymbol(it, 18.dp) }
                     Text(entry.title, Modifier.weight(1f), color = palette.textPrimary, fontSize = DeskType.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(entry.hint, Modifier.widthIn(max = 180.dp), color = palette.textMuted, fontSize = DeskType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }

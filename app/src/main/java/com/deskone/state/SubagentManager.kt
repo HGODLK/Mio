@@ -519,16 +519,24 @@ internal class SubagentManager {
             if (saved.generation != request.generation) return
             saved.loading = false
             saved.error = null
+            // agy 的序号按记录位置生成。刷新尾页时只替换重叠区，保留已经翻出的旧页。
+            val first = page.events.firstOrNull()?.optLong("seq", -1) ?: -1L
+            val keepPrefix = agentId.startsWith("agy:") && request.window == null &&
+                page.skippedFromStart > saved.skippedFromStart && first > 0 &&
+                saved.events.any { it.optLong("seq") == first }
             if (request.window == null) {
-                saved.events.clear()
+                if (keepPrefix) saved.events.removeAll { it.optLong("seq") >= first }
+                else saved.events.clear()
                 saved.events.addAll(page.events)
             } else if (page.events.isNotEmpty()) {
                 saved.events.addAll(0, page.events)
             }
             saved.loaded = true
             val progressed = page.sourceCursor != null || page.skippedFromStart > 0
-            saved.hasOlder = page.hasOlder && progressed
-            saved.skippedFromStart = page.skippedFromStart.coerceAtLeast(0)
+            if (!keepPrefix) {
+                saved.hasOlder = page.hasOlder && progressed
+                saved.skippedFromStart = page.skippedFromStart.coerceAtLeast(0)
+            }
             saved.sourceCursor = page.sourceCursor ?: if (saved.hasOlder) saved.sourceCursor else null
             val transcript = AgentTranscript(lane = true)
             transcript.reset(saved.events.toList())
@@ -617,7 +625,7 @@ internal class SubagentManager {
             liveMessages = live,
             savedMessages = savedMessages,
             historyLoaded = saved?.loaded == true,
-            historyLoading = saved?.loading == true,
+            historyLoading = saved?.loading == true && !(agentId.startsWith("agy:") && saved.loaded),
             historyHasOlder = saved?.loaded == true && saved.hasOlder,
             historyError = saved?.error,
         )

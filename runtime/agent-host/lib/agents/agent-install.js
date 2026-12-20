@@ -4,7 +4,7 @@
 // way its official install.sh does, in Node because a phone has no curl. No
 // login, session or input here.
 import { createHash } from 'node:crypto';
-import { chmodSync, copyFileSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync, chmodSync, copyFileSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -75,7 +75,7 @@ async function download(url, signal) {
 }
 
 /** Fetch the manifest, check the payload's SHA-512, take `antigravity` out of a .tar.gz, rename it into place. */
-async function installAgy({ signal, onProgress }) {
+async function installAgy({ signal, onProgress, release }) {
   const tail = [];
   const line = text => {
     tail.push(text);
@@ -84,7 +84,7 @@ async function installAgy({ signal, onProgress }) {
   onProgress?.({ stage: 'starting', manager: 'agy' });
   const dir = mkdtempSync(join(tmpdir(), 'dsh-agent-install-'));
   try {
-    const { version, url, sha512 } = AGY_BUILDS[agyRelease.platform];
+    const { version, url, sha512 } = release;
     if (typeof url !== 'string' || !/^[0-9a-f]{128}$/i.test(sha512)) throw new Error('The agy release manifest has no download URL or SHA-512.');
     const response = await download(url, signal);
     const total = Number(response.headers.get('content-length')) || 0;
@@ -142,11 +142,11 @@ async function verifyUntilStopped(verify, signal) {
 }
 
 /** `verify()` detects the backend again; an install only counts once detection finds it. */
-export async function installAgent(id, module, dataRoot, { signal: shutdown, installTimeoutMs = 10 * 60_000, onProgress, verify }) {
+export async function installAgent(id, module, dataRoot, { version, signal: shutdown, installTimeoutMs = 10 * 60_000, onProgress, verify }) {
   // Registry checks, retries, downloads and verification share one deadline per job.
   const deadline = AbortSignal.timeout(installTimeoutMs);
   const signal = shutdown ? AbortSignal.any([shutdown, deadline]) : deadline;
-  const spec = installationOf(id, module);
+  const spec = selectedInstallation(id, module, dataRoot, version);
   if (id === 'claude') {
     const result = await installClaudeSdk(dataRoot, spec.version, { signal, onProgress });
     // The SDK reports every abort as cancellation in the final diagnostic.
@@ -158,13 +158,13 @@ export async function installAgent(id, module, dataRoot, { signal: shutdown, ins
   const manager = spec.kind === 'agy-release' ? 'agy' : 'npm';
   try {
     const result = spec.kind === 'agy-release'
-      ? await installAgy({ signal, onProgress })
+      ? await installAgy({ signal, onProgress, release: spec.release })
       : await installPackages(spec.packages, { global: true, signal, onProgress });
     let ok = result.code === 0 && !signal.aborted;
     if (ok) {
       const detected = await verifyUntilStopped(verify, signal);
       ok = detected.installed && !versionMismatch(spec, detected.version);
-      if (detected.installed && !ok) result.tail.push('安装版本与 DeskOne 适配版本不一致：' + spec.version);
+      if (detected.installed && !ok) result.tail.push('安装结果与所选版本不一致：' + spec.version);
       if (!detected.installed && !signal.aborted) result.tail.push(cleanAgentDiagnostic(detected.hint ?? 'The installed command was not found on this host.'));
     }
     if (signal.aborted) {
@@ -177,4 +177,49 @@ export async function installAgent(id, module, dataRoot, { signal: shutdown, ins
     onProgress?.({ stage: 'failed', manager });
     return { ok: false, tail: [cleanAgentDiagnostic(error.message)] };
   }
+}
+
+const validVersion = v => typeof v === 'string' && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(v);
+function validAgy(row) {
+  return validVersion(row?.version) && /^https:\/\/storage\.googleapis\.com\/antigravity-public\/antigravity-cli\/[\w./-]+$/.test(row.url)
+    && /^[a-f0-9]{128}$/i.test(row.sha512);
+}
+function agyCache(root) { return join(root, 'deskone-' + agyRelease.platform + '-versions.json'); }
+function previousAgy(root) {
+  try { return JSON.parse(readFileSync(agyCache(root), 'utf8')).filter(validAgy); } catch { return []; }
+}
+
+export function selectedInstallation(id, module, root, version) {
+  const spec = installationOf(id, module);
+  if (!spec || (version != null && !validVersion(version))) throw new Error('无效的安装版本');
+  spec.version = version ?? spec.version;
+  if (spec.packages) spec.packages[0].version = spec.version;
+  if (spec.kind === 'agy-release') {
+    spec.release = [AGY_BUILDS[agyRelease.platform], ...previousAgy(root)].find(r => r.version === spec.version);
+    if (!spec.release) throw new Error('缺少此版本的官方下载信息，请重新检查更新');
+  }
+  return spec;
+}
+
+export async function availableVersions(id, module, root) {
+  const spec = installationOf(id, module);
+  if (!spec) throw new Error('此后端没有可用的安装源');
+  const agy = spec.kind === 'agy-release';
+  const pkg = id === 'claude' ? '@anthropic-ai/claude-agent-sdk' : spec.packages?.[0]?.name;
+  const url = agy ? 'https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/' + agyRelease.platform + '.json'
+    : 'https://registry.npmjs.org/' + pkg.replace('/', '%2f');
+  const response = await fetch(url, { signal: AbortSignal.timeout(9000),
+    headers: agy ? {} : { accept: 'application/vnd.npm.install-v1+json' } });
+  if (!response.ok) throw new Error('检查更新失败 ' + response.status);
+  const data = await response.json();
+  if (agy) {
+    if (!validAgy(data)) throw new Error('无效的官方版本清单');
+    const rows = [data, ...previousAgy(root).filter(r => r.version !== data.version)].slice(0, 30);
+    writeFileSync(agyCache(root), JSON.stringify(rows), { mode: 0o600 });
+    return { latest: data.version, versions: rows.map(r => r.version) };
+  }
+  const latest = data['dist-tags']?.latest;
+  if (!validVersion(latest)) throw new Error('版本清单不可用');
+  const versions = Object.keys(data.versions).reverse().filter(v => validVersion(v) && !v.includes('-')).slice(0, 30);
+  return { latest, versions };
 }

@@ -119,15 +119,6 @@ fun FileDeliverySection(
     }
 }
 
-private fun fileIcon(ext: String): ImageVector = when (ext) {
-    "pptx", "ppt" -> Icons.Rounded.Slideshow
-    "xlsx", "xls", "csv", "tsv" -> Icons.Rounded.TableChart
-    "pdf" -> Icons.Rounded.PictureAsPdf
-    "png", "jpg", "jpeg", "webp", "gif", "bmp", "svg" -> Icons.Rounded.Image
-    "kt", "kts", "java", "py", "js", "ts", "tsx", "jsx", "html", "css", "sh", "c", "cpp", "h", "hpp", "go", "rs", "json", "yaml", "yml", "xml" -> Icons.Rounded.Code
-    else -> Icons.Rounded.Description
-}
-
 @Composable
 private fun DeliveryFileCard(
     path: String,
@@ -152,12 +143,7 @@ private fun DeliveryFileCard(
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(palette.high),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(fileIcon(ext), contentDescription = null, tint = palette.textSecondary, modifier = Modifier.size(19.dp))
-        }
+        com.deskone.ui.components.FileSymbol(path, 32.dp)
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(name, color = palette.textPrimary, fontSize = DeskType.body, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)

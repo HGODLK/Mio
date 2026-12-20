@@ -305,8 +305,14 @@ fun ComposerPane(
                         }
                     }
                     true
-                } else if ((event.key == Key.Enter || event.key == Key.NumPadEnter) && !event.isShiftPressed && !event.isAltPressed && field.composition == null) {
-                    if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) submit()
+                } else if ((event.key == Key.Enter || event.key == Key.NumPadEnter) && !event.isAltPressed && field.composition == null) {
+                    if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+                        if (event.isShiftPressed) {
+                            val next = displayField.insertLineBreak()
+                            field = next
+                            onDraftChange(next.text)
+                        } else submit()
+                    }
                     true
                 } else if (event.type == KeyEventType.KeyDown && event.isCtrlPressed && event.key == Key.V) {
                     val uris = clipboardImageUris()

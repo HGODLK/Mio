@@ -2,16 +2,16 @@
     <application>
         <activity android:name="org.libreoffice.androidlib.LOActivity"
             android:theme="@style/Theme.AppCompat.DayNight.NoActionBar"
-            android:exported="false" android:process=":office"
+            android:exported="false"
             android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|uiMode" />
         <activity android:name="org.libreoffice.androidlib.SlideShowActivity"
             android:theme="@style/Theme.AppCompat.DayNight.NoActionBar"
-            android:exported="false" android:process=":office"
+            android:exported="false"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
         <provider android:name="org.libreoffice.androidlib.ClipboardFileProvider"
-            android:authorities="${applicationId}.clipboard" android:process=":office"
+            android:authorities="${applicationId}.clipboard"
             android:exported="false" android:grantUriPermissions="true" />
         <service android:name="org.libreoffice.androidlib.DocumentCloseService"
-            android:process=":office" android:exported="false" />
+            android:exported="false" />
     </application>
 </manifest>

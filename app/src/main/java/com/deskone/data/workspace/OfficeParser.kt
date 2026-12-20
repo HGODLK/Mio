@@ -48,7 +48,11 @@ object OfficeFileTypes {
         "txt", "log", "json", "yaml", "yml", "xml", "kt", "kts", "java", "py", "js", "ts", "css", "html", "htm", "sh",
     )
     private val CSV_EXTENSIONS = setOf("csv", "tsv")
-    private val LEGACY_OFFICE_EXTENSIONS = setOf("doc", "xls", "ppt")
+    private val LEGACY_OFFICE_EXTENSIONS = setOf(
+        "doc", "xls", "ppt", "odt", "ods", "odp", "ott", "ots", "otp", "rtf", "xlsb",
+        "docm", "xlsm", "pptm", "dot", "dotx", "dotm", "xlt", "xltx", "xltm", "pot", "potx", "potm",
+        "pps", "ppsx", "ppsm",
+    )
 
     /** 文档工作台列表收录的扩展名：原有文档类型 + 图片 + 音频 + 视频（含旧版 Office，进入后给出明确提示）。 */
     val LISTED_EXTENSIONS: Set<String> =
@@ -98,7 +102,28 @@ object OfficeFileTypes {
         "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         "doc" -> "application/msword"
         "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-        "ppt" -> "application/vnd.ms-powerpoint"
+        "ppt", "pot", "pps" -> "application/vnd.ms-powerpoint"
+        "odt" -> "application/vnd.oasis.opendocument.text"
+        "ods" -> "application/vnd.oasis.opendocument.spreadsheet"
+        "odp" -> "application/vnd.oasis.opendocument.presentation"
+        "ott" -> "application/vnd.oasis.opendocument.text-template"
+        "ots" -> "application/vnd.oasis.opendocument.spreadsheet-template"
+        "otp" -> "application/vnd.oasis.opendocument.presentation-template"
+        "dot" -> "application/msword"
+        "xlt" -> "application/vnd.ms-excel"
+        "dotx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.template"
+        "xltx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.template"
+        "potx" -> "application/vnd.openxmlformats-officedocument.presentationml.template"
+        "ppsx" -> "application/vnd.openxmlformats-officedocument.presentationml.slideshow"
+        "docm" -> "application/vnd.ms-word.document.macroEnabled.12"
+        "dotm" -> "application/vnd.ms-word.template.macroEnabled.12"
+        "xlsm" -> "application/vnd.ms-excel.sheet.macroEnabled.12"
+        "xlsb" -> "application/vnd.ms-excel.sheet.binary.macroEnabled.12"
+        "xltm" -> "application/vnd.ms-excel.template.macroEnabled.12"
+        "pptm" -> "application/vnd.ms-powerpoint.presentation.macroEnabled.12"
+        "potm" -> "application/vnd.ms-powerpoint.template.macroEnabled.12"
+        "ppsm" -> "application/vnd.ms-powerpoint.slideshow.macroEnabled.12"
+        "rtf" -> "application/rtf"
         "pdf" -> "application/pdf"
         "png" -> "image/png"
         "jpg", "jpeg" -> "image/jpeg"
@@ -172,7 +197,7 @@ object OfficeParser {
                     mimeType = OfficeFileTypes.mimeTypeOf(file.name),
                     sizeBytes = file.length(),
                 )
-                OfficeFileKind.LEGACY_OFFICE -> OfficeDocument.Unsupported(file.name, "旧版 Office 格式（.$ext）无法端内还原，请用“用…打开”交给外部 Office 应用打开")
+                OfficeFileKind.LEGACY_OFFICE -> OfficeDocument.Unsupported(file.name, "快速预览不支持 .$ext，请切换至 Collabora 或选择“用…打开”")
                 OfficeFileKind.UNSUPPORTED -> OfficeDocument.Unsupported(file.name, unsupportedMessage(ext))
             }
         }.getOrElse { error ->

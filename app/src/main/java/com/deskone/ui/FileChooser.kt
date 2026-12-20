@@ -32,6 +32,7 @@ internal fun FileChooser(graph: AppGraph, dismiss: () -> Unit, insert: ((String)
                 .take(100).map { path ->
                     val whitelistName = whitelistPaths[path]
                     Entry(
+                        filePath = whitelistName ?: path,
                         title = whitelistName ?: path.substringAfterLast('/'),
                         hint = if (whitelistName != null) "全局白名单" else path.substringBeforeLast('/', "根目录"),
                     ) {

@@ -35,7 +35,8 @@ import { bundledClaude, claudeSdkInstalledVersion, useInstalledClaudeSdk } from 
 import { CliEnvironmentManager, fallbackLocateExecutable, normalizeEnv, pathKeyOf, splitPathEnv } from './cli-env.js';
 import { CliPaths } from './cli-paths.js';
 import { WslScanner, indexWslMatches } from './wsl-scan.js';
-import { installationOf, installAgent, versionMismatch } from './agent-install.js';
+import { agyHistory, trackAgy } from './agy-history.mjs';
+import { installationOf, installAgent, availableVersions } from './agent-install.js';
 import { CustomAcpAgents, customAgentRow } from './custom-acp.js';
 import { cleanAgentDiagnostic } from './diagnostics.js';
 import { activeApiKey, agyApiKeyEnv, API_KEY_BACKENDS, listApiKeys, removeApiKey, saveApiKey, useApiKey, writeJson } from './api-keys.js';
@@ -744,6 +745,7 @@ export class AgentHub {
         // which the App cannot give: it signs them in on the host (login.js).
         ...(backend.id === 'claude' || backend.id === 'acp:pi' ? { loginInSession: false } : {}),
         ...(install ? { install: { kind: install.kind, version: install.version } } : {}),
+        ...(backend.id === 'claude' && claudeSdkInstalledVersion(this.#dataRoot) ? { version: claudeSdkInstalledVersion(this.#dataRoot) } : {}),
         // What new sessions run on instead of the account sign-in.
         ...(apiKey ? { apiKey } : {}),
         activeChannel,
@@ -1254,14 +1256,19 @@ export class AgentHub {
   }
 
   /** Each backend owns one install job; joining callers share only that job's progress. */
-  async install(backendId, onProgress) {
+  async installVersions(backendId) {
+    const { module } = await this.#backends();
+    return availableVersions(backendId, module, this.#dataRoot);
+  }
+
+  async install(backendId, onProgress, version) {
     const { module, backends } = await this.#backends();
     const backend = backends.get(backendId);
     if (!backend || !installationOf(backendId, module)) throw new AgentError('unsupported', `${backendId} has nothing to install`);
     if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
     let job = this.#installing.get(backendId);
     if (!job) {
-      job = { listeners: new Set(), progress: undefined };
+      job = { listeners: new Set(), progress: undefined, version };
       this.#installing.set(backendId, job);
       job.promise = this.#installBackend(backend, module, job).finally(() => {
         this.#invalidateDetection(backendId);
@@ -1279,6 +1286,7 @@ export class AgentHub {
 
   async #installBackend(backend, module, job) {
     const result = await installAgent(backend.id, module, this.#dataRoot, {
+      version: job.version,
       signal: this.#stopInstall.signal,
       installTimeoutMs: this.#installTimeoutMs,
       verify: async () => {
@@ -1410,17 +1418,6 @@ export class AgentHub {
     const backend = (await this.#backends()).backends.get(backendId);
     if (backend === undefined) throw new AgentError('unknown-backend', `unknown backend ${backendId}`);
     const sourceInfo = await this.#prepareSource(backendId, source);
-    // 启动前检查已安装版本，避免升级 DeskOne 后悄悄沿用不兼容的 CLI。
-    const pin = installationOf(backendId, this.#vendor);
-    if (pin && ['claude', 'codex', 'acp:dsh', 'acp:agy'].includes(backendId)) {
-      const detected = this.#detected.get(backendId)?.detection;
-      const version = backendId === 'claude' ? claudeSdkInstalledVersion(this.#dataRoot)
-        : detected?.version ?? (await this.#detect(backend, this.#host(backendId, process.cwd(), locale),
-          { cwd: process.cwd(), locale, module: this.#vendor })).version;
-      if (versionMismatch(pin, version)) {
-        throw new AgentError('unsupported', '当前版本 ' + version + '，请在设置中重装适配版 ' + pin.version);
-      }
-    }
     // A closing process keeps its slot until its dispose resolves.
     for (;;) {
       if (this.#closing.size > 0) {
@@ -1676,6 +1673,7 @@ export class AgentHub {
       ...(process.env.DESKONE_BROWSER === '1' ? { browserKey: this.#mcpKeys.get(key) } : {}),
       ...Object.fromEntries(FLAGS.map(name => [name, capabilities[name] !== undefined])),
       ...Object.fromEntries(Object.entries(METHODS).map(([flag, [name, method]]) => [flag, typeof capabilities[name]?.[method] === 'function'])),
+      ...(live.backendId === 'acp:agy' ? { subagentHistory: true } : {}),
       // DeskOne：只在本会话真的能用父代理工具转发时才为 true，客户端据此决定是否显示“给子代理发送消息”。
       subagentSend: subagentMessagingTool(capabilities.subagents, live.backendId) !== undefined,
       // Input sent while a turn runs waits for it: Claude and Codex queue it themselves, ACP in this hub.
@@ -2131,6 +2129,7 @@ export class AgentHub {
   /** A page of one subagent's own transcript (the newest without a window); its images join the session's. */
   async subagentHistory(key, agentId, window) {
     const live = this.#require(key);
+    if (live.backendId === 'acp:agy') return agyHistory(live, agentId, window);
     const page = await this.#method(key, 'subagents', 'history', 'cannot read a subagent transcript').history(agentId, window);
     return { ...page, events: page.events.map(event => this.#relay(live, event)) };
   }
@@ -2434,6 +2433,7 @@ export class AgentHub {
   /** DeskOne：从会话事件里记住本会话的子代理及其状态，用于定向消息校验与运行中/已结束判断。 */
   #trackSubagents(live, events) {
     for (const event of events) {
+      if (live.backendId === 'acp:agy') trackAgy(live, event);
       const agentId = typeof event?.agentId === 'string' ? event.agentId : '';
       if (!agentId) continue;
       if (event.type === 'subagent.start') {
