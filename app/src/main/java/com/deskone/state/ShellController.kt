@@ -14,13 +14,17 @@ import kotlinx.coroutines.launch
 
 enum class WorkbenchTab(val label: String) { CODE("文件"), BROWSER("浏览器"), OFFICE("Office"), DOCUMENTS("文档"), TERMINAL("终端"), CHAT("会话") }
 enum class SettingsSection(val label: String) {
-    GENERAL("通用"),
+    GENERAL("设置"),
     APPEARANCE("外观"),
+    INTERACTION("通用"),
     MODELS("模型服务"),
     AGENTS("Agent"),
     PERSONALIZATION("个性化"),
     OFFICE("Office"),
     FILES("文件与权限"),
+    WORKSPACES("工作区"),
+    DEVICES("设备"),
+    STORAGE("存储与缓存"),
     RUNTIME("运行环境"),
     ABOUT("关于"),
 }

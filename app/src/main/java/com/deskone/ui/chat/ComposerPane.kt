@@ -88,6 +88,7 @@ import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -311,6 +312,9 @@ fun ComposerPane(
                             val next = displayField.insertLineBreak()
                             field = next
                             onDraftChange(next.text)
+                        } else if (child == null && draft.isEmpty() && pendingImages.isEmpty() && editingThis == null && !event.isCtrlPressed && !event.isMetaPressed &&
+                            com.deskone.state.WorkbenchPreferences.enterApproval && graph.agent.approveOnlyPending(thread.id)) {
+                            return@onPreviewKeyEvent true
                         } else submit()
                     }
                     true

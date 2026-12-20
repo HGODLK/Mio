@@ -388,6 +388,8 @@ private fun SettingsPageFrame(
                             onOpenRuntime = onOpenRuntime,
                         )
                         // 没有功能项的“通用”不会出现在导航中；保留占位避免未来加项时漏处理。
+                        SettingsSection.INTERACTION, SettingsSection.STORAGE, SettingsSection.DEVICES,
+                        SettingsSection.WORKSPACES -> ExtraSettings(graph, section, scrollMemory.stateFor(section, null))
                         SettingsSection.GENERAL -> Unit
                     }
                 }

@@ -157,7 +157,7 @@ class WorkspacePresentationController internal constructor(
     private val _states = MutableStateFlow(decodeWorkspacePresentation(readAll()))
     val states: StateFlow<Map<String, WorkspacePresentationState>> = _states.asStateFlow()
 
-    fun stateOf(workspaceId: String): WorkspacePresentationState = _states.value[workspaceId] ?: WorkspacePresentationState()
+    fun stateOf(workspaceId: String): WorkspacePresentationState = _states.value[workspaceId] ?: WorkspacePresentationState(collapsed = workspaceId == "root-workspace")
 
     private fun update(workspaceId: String, transform: (WorkspacePresentationState) -> WorkspacePresentationState) {
         if (workspaceId.isBlank()) return

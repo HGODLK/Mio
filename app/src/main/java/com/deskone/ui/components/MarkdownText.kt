@@ -88,6 +88,7 @@ internal object MarkdownParseCache {
             put(source, blocks)
         }
     }
+    fun clear() = cache.clear()
     fun get(source: String): List<MdBlock>? = cache[source]
     fun put(source: String, blocks: List<MdBlock>) { cache[source] = blocks }
 }

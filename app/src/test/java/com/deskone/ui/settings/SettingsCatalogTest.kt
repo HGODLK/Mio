@@ -14,18 +14,22 @@ class SettingsCatalogTest {
         assertEquals(
             listOf(
                 SettingsSection.APPEARANCE,
+                SettingsSection.INTERACTION,
                 SettingsSection.MODELS,
                 SettingsSection.AGENTS,
                 SettingsSection.PERSONALIZATION,
                 SettingsSection.OFFICE,
                 SettingsSection.FILES,
+                SettingsSection.WORKSPACES,
+                SettingsSection.DEVICES,
+                SettingsSection.STORAGE,
                 SettingsSection.RUNTIME,
                 SettingsSection.ABOUT,
             ),
             SettingsCatalog.visibleSections,
         )
         assertEquals(
-            listOf("外观", "模型服务", "Agent", "个性化", "Office", "文件与权限", "运行环境", "关于"),
+            listOf("外观", "通用", "模型服务", "Agent", "个性化", "Office", "文件与权限", "工作区", "设备", "存储与缓存", "运行环境", "关于"),
             SettingsCatalog.visibleSections.map { it.label },
         )
         // 通用当前没有任何功能项，不展示；以后增加通用搜索项会自动出现。

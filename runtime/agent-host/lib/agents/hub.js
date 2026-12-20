@@ -1776,6 +1776,7 @@ export class AgentHub {
         if (live.queue.length >= MAX_QUEUED) return refuse('too many messages are already waiting for this turn', staged);
         live.claiming = false;
         live.queue.push({ input, staged, sent: false });
+        this.#watchQueue(live);
         this.#publish(live, [this.#pending(live)]);
         return { accepted: true };
       }
@@ -1817,6 +1818,18 @@ export class AgentHub {
   }
 
   /** Once the session is idle and no cancellation is unsettled, the oldest waiting input runs as a turn. */
+  #watchQueue(live) {
+    // 部分 ACP 实现在最后一次事件回调返回之后才变为空闲，届时不会再发事件。
+    if (live.queueCheck || !live.queue.length || this.#live.get(live.key) !== live) return;
+    live.queueCheck = setTimeout(() => {
+      live.queueCheck = undefined;
+      if (this.#live.get(live.key) !== live || !live.queue.length) return;
+      this.#drain(live);
+      this.#watchQueue(live);
+    }, 350);
+    live.queueCheck.unref?.();
+  }
+
   #drain(live) {
     const next = live.queue[0];
     if (next === undefined || next.sent || live.cancellation || live.session.status !== 'idle' || this.#live.get(live.key) !== live) return;
@@ -2318,10 +2331,10 @@ export class AgentHub {
     if (disposed) live.asks.clear();
     live.cost.accept(batch);
     const sent = live.queue[0]?.sent ? live.queue[0].input.clientMessageId : undefined;
-    if (sent !== undefined && batch.some(event => event.type === 'user.message' && event.id === sent)) {
+    if (sent !== undefined && batch.some(event => event.type === 'user.message' && (event.clientMessageId ?? event.id) === sent)) {
       // Claimed as its user row appears, as Claude claims an input when it starts.
       live.queue.shift();
-      batch = batch.flatMap(event => (event.type === 'user.message' && event.id === sent ? [this.#pending(live, { claimed: [sent] }), event] : [event]));
+      batch = batch.flatMap(event => (event.type === 'user.message' && (event.clientMessageId ?? event.id) === sent ? [this.#pending(live, { claimed: [sent] }), event] : [event]));
     }
     if (disposed && live.queue.length > 0) {
       // The agent is gone: nothing waiting ever ran, so the client keeps it.

@@ -120,7 +120,7 @@ fun CodeTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
             graph.workspace.importFromUri(uri, name, context)
         }
     }
-    Column(modifier.background(palette.base)) {
+    Column(modifier) {
         Row(
             modifier = Modifier.fillMaxWidth().height(38.dp).padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,

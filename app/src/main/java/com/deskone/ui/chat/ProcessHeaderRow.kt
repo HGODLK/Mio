@@ -28,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.animation.animateContentSize
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -467,6 +468,7 @@ internal fun ThreadBlock(indented: Boolean = false, content: @Composable () -> U
                 val x = processIconCenterX(indented).toPx()
                 drawLine(palette.strong, Offset(x, 2.dp.toPx()), Offset(x, size.height - 2.dp.toPx()), strokeWidth = 1.dp.toPx())
             }
+            .animateContentSize(deskTween(225))
             .padding(start = processDetailIndent(indented), top = 2.dp, bottom = 6.dp),
     ) { content() }
 }
@@ -484,7 +486,8 @@ internal fun ThreadChildren(indented: Boolean = false, content: @Composable Colu
             .drawBehind {
                 val x = processIconCenterX(indented).toPx()
                 drawLine(palette.strong, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1.dp.toPx())
-            },
+            }
+            .animateContentSize(deskTween(225)),
         content = content,
     )
 }

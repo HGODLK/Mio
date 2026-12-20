@@ -121,7 +121,7 @@ internal fun Explorer(graph: AppGraph, state: WorkspaceUiState, onOperation: (Fi
             })
         }
     }
-    Column(Modifier.fillMaxHeight().width(204.dp).background(palette.low)) {
+    Column(Modifier.fillMaxHeight().width(204.dp).background(palette.low.copy(alpha = .32f))) {
         Row(Modifier.fillMaxWidth().height(32.dp).padding(start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(state.projectName, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 fontWeight = FontWeight.SemiBold, color = palette.textPrimary, fontSize = DeskType.caption)
@@ -192,7 +192,7 @@ internal fun ExplorerItem(row: ExplorerRow, selected: Boolean, expanded: Boolean
     // 选中/悬停背景只在已有行上渐变，保持行高不变，避免打断连续展开操作。
     val background by animateColorAsState(
         when { selected -> p.accentSoft; hovered -> p.high; else -> Color.Transparent },
-        deskTween(130), label = "文件树选中背景")
+        deskTween(if (selected || hovered) 130 else 0), label = "文件树选中背景")
     val marker = animateFloatAsState(if (selected) 1f else 0f, deskTween(130), label = "文件树选中标记")
     Row(modifier.fillMaxWidth().height(27.dp).onGloballyPositioned { bounds = it.boundsInWindow() }
         .background(background)
@@ -201,7 +201,7 @@ internal fun ExplorerItem(row: ExplorerRow, selected: Boolean, expanded: Boolean
                 val x = (11 + i * 13).dp.toPx()
                 drawLine(p.strong.copy(alpha = 0.45f), Offset(x, 0f), Offset(x, size.height))
             }
-            if (marker.value > 0f) drawLine(p.accent.copy(alpha = marker.value), Offset.Zero, Offset(0f, size.height), 4.dp.toPx())
+            if (selected && marker.value > 0f) drawLine(p.accent.copy(alpha = marker.value), Offset.Zero, Offset(0f, size.height), 4.dp.toPx())
         }.hoverable(source).pointerHoverIcon(PointerIcon.Hand)
         .pointerInput(row.path) {
             awaitPointerEventScope {
@@ -213,7 +213,7 @@ internal fun ExplorerItem(row: ExplorerRow, selected: Boolean, expanded: Boolean
                     }
                 }
             }
-        }.combinedClickable(onClick = activate, onLongClick = { menu(bounds) })
+        }.combinedClickable(interactionSource = source, indication = null, onClick = activate, onLongClick = { menu(bounds) })
         .padding(start = (4 + indent).dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         if (row.folder) {
             Icon(Icons.Rounded.KeyboardArrowRight, if (expanded) "折叠" else "展开",

@@ -235,9 +235,10 @@ class WorkspacePresentationTest {
         val store = FakeStore()
         val presenter = controller(store)
         // 初始不写盘、不强制展开/收起任何工作区。
-        assertEquals(WorkspacePresentationState(), presenter.stateOf("root-workspace"))
+        assertEquals(WorkspacePresentationState(collapsed = true), presenter.stateOf("root-workspace"))
         assertTrue(store.values.isEmpty())
 
+        presenter.toggleCollapsed("root-workspace")
         presenter.expandMore("root-workspace")
         assertEquals(WorkspacePresentationState(expandedBatches = 1), presenter.stateOf("root-workspace"))
         assertEquals(1, store.values["workspace.root-workspace.expandedBatches"])
@@ -269,6 +270,7 @@ class WorkspacePresentationTest {
     @Test fun expandedBatchesPersistAcrossRestartAndSidebarRecreation() {
         val store = FakeStore()
         val first = controller(store)
+        first.setCollapsed("root-workspace", false)
         first.toggleCollapsed("root-workspace")
         first.expandMore("root-workspace")
         first.expandMore("root-workspace")
@@ -304,7 +306,7 @@ class WorkspacePresentationTest {
 
         assertEquals(WorkspacePresentationState(collapsed = true, expandedBatches = 2), presenter.stateOf("local-a"))
         assertEquals(WorkspacePresentationState(collapsed = false, expandedBatches = 1), presenter.stateOf("local-b"))
-        assertEquals(WorkspacePresentationState(), presenter.stateOf("root-workspace"))
+        assertEquals(WorkspacePresentationState(collapsed = true), presenter.stateOf("root-workspace"))
         assertEquals(2, store.values["workspace.local-a.expandedBatches"])
         assertEquals(1, store.values["workspace.local-b.expandedBatches"])
 

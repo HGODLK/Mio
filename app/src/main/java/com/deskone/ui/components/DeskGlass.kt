@@ -122,7 +122,7 @@ object DeskGlassDefaults {
 }
 
 /**
- * 同一屏最多两层实时模糊的预算。高优先级给弹窗/浮层与侧栏；超出的玻璃改用高不透明度纯色退化，
+ * 同一屏为侧栏、父窗口及子菜单保留三层实时模糊预算。高优先级给弹窗/浮层与侧栏；超出的玻璃改用高不透明度纯色退化，
  * 布局和层次不变。这里的 token 只存在主线程组合里，不参与业务状态。
  */
 private object GlassBlurBudget {
@@ -138,9 +138,9 @@ private object GlassBlurBudget {
     fun unregister(token: Any) { entries.removeAll { it.token == token } }
 
     fun isActive(token: Any): Boolean {
-        if (entries.size <= 2) return entries.any { it.token == token }
+        if (entries.size <= 3) return entries.any { it.token == token }
         return entries.sortedWith(compareByDescending<Entry> { it.priority }.thenByDescending { it.sequence })
-            .take(2).any { it.token == token }
+            .take(3).any { it.token == token }
     }
 }
 

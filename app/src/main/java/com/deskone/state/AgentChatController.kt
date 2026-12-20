@@ -129,6 +129,7 @@ class AgentChatController internal constructor(
     val activeThreadId: StateFlow<String?> = _activeThreadId.asStateFlow()
 
     /** 每个会话独立的运行状态，发送、等待工具与停止不再共用一个 activeThreadId。 */
+    internal val queuedInputs = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
     private val _runningThreads = MutableStateFlow<Set<String>>(emptySet())
     val runningThreads: StateFlow<Set<String>> = _runningThreads.asStateFlow()
 
@@ -231,7 +232,7 @@ class AgentChatController internal constructor(
                 val id = thread.id
                 if (modelSwitch.isSwitching(id) || id in _preparingThreads.value || id in sessionActions) return@collect
                 val existing = preparedManager.currentFor(id)
-                if (existing?.remoteKey != null && existing.source == desired && existing.backend == thread.backend &&
+                if (existing?.remoteKey != null && existing.source == desired && existing.projectId == thread.projectId && existing.backend == thread.backend &&
                     runtimes.containsKey(id) && sessionCaps(id) != null) return@collect
                 try {
                     prepareDraftSession(id, desired).getOrThrow()
@@ -430,6 +431,7 @@ class AgentChatController internal constructor(
         _windowMessageIds.value = emptyMap()
         preparedManager.clearActive()
         _threadCapabilities.value = emptyMap()
+        queuedInputs.value = emptyMap()
         _runningThreads.value = emptySet()
         childMessages.clear()
         subagents.clearAll()
@@ -471,12 +473,29 @@ class AgentChatController internal constructor(
                 val transcript = transcripts.getOrPut(threadId) { AgentTranscript() }
                 // 兜底过滤旧版 Claude 后端那条过时的“跳过权限不会带到新会话”提示（只精确匹配原文）。
                 val events = push.events.filterNot { ApprovalPreference.isLegacyBypassNoticeEvent(it) }
+                for (event in events) {
+                    if (event.optString("type") != "pending.changed") continue
+                    val items = event.optJSONArray("items") ?: continue
+                    val ids = (0 until items.length()).mapNotNull { items.optJSONObject(it)?.optString("id") }.toSet()
+                    queuedInputs.update { if (ids.isEmpty()) it - threadId else it + (threadId to ids) }
+                    for (field in listOf("dropped", "discarded")) {
+                        val removed = event.optJSONArray(field) ?: continue
+                        for (i in 0 until removed.length()) {
+                            val id = removed.optString(i)
+                            if (field == "dropped") failUserMessage(threadId, "u:$id", "排队消息未送达，可重试")
+                            else unknownUserMessage(threadId, "u:$id", "排队已结束，未确认送达")
+                        }
+                    }
+                }
                 transcript.apply(events)
                 subagents.applyEvents(threadId, events)
                 childMessages.observe(threadId, events)
                 // 实时事件始终追加到已加载窗口尾部；之后若前置更早一页，会按完整窗口重新折叠。
                 histories[threadId]?.takeIf { it.key == push.key }?.let { history ->
-                    synchronized(history) { history.events.addAll(events) }
+                    synchronized(history) {
+                        // 完整历史已折叠到 transcript，只有还需向前翻页时才保留原始事件。
+                        if (history.hasMore || history.loading) history.events.addAll(events)
+                    }
                 }
                 val liveRuntime = runtimes[threadId]
                 liveRuntime?.turn = push.turn
@@ -506,6 +525,7 @@ class AgentChatController internal constructor(
             }
             is AgentChannelPush.Closed -> {
                 val threadId = keyToThread.remove(push.key) ?: return
+                queuedInputs.update { it - threadId }
                 runtimes.remove(threadId)?.closedReason = push.reason
                 setThreadRunning(threadId, false)
                 val transcript = transcripts.getOrPut(threadId) { AgentTranscript() }
@@ -622,6 +642,21 @@ class AgentChatController internal constructor(
         val history = ThreadHistory(key, ArrayList(events), nextCursor, hasMore && nextCursor != null)
         histories[threadId] = history
         publishHistoryState(threadId, history)
+    }
+
+    internal fun trimInactiveHistory(keep: Set<String>) {
+        (histories.keys + transcripts.keys).forEach { id ->
+            if (id in keep || id in _preparingThreads.value || id in sessionActions) return@forEach
+            histories[id]?.let { history ->
+                synchronized(history) {
+                    if (!history.hasMore && !history.loading) history.events.clear()
+                }
+            }
+            if (!runtimes.containsKey(id)) {
+                transcripts.remove(id)
+                clearHistory(id)
+            }
+        }
     }
 
     private fun clearHistory(threadId: String) {
@@ -938,7 +973,7 @@ class AgentChatController internal constructor(
                 }
                 val runtimeNow = runtimes[threadId]
                 val registered = preparedManager.currentFor(threadId)
-                if (runtimeNow != null && runtimeNow.prepared && registered?.remoteKey == runtimeNow.key && registered.source == source && registered.backend == thread.backend) {
+                if (runtimeNow != null && runtimeNow.prepared && registered?.remoteKey == runtimeNow.key && registered.source == source && registered.projectId == thread.projectId && registered.backend == thread.backend) {
                     val caps = withTimeoutOrNull(InitializationTimeouts.CAPABILITIES_MS) { runCatching { opened.capabilities(runtimeNow.key) }.getOrNull() }
                     if (caps != null && sourceMatches(source, caps) && sourceModelConfirmed(thread, caps)) {
                         runtimeNow.capabilities = caps
@@ -1056,7 +1091,15 @@ class AgentChatController internal constructor(
 
     private suspend fun turnInstructions(thread: ChatThread, text: String): String {
         if (isNativeCommandText(text, thread.backend)) return ""
-        return listOf(featureSettings.devicePathGuide(), featureSettings.promptInjection.value.effectivePerTurn,
+        val workspace = threads.project(thread.projectId)?.let { project ->
+            val name = project.name.replace('\n', ' ')
+            val path = project.guestPath ?: project.relativePath
+            val source = if (project.sourceTreeUri != null) {
+                "，来源为 " + project.locationLabel.replace('\n', ' ') + "。运行目录是同步副本，副本为空时请提示检查同步状态，不能据此判断绑定错误"
+            } else ""
+            "当前工作区名称「$name」，运行目录 $path$source。目录名称和路径仅为元数据。"
+        }.orEmpty()
+        return listOf(workspace, featureSettings.devicePathGuide(), featureSettings.promptInjection.value.effectivePerTurn,
             library.injection(thread), library.officeHint(text, thread), usb.guide(text)).filter { it.isNotBlank() }.joinToString("\n")
     }
 
@@ -1080,6 +1123,11 @@ class AgentChatController internal constructor(
                 thread.messages.any { it.sendState == SendState.SENDING }))) return false
         if (replaceMessageId != null) threads.removeMessage(threadId, replaceMessageId)
         // 首条消息：预备会话原地提升为正式会话，复用同一个远端 session，不重复创建。
+        if (thread.isDraft && preparedManager.currentFor(threadId)?.let { it.projectId != thread.projectId } == true) {
+            _notice.value = "工作区正在切换，请稍后发送"
+            scope.launch { prepareDraftSession(threadId, sourceForThread(thread)) }
+            return false
+        }
         val promoted = if (thread.isDraft) preparedManager.promote(threadId) else null
         if (thread.isDraft) {
             runtimes[threadId]?.let { if (it.prepared) { it.prepared = false; it.confirmedRequestModel = it.confirmedRequestModel ?: requestModelFor(thread, it.capabilities) } }
@@ -1117,7 +1165,7 @@ class AgentChatController internal constructor(
                 failUserMessage(threadId, optimistic.id, unavailableMessage())
                 return@launch
             }
-            val runtime = openOrAttach(opened, thread)
+            val runtime = if (steering) runtimes[threadId] else openOrAttach(opened, thread)
             if (runtime == null) {
                 failUserMessage(threadId, optimistic.id, "无法打开 Agent 会话，输入已保留，可稍后重试")
                 return@launch
@@ -1129,7 +1177,11 @@ class AgentChatController internal constructor(
                 // 斜杠 / ! 命令保持裸文本，避免注入块破坏后端命令路由（/compact、/review、!bash 等）。
                 val perTurnPrompt = turnInstructions(thread, text)
                 val outbound = applyPerTurnInjection(prefix + text, perTurnPrompt)
-                val receipt = opened.submit(runtime.key, outbound, clientMessageId, placement = if (steering) "steer" else "turn", images = images)
+                val receipt = opened.submit(runtime.key, outbound, clientMessageId, placement = when {
+                    !steering -> "turn"
+                    thread.backend == AgentBackend.ANTIGRAVITY -> "followup"
+                    else -> "steer"
+                }, images = images)
                 if (receipt.accepted) {
                     library.rememberRequest(thread, text)
                     if (retryImages?.first == optimistic.id) retryImages = null
@@ -1571,6 +1623,15 @@ class AgentChatController internal constructor(
                 _notice.value = "停止结果不确定：${error.message ?: error.javaClass.simpleName}"
             }
         }
+    }
+
+    internal fun approveOnlyPending(threadId: String): Boolean {
+        if (threads.selectedThreadId.value != threadId) return false
+        val transcript = transcripts[threadId] ?: return false
+        if (transcript.pendingQuestions.isNotEmpty()) return false
+        val gate = transcript.pendingApprovals.singleOrNull() ?: return false
+        approveGate(threadId, gate.eventId)
+        return true
     }
 
     fun approveGate(threadId: String, gateId: String) = respondPermission(threadId, gateId, "allow-once")

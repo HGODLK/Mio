@@ -60,6 +60,10 @@ import com.deskone.ui.components.DeskIconButton
 
 /** 各设置分类的图标。 */
 internal fun settingsSectionIcon(section: SettingsSection): ImageVector = when (section) {
+    SettingsSection.INTERACTION -> Icons.Rounded.Tune
+    SettingsSection.WORKSPACES -> Icons.Rounded.FolderOpen
+    SettingsSection.DEVICES -> Icons.Rounded.Terminal
+    SettingsSection.STORAGE -> Icons.Rounded.Settings
     SettingsSection.GENERAL -> Icons.Rounded.Tune
     SettingsSection.APPEARANCE -> Icons.Rounded.Settings
     SettingsSection.MODELS -> Icons.Rounded.AutoAwesome

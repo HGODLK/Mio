@@ -59,7 +59,7 @@ fun DeskBackdropGlass(
 ) {
     val blurredLayer = rememberGraphicsLayer()
     var surfaceCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    val slotAllowed = rememberBlurSlot(priority)
+    val slotAllowed = backdropLayer != null && rememberBlurSlot(priority)
     val nativeBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val hasBackdrop = (nativeBlur || screenCoordinates) && slotAllowed && backdropLayer != null
     // 有实时采样时用不透明底板兜底（模糊层自身铺满）；降级时 Surface 直接画高不透明度底板。

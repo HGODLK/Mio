@@ -54,13 +54,40 @@ class SafWorkspaceSyncManager(
 
     fun stateFor(projectId: String): WorkspaceSyncState = _states.value[projectId] ?: WorkspaceSyncState()
 
+    // 同一工作区一次只排一个扫描。扫描期间产生的变更合并到下一次。
+    private val scheduled = mutableSetOf<String>()
+    private val dirty = mutableSetOf<String>()
+
     fun syncAsync(project: Project) {
         if (project.storageKind != WorkspaceStorageKind.SAF_WORKING_COPY) return
-        scope.launch { syncNow(project) }
+        synchronized(scheduled) {
+            if (!scheduled.add(project.id)) {
+                dirty.add(project.id)
+                return
+            }
+        }
+        scope.launch(Dispatchers.IO) {
+            do {
+                try {
+                    syncNow(project)
+                } catch (cancel: kotlinx.coroutines.CancellationException) {
+                    synchronized(scheduled) { scheduled.remove(project.id); dirty.remove(project.id) }
+                    throw cancel
+                } catch (error: Exception) {
+                    update(project.id) { it.copy(status = SyncStatus.ERROR, message = error.message ?: "同步失败") }
+                }
+                val repeat = synchronized(scheduled) {
+                    if (dirty.remove(project.id)) true else {
+                        scheduled.remove(project.id)
+                        false
+                    }
+                }
+            } while (repeat)
+        }
     }
 
     fun resolveConflict(project: Project, relativePath: String, keepSource: Boolean) {
-        scope.launch {
+        scope.launch(Dispatchers.IO) {
             val deviceSource = DeviceWorkspaceSource.decode(project.sourceTreeUri)
             var deviceResolved = false
             mutex.withLock {
@@ -172,7 +199,7 @@ class SafWorkspaceSyncManager(
                         }
                     }
                     processed++
-                    if (processed == total || processed % 5 == 0) {
+                    if (processed == total || processed % maxOf(5, total / 100) == 0) {
                         update(id) { it.copy(processed = processed, total = total, pulled = pulled, pushed = pushed) }
                     }
                 }
@@ -187,6 +214,7 @@ class SafWorkspaceSyncManager(
                     conflicts.isNotEmpty() -> "发现 ${conflicts.size} 个冲突，双方内容均已保留；请选择保留外部版本或工作副本版本"
                     readOnlyBlocked -> "工作副本的改动无法写回只读源目录，请检查存储权限"
                     readOnly -> "源目录只读，已拉取外部修改"
+                    total == 0 -> "源目录与工作副本均未发现可同步的文件，请检查目录和读取权限"
                     else -> "已同步"
                 }
                 update(id) {
@@ -284,7 +312,7 @@ class SafWorkspaceSyncManager(
                     }
                 }
                 processed++
-                if (processed == total || processed % 5 == 0) {
+                if (processed == total || processed % maxOf(5, total / 100) == 0) {
                     update(id) { it.copy(processed = processed, total = total, pulled = pulled, pushed = pushed) }
                 }
             }
@@ -299,6 +327,7 @@ class SafWorkspaceSyncManager(
                 conflicts.isNotEmpty() -> "发现 ${conflicts.size} 个冲突，双方内容均已保留；请选择保留设备版本或工作副本版本"
                 readOnlyBlocked -> "工作副本的改动无法写回只读设备目录，请检查存储权限"
                 readOnly -> "设备目录只读，已拉取设备上的修改"
+                total == 0 -> "源目录与工作副本均未发现可同步的文件，请检查目录和读取权限"
                 else -> "已同步"
             }
             update(id) {

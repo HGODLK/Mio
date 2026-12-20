@@ -139,7 +139,6 @@ internal fun SidebarWorkspacesPage(
         WorkspaceManagerPanel(
             graph = graph,
             modifier = Modifier.weight(1f).fillMaxWidth(),
-            scrollState = uiState.scrollMemory.stateFor(uiState.page),
             onOpenDevicePicker = { uiState.open(SidebarPage.DevicePicker) },
             onSystemPick = pickSystemFolder,
         )

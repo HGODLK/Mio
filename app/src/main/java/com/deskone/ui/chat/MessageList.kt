@@ -120,6 +120,7 @@ fun ChatMessageList(
     // 整轮运行状态：回复动作栏据此区分“本轮结束后可原生分叉”与可点击态，不再随某次 attempt 结束闪进闪出。
     val runningThreads by graph.agent.runningThreads.collectAsState()
     val threadRunning = threadId in runningThreads
+    val queuedInputs by graph.agent.queuedInputs.collectAsState()
     val lastThreadMessageId = thread.messages.lastOrNull()?.id
     val built = remember(threadId, messages, lastThreadMessageId, project, captures, historyBar, foldRevision, threadRunning) {
         buildChatListItems(
@@ -534,7 +535,8 @@ fun ChatMessageList(
                         highlight = locateHighlight,
                     )
                     if (item is ChatUserItem) {
-                        val waiting = threadRunning && item.messageId == lastThreadMessageId
+                        val queued = item.message.clientMessageId in queuedInputs[threadId].orEmpty()
+                        val waiting = queued || (threadRunning && item.messageId == lastThreadMessageId)
                         androidx.compose.animation.AnimatedVisibility(
                             visible = waiting,
                             enter = androidx.compose.animation.EnterTransition.None,
@@ -546,7 +548,7 @@ fun ChatMessageList(
                                 Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     SubagentStatusDot(com.deskone.state.SubagentTone.BUSY, 6.dp)
-                                    Text("等待回复", color = palette.textMuted, fontSize = com.deskone.theme.DeskType.caption)
+                                    Text(if (queued) "已排队 · 当前回复结束后发送" else "等待回复", color = palette.textMuted, fontSize = com.deskone.theme.DeskType.caption)
                                 }
                             }
                         }

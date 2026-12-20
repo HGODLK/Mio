@@ -103,11 +103,12 @@ internal fun SidebarThreadRow(
         dragDelta += delta
         dragVisualX = 0f
         dragVisualY = dragDelta
-        dragRef.value?.invoke(bounds.topLeft + dragOrigin + Offset(0f, dragDelta))
+        dragRef.value?.invoke(dragOrigin + Offset(0f, dragDelta))
     }
-    val dragEnabled = hovered && onDragStart != null
+    var mouseDrag by remember { mutableStateOf(false) }
+    val dragEnabled = (hovered || mouseDrag) && onDragStart != null
     val menu = rememberUpdatedState(onMenu)
-    val touchDrag = !hovered && onDragStart != null
+    val touchDrag = !hovered && !mouseDrag && onDragStart != null
 
     Row(
         modifier = Modifier
@@ -149,55 +150,6 @@ internal fun SidebarThreadRow(
                     }
                 }
             }
-            .combinedClickable(
-                onClick = onOpen,
-                onLongClick = { menu.value(bounds) },
-            )
-            .draggable(
-                state = dragState,
-                orientation = Orientation.Vertical,
-                enabled = dragEnabled,
-                onDragStarted = { local ->
-                    dragOrigin = local
-                    dragDelta = 0f
-                    dragVisualX = 0f
-                    dragVisualY = 0f
-                    dragStartRef.value?.invoke(bounds.topLeft + local)
-                },
-                onDragStopped = {
-                    dragVisualX = 0f
-                    dragVisualY = 0f
-                    dragEndRef.value?.invoke()
-                },
-            )
-            .heightIn(min = 36.dp)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = thread.title,
-                color = if (selected) palette.textPrimary else palette.textSecondary,
-                fontSize = DeskType.detail,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            val secondary = listOfNotNull(
-                subtitle,
-                thread.backend.takeIf { it != AgentBackend.NONE }?.label,
-            ).joinToString(" · ")
-            if (secondary.isNotEmpty()) {
-                Text(
-                    secondary,
-                    color = palette.textMuted,
-                    fontSize = DeskType.caption,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        Spacer(Modifier.width(6.dp))
-        Box(Modifier.width(78.dp)
             .pointerInput(thread.id, touchDrag) {
                 if (!touchDrag) return@pointerInput
                 var origin = Offset.Zero
@@ -205,7 +157,7 @@ internal fun SidebarThreadRow(
                 var moving = false
                 detectDragGesturesAfterLongPress(
                     onDragStart = {
-                        origin = bounds.center
+                        origin = bounds.topLeft + it
                         delta = Offset.Zero
                         dragVisualX = 0f
                         dragVisualY = 0f
@@ -238,7 +190,60 @@ internal fun SidebarThreadRow(
                         }
                     },
                 )
-            }, contentAlignment = Alignment.CenterEnd) {
+            }
+            .combinedClickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onOpen,
+                onLongClick = if (touchDrag) null else ({ menu.value(bounds) }),
+            )
+            .draggable(
+                state = dragState,
+                orientation = Orientation.Vertical,
+                enabled = dragEnabled,
+                onDragStarted = { local ->
+                    mouseDrag = true
+                    dragOrigin = bounds.topLeft + local
+                    dragDelta = 0f
+                    dragVisualX = 0f
+                    dragVisualY = 0f
+                    dragStartRef.value?.invoke(bounds.topLeft + local)
+                },
+                onDragStopped = {
+                    mouseDrag = false
+                    dragVisualX = 0f
+                    dragVisualY = 0f
+                    dragEndRef.value?.invoke()
+                },
+            )
+            .heightIn(min = 36.dp)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = thread.title,
+                color = if (selected) palette.textPrimary else palette.textSecondary,
+                fontSize = DeskType.detail,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val secondary = listOfNotNull(
+                subtitle,
+                thread.backend.takeIf { it != AgentBackend.NONE }?.label,
+            ).joinToString(" · ")
+            if (secondary.isNotEmpty()) {
+                Text(
+                    secondary,
+                    color = palette.textMuted,
+                    fontSize = DeskType.caption,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Spacer(Modifier.width(6.dp))
+        Box(Modifier.width(78.dp), contentAlignment = Alignment.CenterEnd) {
             if (hovered) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(

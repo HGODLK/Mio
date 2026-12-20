@@ -48,7 +48,7 @@ internal fun Modifier.deskFeedback(source: MutableInteractionSource, selected: B
         selected -> palette.accentSoft
         enabled && hovered -> palette.high
         else -> Color.Transparent
-    }, deskTween(140), label = "按钮悬停")
+    }, deskTween(if (hovered || selected) 140 else 0), label = "按钮悬停")
     return pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)
         .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
         .clip(RoundedCornerShape(9.dp)).background(color)

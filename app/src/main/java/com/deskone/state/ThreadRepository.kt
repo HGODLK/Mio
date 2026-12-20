@@ -198,7 +198,7 @@ class ThreadRepository(
             val backend = AgentBackend.fromWire(session.backendId)
             ChatThread(
                 id = "agent-${session.key}",
-                projectId = matchingProject(session.cwd)?.id ?: _selectedProjectId.value,
+                projectId = matchingProject(session.cwd)?.id ?: defaultProject().id,
                 title = session.title?.takeIf { it.isNotBlank() } ?: backend.label,
                 contextTrayVisible = false,
                 createdAt = session.startedAt ?: System.currentTimeMillis(),
@@ -350,6 +350,6 @@ class ThreadRepository(
     }
 
     private companion object {
-        fun defaultProject() = Project("root-workspace", "工作区", "/root/workspace", guestPath = "/root/workspace")
+        fun defaultProject() = Project("root-workspace", "默认工作区", "/root/workspace", guestPath = "/root/workspace")
     }
 }

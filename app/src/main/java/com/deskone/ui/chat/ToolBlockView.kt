@@ -160,18 +160,24 @@ fun ToolGroupRow(
     onDeny: (String) -> Unit,
 ) {
     if (tools.isEmpty()) return
+    val seen = remember(groupId) { tools.mapTo(mutableSetOf()) { it.id } }
+    val ids = tools.map { it.id }
+    val added = remember(groupId, ids) { ids.filterNot { it in seen }.toSet() }
+    androidx.compose.runtime.SideEffect { seen.addAll(added) }
     if (tools.size > 1 && tools.any { it.name == "subagent" }) {
         Column(Modifier.fillMaxWidth()) {
             tools.forEachIndexed { index, tool ->
-                ToolRow(
-                    tool = tool,
-                    gate = gate?.takeIf { it.toolCallId == tool.id || (index == 0 && it.toolCallId.isBlank()) },
-                    projectName = projectName,
-                    onOpenFile = onOpenFile,
-                    onApprove = onApprove,
-                    onDeny = onDeny,
-                    indented = false,
-                )
+                key(tool.id) { ChatReveal(true, animateInitially = tool.id in added) {
+                    ToolRow(
+                        tool = tool,
+                        gate = gate?.takeIf { it.toolCallId == tool.id || (index == 0 && it.toolCallId.isBlank()) },
+                        projectName = projectName,
+                        onOpenFile = onOpenFile,
+                        onApprove = onApprove,
+                        onDeny = onDeny,
+                        indented = false,
+                    )
+                } }
             }
         }
         return
@@ -224,15 +230,17 @@ fun ToolGroupRow(
             ThreadChildren {
                 tools.forEach { tool ->
                     key(tool.id) {
-                        ToolRow(
-                            tool = tool,
-                            gate = gate?.takeIf { it.toolCallId == tool.id || it.toolCallId.isBlank() },
-                            projectName = projectName,
-                            onOpenFile = onOpenFile,
-                            onApprove = onApprove,
-                            onDeny = onDeny,
-                            indented = true,
-                        )
+                        ChatReveal(true, animateInitially = tool.id in added) {
+                            ToolRow(
+                                tool = tool,
+                                gate = gate?.takeIf { it.toolCallId == tool.id || it.toolCallId.isBlank() },
+                                projectName = projectName,
+                                onOpenFile = onOpenFile,
+                                onApprove = onApprove,
+                                onDeny = onDeny,
+                                indented = true,
+                            )
+                        }
                     }
                 }
             }

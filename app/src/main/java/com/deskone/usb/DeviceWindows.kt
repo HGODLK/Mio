@@ -50,7 +50,7 @@ internal fun DeviceWindows(usb: UsbDevices) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(device.label, Modifier.weight(1f), color = palette.textPrimary)
                     TextButton({
-                        if (session == null) usb.connect(device, 115200) else usb.disconnect(device.key)
+                        if (session == null) usb.connect(device, com.deskone.state.WorkbenchPreferences.baud) else usb.disconnect(device.key)
                     }, enabled = device.key !in busy) { Text(if (session == null) "连接" else "断开") }
                 }
                 if (session != null) SerialMonitor(session)

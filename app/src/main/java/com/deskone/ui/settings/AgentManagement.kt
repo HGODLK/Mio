@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
+import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,7 +45,7 @@ private val ToolCardSecondarySlotWidth = 72.dp
 private val ToolCardSlotSpacing = 8.dp
 private val ToolCardStackBreakpoint = 360.dp
 
-/** “Agent”分类页：四个 Agent 后端各自一张独立卡片，模型来源与账号登录内嵌卡内，不叠弹窗。 */
+/** “Agent”分类页：先显示状态列表，按需打开单个后端的模型来源与账号登录，不叠弹窗。 */
 @Composable
 internal fun AgentSettingsSection(graph: AppGraph, scrollState: ScrollState, onSubagents: () -> Unit) {
     SettingsPage(scrollState) {
@@ -64,7 +65,7 @@ internal fun AgentSettingsSection(graph: AppGraph, scrollState: ScrollState, onS
     }
 }
 
-/** 四个 Agent 后端各自一张独立卡片：卡头只放名称与安装状态，来源/账号与入口都收进卡内子区。 */
+/** 仅组合选中的后端管理卡。 */
 @Composable
 internal fun AgentRows(graph: AppGraph) {
     val palette = LocalDeskPalette.current
@@ -79,29 +80,51 @@ internal fun AgentRows(graph: AppGraph) {
     val selectedId by graph.threads.selectedThreadId.collectAsState()
     val threads by graph.threads.threads.collectAsState()
     val active = threads.firstOrNull { it.id == selectedId }?.backend?.takeUnless { it == AgentBackend.NONE } ?: current
+    var detail by remember { mutableStateOf<AgentBackend?>(null) }
     SettingsGroupTitle("Agent 后端", Modifier.searchTarget("agents"))
-    Text(
-        text = "新对话默认使用所选后端。切换已连接对话的后端会另开对话，保留原记录。",
-        color = palette.textSecondary,
-        fontSize = SettingsType.body,
-        lineHeight = SettingsType.bodyLine,
-        modifier = Modifier.padding(horizontal = 4.dp),
-    )
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        AgentBackend.entries.filter { it != AgentBackend.NONE }.forEach { backend ->
-            val info = snapshot.backends.firstOrNull { it.id == backend.wire }
-            val progress = installing[backend.wire]
-            val working = backend.wire in busy || progress != null
-            AgentCard(
-                graph = graph,
-                backend = backend,
-                info = info,
-                progress = progress,
-                working = working,
-                ready = engine.ready,
-                current = active,
-                selectedThreadId = selectedId,
-            )
+    val backends = AgentBackend.entries.filter { it != AgentBackend.NONE }.sortedByDescending { it == active }
+    androidx.compose.animation.AnimatedContent(
+        targetState = detail,
+        transitionSpec = {
+            val direction = if (targetState == null) -1 else 1
+            (androidx.compose.animation.slideInVertically(com.deskone.motion.deskTween(220)) { direction * 32 } +
+                    androidx.compose.animation.fadeIn(com.deskone.motion.deskTween(190))) togetherWith
+                (androidx.compose.animation.slideOutVertically(com.deskone.motion.deskTween(170)) { -direction * 32 } +
+                    androidx.compose.animation.fadeOut(com.deskone.motion.deskTween(150)))
+        },
+        label = "后端详情",
+    ) { selected ->
+        if (selected == null) {
+            SettingsCard {
+                backends.forEachIndexed { index, backend ->
+                    if (index > 0) SettingsCardDivider()
+                    val info = snapshot.backends.firstOrNull { it.id == backend.wire }
+                    SettingsRow(backend.label, when {
+                        backend.wire in busy || installing[backend.wire] != null -> "处理中"
+                        info?.installed != true -> "未安装"
+                        backend == active -> "当前使用"
+                        else -> "已安装"
+                    }, onClick = { detail = backend }) { Text("›", color = palette.textMuted) }
+                }
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val backend = selected
+                val info = snapshot.backends.firstOrNull { it.id == backend.wire }
+                val progress = installing[backend.wire]
+                val working = backend.wire in busy || progress != null
+                SettingsChoice("‹ 全部 Agent", false, { detail = null })
+                AgentCard(
+                    graph = graph,
+                    backend = backend,
+                    info = info,
+                    progress = progress,
+                    working = working,
+                    ready = engine.ready,
+                    current = active,
+                    selectedThreadId = selectedId,
+                )
+            }
         }
     }
 }

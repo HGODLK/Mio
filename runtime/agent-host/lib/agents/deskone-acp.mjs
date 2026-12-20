@@ -144,7 +144,7 @@ export function adaptAcpFork(source) {
     ],
     [
       '.onNotification(methods.agent.session.cancel, ({ params }) => implementation.cancel(params)).connect(stream);',
-      '.onNotification(methods.agent.session.cancel, ({ params }) => implementation.cancel(params)).onRequest("session/fork", ({ params, signal }) => implementation.deskoneFork(params, signal, "fork")).onRequest("session/rewind", ({ params, signal }) => implementation.deskoneFork(params, signal, "rewind")).connect(stream);',
+      '.onNotification(methods.agent.session.cancel, ({ params }) => implementation.cancel(params)).onRequest("session/fork", ({ params, signal }) => implementation.deskoneFork(params, signal, "fork")).onRequest("session/rewind", { parse: (params) => params }, ({ params, signal }) => implementation.deskoneFork(params, signal, "rewind")).connect(stream);',
     ],
   ];
   if (!forkChanges.every(([before]) => source.includes(before))) return source;

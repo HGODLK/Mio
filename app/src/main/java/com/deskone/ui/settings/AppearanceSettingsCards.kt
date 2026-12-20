@@ -78,7 +78,7 @@ internal fun AppearanceSettingsSection(graph: AppGraph, scrollState: ScrollState
     val theme by graph.settings.themeLight.collectAsState()
     val systemDark = isSystemInDarkTheme()
     SettingsPage(scrollState) {
-        SettingsGroupTitle("主题", Modifier.searchTarget("theme"))
+        SettingsGroupTitle("主题与配色", Modifier.searchTarget("theme"))
         SettingsCard { com.deskone.theme.AccentChoices() }
         ThemePreviewCard(
             selected = themeModeOf(theme),
@@ -103,15 +103,6 @@ private fun ThemePreviewCard(
     val palette = LocalDeskPalette.current
     SettingsCard {
         SettingsCardBody {
-            Text(
-                text = "主题",
-                color = palette.textPrimary,
-                fontSize = SettingsType.cardTitle,
-                lineHeight = SettingsType.cardTitleLine,
-                fontWeight = FontWeight.SemiBold,
-            )
-            SettingsDescription("点击立即生效，下方预览会同步显示当前配色。")
-            Spacer(Modifier.height(6.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -148,7 +139,7 @@ private fun ThemeOptionTile(
             .padding(8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        ThemePreviewMock(spec, Modifier.fillMaxWidth().height(62.dp))
+        ThemePreviewMock(spec, Modifier.fillMaxWidth().height(50.dp))
         Spacer(Modifier.height(8.dp))
         Row(
             verticalAlignment = Alignment.CenterVertically,

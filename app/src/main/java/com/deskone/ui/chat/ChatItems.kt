@@ -183,9 +183,8 @@ internal data class ChatStageToolGroupItem(
     override val topGap: Dp,
     override val foldMotion: Boolean? = null,
 ) : ChatItem {
-    // 新工具到达或审批首次出现才更新入场标识，输出与耗时更新不重播。
-    val motionKey: String get() = gate?.let { "approval:" + it.id }
-        ?: tools.lastOrNull()?.let { "tools:" + it.id } ?: groupId
+    // 组入场只播一次，新工具在组内自行展开。
+    val motionKey: String get() = groupId
     override val key: String get() = ChatItemKeys.stage(messageId, groupId)
     override val contentType: String get() = if (viewedImages) "stage-viewed-images" else "stage-tool-group"
     override val builtInEntrance: Boolean get() = true

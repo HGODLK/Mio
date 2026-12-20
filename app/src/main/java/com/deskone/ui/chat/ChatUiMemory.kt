@@ -41,6 +41,14 @@ internal object ChatScrollMemory {
 /** 记住哪些消息已经出现过，快速返回旧会话时不重播整段历史入场动画。 */
 internal object ChatAnimationMemory {
     private val first = ConcurrentHashMap<String, String>()
+    fun trim(keep: Set<String>) {
+        seen.keys.filterNot { it in keep }.forEach {
+            seen.remove(it)
+            ChatStageFoldMemory.clearThread(it)
+        }
+        seenUnits.keys.removeIf { it.substringBefore('\u0000') !in keep }
+    }
+
     fun expectFirst(threadId: String, id: String) { first[threadId] = id }
 
     private val seen = ConcurrentHashMap<String, MutableSet<String>>()
@@ -328,4 +336,11 @@ internal fun chatTailGapPx(layout: ChatTailLayout): Float {
     val offset = layout.lastVisibleOffset ?: return 0f
     val size = layout.lastVisibleSize ?: return 0f
     return (offset + size + layout.afterContentPadding - layout.viewportEndOffset).coerceAtLeast(0).toFloat()
+}
+
+internal fun trimConversationCaches(graph: com.deskone.AppGraph) {
+    val keep = graph.agent.runningThreads.value + listOfNotNull(graph.threads.selectedThreadId.value)
+    ChatAnimationMemory.trim(keep)
+    com.deskone.ui.components.MarkdownParseCache.clear()
+    graph.agent.trimInactiveHistory(keep)
 }

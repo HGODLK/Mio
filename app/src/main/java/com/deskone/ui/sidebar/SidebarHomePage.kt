@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.EditNote
@@ -126,6 +127,7 @@ internal fun SidebarHomePage(
     }
 
     var workspaceMoreOpen by remember { mutableStateOf(false) }
+    var addAnchor by remember { mutableStateOf(Rect.Zero) }
     var workspaceMenuTarget by remember { mutableStateOf<Project?>(null) }
     val actions = remember { ThreadMenuState() }
     var renamingWorkspaceId by remember { mutableStateOf<String?>(null) }
@@ -138,6 +140,22 @@ internal fun SidebarHomePage(
     var flashNonce by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val workspaceBounds = remember { mutableStateMapOf<String, Rect>() }
     val dropTargetId = dragThreadId?.let { findWorkspaceDropTarget(dragPoint, workspaceBounds) }
+    val scroll = uiState.scrollMemory.stateFor(SidebarPage.Home)
+    var viewport by remember { mutableStateOf(Rect.Zero) }
+    val edge = with(androidx.compose.ui.platform.LocalDensity.current) { 52.dp.toPx() }
+    LaunchedEffect(dragThreadId, scroll, edge) {
+        if (dragThreadId == null) return@LaunchedEffect
+        while (true) {
+            androidx.compose.runtime.withFrameNanos { }
+            val y = dragPoint.y
+            val distance = when {
+                y < viewport.top + edge -> y - viewport.top - edge
+                y > viewport.bottom - edge -> y - viewport.bottom + edge
+                else -> 0f
+            }
+            if (distance != 0f) scroll.scrollBy(distance.coerceIn(-edge, edge) * .16f)
+        }
+    }
 
     // 创建/置顶迁移/拖拽落位后定位一次高亮脉冲，不重复播放。
     fun flash(key: String) {
@@ -221,11 +239,12 @@ internal fun SidebarHomePage(
         Column(
             Modifier.weight(1f).fillMaxWidth()
                 .retainedSwitch(membership, opaque = false)
-                .verticalScroll(uiState.scrollMemory.stateFor(SidebarPage.Home)),
+                .onGloballyPositioned { viewport = it.boundsInWindow() }
+                .verticalScroll(scroll),
         ) {
           SidebarSelectionSurface(
               selectedKey = selectedThreadId,
-              flashKey = flashKey,
+              flashKey = flashKey?.takeUnless { it == selectedThreadId },
               scroll = uiState.scrollMemory.stateFor(SidebarPage.Home),
               flashNonce = flashNonce,
               modifier = Modifier.fillMaxWidth(),
@@ -278,7 +297,10 @@ internal fun SidebarHomePage(
                         Row(
                             Modifier.fillMaxWidth().heightIn(min = 30.dp)
                                 .clip(RoundedCornerShape(8.dp))
-                                .clickable { graph.threads.selectProject(project.id) }
+                                .clickable(
+                                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                    indication = null,
+                                ) { graph.threads.selectProject(project.id) }
                                 .padding(horizontal = 10.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -320,6 +342,7 @@ internal fun SidebarHomePage(
                 DeskIconButton(
                     icon = Icons.Rounded.Add,
                     contentDescription = "新建工作区",
+                    modifier = Modifier.onGloballyPositioned { addAnchor = it.boundsInWindow() },
                     onClick = { workspaceMoreOpen = !workspaceMoreOpen },
                     size = 26.dp,
                     iconSize = 15.dp,
@@ -329,8 +352,11 @@ internal fun SidebarHomePage(
                     uiState.open(SidebarPage.Workspaces)
                 }, size = 28.dp, iconSize = 16.dp)
             }
-            com.deskone.ui.components.SpringReveal(visible = workspaceMoreOpen) {
-                Column {
+            com.deskone.ui.components.AnchoredPopup(
+                workspaceMoreOpen, { workspaceMoreOpen = false }, anchorBounds = addAnchor,
+                alignEnd = true, modifier = Modifier.width(226.dp),
+            ) {
+                com.deskone.ui.chat.PopupCard {
                     SidebarAction(Icons.Rounded.Add, "新建空白工作区") {
                         workspaceMoreOpen = false
                         createUnnamedWorkspace()
@@ -349,7 +375,7 @@ internal fun SidebarHomePage(
             orderedProjects.forEach { project ->
                 key(project.id) {
                     val isCurrent = project.id == selectedProjectId
-                    val state = presentationStates[project.id] ?: WorkspacePresentationState()
+                    val state = presentationStates[project.id] ?: presentation.stateOf(project.id)
                     val isCollapsed = state.collapsed
                     val isPinnedWorkspace = project.id in pinnedWorkspaces
                     ProjectGroup(
@@ -376,6 +402,7 @@ internal fun SidebarHomePage(
                                     }
                                 }
                                 .combinedClickable(
+                                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null,
                                     onClick = {
                                         // 点击当前工作区切换收起/展开；切换其它工作区保留它自己的折叠记忆，不强制展开。
                                         if (isCurrent) presentation.toggleCollapsed(project.id) else graph.threads.selectProject(project.id)

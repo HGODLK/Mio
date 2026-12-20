@@ -28,7 +28,7 @@ class WorkspaceRepository(private val context: Context) {
 
     val projects: List<Project> get() = cached ?: loadProjects().also { cached = it }
 
-    private fun defaultProject() = Project("root-workspace", prefs.getString("default_name", null) ?: "工作区", "/root/workspace", guestPath = "/root/workspace", locationLabel = "/root/workspace")
+    private fun defaultProject() = Project("root-workspace", prefs.getString("default_name", null)?.takeUnless { it == "工作区" } ?: "默认工作区", "/root/workspace", guestPath = "/root/workspace", locationLabel = "/root/workspace")
 
     private fun loadProjects(): List<Project> {
         val raw = prefs.getString(KEY_PROJECTS, null)

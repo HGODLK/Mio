@@ -819,13 +819,13 @@ class ChatItemsTest {
         assertEquals(listOf("gallery", "t:9:0"), assistantPrimingKeys(assistant("a2", listOf(text("t:9:0", "只有回答")))))
     }
 
-    @Test fun 新增工具有独立入场标识而状态更新复用原标识() {
+    @Test fun 追加工具与更新状态均不重播工具组入场() {
         val first = toolBlock("one").tool
         val second = toolBlock("two").tool
         val item = ChatStageToolGroupItem("msg", "tools:one", listOf(first), false, null, androidx.compose.ui.unit.Dp(0f))
         assertEquals("tools:one", item.motionKey)
         assertEquals(item.motionKey, item.copy(tools = listOf(first.copy(durationMs = 4200L))).motionKey)
-        assertEquals("tools:two", item.copy(tools = listOf(first, second)).motionKey)
+        assertEquals(item.motionKey, item.copy(tools = listOf(first, second)).motionKey)
         val restored = restoredMotionKeys(assistant("msg", listOf(toolBlock("one"), toolBlock("two"))))
         assertTrue("tools:two" in restored)
         assertTrue(ChatItemKeys.footer("msg") in restored)
