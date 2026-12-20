@@ -2238,9 +2238,12 @@ class AgentChatController internal constructor(
     /** 读取官方登录状态（不受全局服务商绑定影响）。 */
     fun refreshOfficialAuth(backend: String) {
         scope.launch {
-            val opened = ensureChannel() ?: return@launch
-            runCatching { opened.authStatus(backend) }
-                .onSuccess { view -> _officialAuth.update { current -> current + (backend to view) } }
+            val view = withTimeoutOrNull(8000L) {
+                runCatching { ensureChannel()?.authStatus(backend) }.getOrNull()
+            }
+            val result = view?.takeIf { !it.auth.isNullOrBlank() }
+                ?: AgentBackendAuthView(backend = backend, auth = "unknown")
+            _officialAuth.update { it + (backend to result) }
         }
     }
 

@@ -209,7 +209,7 @@ fun SettingsDialog(graph: AppGraph, onDismiss: () -> Unit) {
                                         modifier = Modifier
                                             .width(236.dp)
                                             .fillMaxHeight()
-                                            .background(palette.low),
+                                            .background(palette.low.copy(alpha = .44f)),
                                     )
                                     SettingsPageHost(
                                         graph = graph,

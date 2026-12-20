@@ -259,7 +259,10 @@ private fun OfficialOnlySection(
 ) {
     val palette = LocalDeskPalette.current
     val officialAuth by graph.agent.officialAuth.collectAsState()
-    LaunchedEffect(backend) { graph.agent.refreshOfficialAuth(backend.wire) }
+    val host by graph.agent.hostState.collectAsState()
+    LaunchedEffect(backend, info?.installed, host.phase) {
+        if (info?.installed == true) graph.agent.refreshOfficialAuth(backend.wire)
+    }
     SourceSubsection(modifier) {
         Text("账号登录", color = palette.textPrimary, fontSize = SettingsType.body, fontWeight = FontWeight.Medium)
         OfficialAccountBlock(
@@ -311,7 +314,10 @@ private fun OfficialAccountBlock(
     val palette = LocalDeskPalette.current
     val busy by graph.agent.busy.collectAsState()
     val working = backend.wire in busy
-    val state = officialLoginState(auth?.auth, info?.auth)
+    val state = if (requireInstalled && info?.installed != true) OfficialLoginState.UNKNOWN
+        else officialLoginState(auth?.auth, info?.auth).let {
+            if (it == OfficialLoginState.LOADING && auth != null) OfficialLoginState.UNKNOWN else it
+        }
     // 没有账号信息就不占一行；状态字段里的原始值一律不展示。
     val account = if (state == OfficialLoginState.LOGGED_IN) accountLabel(auth?.message, info?.oauth, info?.auth) else null
     val installed = info?.installed == true
@@ -339,7 +345,10 @@ private fun OfficialAccountBlock(
                 ) { value ->
                     val currentState = value as? OfficialLoginState ?: state
                     Text(
-                        officialLoginLabel(currentState),
+                        if (requireInstalled && !installed) "请先下载 ${backend.label}" else officialLoginLabel(currentState),
+                        modifier = Modifier.clickable(enabled = installed && currentState == OfficialLoginState.UNKNOWN) {
+                            graph.agent.refreshOfficialAuth(backend.wire)
+                        },
                         color = statusColor,
                         fontSize = SettingsType.secondary,
                         fontWeight = FontWeight.Medium,

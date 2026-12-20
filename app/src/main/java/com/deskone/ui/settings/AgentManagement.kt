@@ -139,7 +139,7 @@ private fun AgentCard(
     )
     var confirming by remember(selectedThreadId, backend) { mutableStateOf(false) }
     if (confirming) {
-        androidx.compose.material3.AlertDialog(
+        com.deskone.ui.components.GlassPrompt(
             onDismissRequest = { confirming = false },
             title = { Text("切换到 ${backend.label}？") },
             text = { Text("将停止 ${current.label} 的全部活动会话，保留历史记录。已有消息的对话会另开新会话。") },

@@ -12,6 +12,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
@@ -21,7 +23,6 @@ import kotlin.math.roundToInt
  */
 
 /** 对话入场与状态过渡统一使用的缓动：起步快、落位稳，不回弹。 */
-internal val LocalChatRise = androidx.compose.runtime.staticCompositionLocalOf<() -> Float> { { 0f } }
 internal val ChatMotionEase = DeskEase
 
 /** 新阶段 / 新块首次入场时长（毫秒），落在 220–280ms 区间。 */
@@ -72,11 +73,7 @@ internal fun ChatEntrance(
         }
     }
     Box(
-        modifier = modifier.graphicsLayer {
-            val p = progress.value.coerceIn(0f, 1f)
-            alpha = p
-            translationY = (1f - p) * (size.height / 3f).coerceAtMost(72.dp.toPx())
-        },
+        modifier = modifier.messageRise(progress),
     ) { content() }
 }
 
@@ -140,5 +137,20 @@ internal fun ChatReveal(
         layout(placeable.width, height) {
             placeable.placeRelative(0, 0)
         }
+    }
+}
+
+@Composable
+internal fun Modifier.messageRise(progress: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>): Modifier {
+    val view = androidx.compose.ui.platform.LocalView.current
+    val distance = remember(progress) { androidx.compose.runtime.mutableFloatStateOf(-1f) }
+    return onGloballyPositioned { coordinates ->
+        if (distance.floatValue < 0f && progress.value < 1f) {
+            distance.floatValue = (view.rootView.height - coordinates.positionInWindow().y).coerceAtLeast(0f)
+        }
+    }.graphicsLayer {
+        val p = progress.value.coerceIn(0f, 1f)
+        alpha = p
+        translationY = (1f - p) * distance.floatValue.coerceAtLeast(0f)
     }
 }

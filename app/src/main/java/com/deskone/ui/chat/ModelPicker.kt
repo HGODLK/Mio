@@ -11,6 +11,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.animation.*
+import com.deskone.motion.deskTween
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -143,7 +145,14 @@ internal fun AgentModelPicker(
 
     AnchoredPopup(expanded = expanded, onDismiss = { expanded = false }, anchorBounds = anchor, modifier = Modifier.width(360.dp)) {
         PopupCard {
-            when (page) {
+            AnimatedContent(page, transitionSpec = {
+                val sign = if (targetState == 0) -1 else 1
+                ((fadeIn(deskTween(220)) + slideInHorizontally(deskTween(260)) { sign * it / 3 })
+                    togetherWith (fadeOut(deskTween(160)) + slideOutHorizontally(deskTween(190)) { -sign * it / 3 }))
+                    .using(SizeTransform { _, _ -> deskTween(240) })
+            }, label = "选择器切页") { shown ->
+                Column {
+                    when (shown) {
                 0 -> {
                     if (legacy) {
                         PopupHeading("旧会话 · 来源未记录")
@@ -275,6 +284,8 @@ internal fun AgentModelPicker(
                                 }
                             }
                         }
+                    }
+                }
                     }
                 }
             }

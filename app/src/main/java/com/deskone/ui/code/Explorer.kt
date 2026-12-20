@@ -186,7 +186,7 @@ internal fun Explorer(graph: AppGraph, state: WorkspaceUiState, onOperation: (Fi
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ExplorerItem(row: ExplorerRow, selected: Boolean, expanded: Boolean, status: String?, dirty: Boolean,
+internal fun ExplorerItem(row: ExplorerRow, selected: Boolean, expanded: Boolean, status: String?, dirty: Boolean,
                          activate: () -> Unit, menu: (Rect) -> Unit, modifier: Modifier = Modifier) {
     val p = LocalDeskPalette.current
     val source = remember { MutableInteractionSource() }

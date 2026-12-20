@@ -23,7 +23,10 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material3.DropdownMenu
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
@@ -34,10 +37,8 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -183,6 +184,8 @@ private fun TerminalHeader(
             )
         }
         Box {
+            var anchor by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
+            Box(Modifier.onGloballyPositioned { anchor = it.boundsInWindow() }) {
             DeskIconButton(
                 icon = Icons.Rounded.MoreHoriz,
                 contentDescription = "更多终端操作",
@@ -190,13 +193,10 @@ private fun TerminalHeader(
                 size = 26.dp,
                 iconSize = 15.dp,
             )
-            DropdownMenu(
-                expanded = menuOpen,
-                onDismissRequest = { onMenuOpenChange(false) },
-                containerColor = palette.container,
-            ) {
-                // DropdownMenu 基于 Popup，独立窗口会重置 LocalDensity；这里补回整体界面缩放。
-                ProvideUiScaleDensity {
+            }
+            com.deskone.ui.components.AnchoredPopup(menuOpen, { onMenuOpenChange(false) }, anchor,
+                modifier = Modifier.widthIn(min = 164.dp, max = 208.dp)) {
+                com.deskone.ui.chat.PopupCard {
                     DropdownMenuItem(
                         text = {
                             Text(

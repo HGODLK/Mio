@@ -256,7 +256,7 @@ private fun SettingsCategoryRow(section: SettingsSection, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
-            .background(palette.container)
+            .background(palette.container.copy(alpha = .52f))
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 18.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -333,7 +333,7 @@ private fun SettingsSearchResultRow(entry: SettingsSearchEntry, onClick: () -> U
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(palette.container)
+            .background(palette.container.copy(alpha = .52f))
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 11.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp),

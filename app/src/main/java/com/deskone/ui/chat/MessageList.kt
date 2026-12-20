@@ -504,19 +504,13 @@ fun ChatMessageList(
                         // 折叠收起时旧工具行幽灵会叠到阶段头上。直接移除即从根上消除叠影，入场和让位动画仍保留。
                         fadeOutSpec = null,
                     )
-                androidx.compose.runtime.CompositionLocalProvider(LocalChatRise provides {
-                    val info = listState.layoutInfo
-                    val top = info.visibleItemsInfo.firstOrNull { it.key == item.key }?.offset
-                    if (top == null) 0f else (info.viewportEndOffset - info.afterContentPadding - top).coerceAtLeast(0).toFloat()
-                }) {
-                    ChatItemView(
+                ChatItemView(
                     item = item,
                     actions = actions,
                     onLoadOlder = stableLoadOlder,
                     modifier = itemModifier,
                     highlight = locateHighlight,
-                    )
-                }
+                )
                 if (item is ChatUserItem) {
                     ChatReveal(threadRunning && item.messageId == lastThreadMessageId) {
                         Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically,
