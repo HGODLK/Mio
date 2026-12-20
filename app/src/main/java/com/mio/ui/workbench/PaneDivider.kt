@@ -102,7 +102,7 @@ internal fun PaneDivider(
     limits: SplitLimits,
     ratio: Float,
     onDragStart: () -> Unit,
-    onDrag: (Float) -> Unit,
+    onDrag: (Float, Float) -> Unit,
     onDragEnd: (Float) -> Unit,
     onReset: () -> Unit,
 ) {
@@ -213,11 +213,12 @@ internal fun PaneDivider(
                                 var draggingNow = false
                                 var lastRatio = startRatio
                                 var travel = 0f
+                                var releasedNormally = false
                                 while (true) {
                                     val next = awaitPointerEvent(PointerEventPass.Main)
                                     val change = next.changes.firstOrNull { it.id == down.id } ?: break
                                     val released = change.previousPressed && !change.pressed
-                                    if (released || !change.pressed) break
+                                    if (released || !change.pressed) { releasedNormally = released && next.type == PointerEventType.Release; break }
                                     travel += axis.crossOf(change.position - change.previousPosition)
                                     if (!draggingNow && abs(travel) > touchSlop) {
                                         draggingNow = true
@@ -232,12 +233,13 @@ internal fun PaneDivider(
                                         val resolved = resolveSplitDrag(raw, usableNow, activeSnap, limitsState.value)
                                         activeSnap = resolved.snapTarget
                                         lastRatio = resolved.ratio
-                                        if (resolved.ratio != ratioState.value) onDragState.value(resolved.ratio)
+                                        onDragState.value(resolved.ratio, raw)
                                     }
                                 }
                                 if (draggingNow) {
                                     dragging = false
-                                    onDragEndState.value(lastRatio)
+                                    if (!releasedNormally) onDragState.value(startRatio, startRatio)
+                                    onDragEndState.value(if (releasedNormally) lastRatio else startRatio)
                                 } else {
                                     // 轻点：双击回到 50:50。
                                     val now = down.uptimeMillis

@@ -1,6 +1,5 @@
 package com.mio.ui.components
 
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -65,7 +64,7 @@ fun DeskModalDialog(
                         scaleY = scaleX
                         translationY = 18.dp.toPx() * (1f - p) }.clickable { },
                 ) {
-                    Column(Modifier.animateContentSize(deskTween(230)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = { content(requestClose) })
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = { content(requestClose) })
                 }
             }
         }

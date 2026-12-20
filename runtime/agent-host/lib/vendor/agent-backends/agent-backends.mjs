@@ -11416,9 +11416,9 @@ var CLAUDE_BACKEND_LABEL = "Claude Agent";
 function claudeResumeCommand(sessionId) {
   return `dsh-tui --backend claude --resume ${sessionId}`;
 }
-var VALIDATED_SDK_VERSION = "0.3.346";
+var VALIDATED_SDK_VERSION = "0.3.353";
 var CLAUDE_SDK_SPECIFIER = `@anthropic-ai/claude-agent-sdk@${VALIDATED_SDK_VERSION}`;
-var VALIDATED_CLI_VERSIONS = ["2.1.346"];
+var VALIDATED_CLI_VERSIONS = ["2.1.353", "2.1.346"];
 var CLI_CAPABILITY = {
   /** `command_lifecycle` frames: user rows land on `started`. */
   lifecycle: "msg_lifecycle_v1",
@@ -19692,7 +19692,7 @@ var CODEX_BACKEND_LABEL = "Codex";
 function codexResumeCommand(threadId) {
   return `dsh-tui --backend codex --resume ${threadId}`;
 }
-var VALIDATED_CODEX_VERSIONS = ["0.177.4"];
+var VALIDATED_CODEX_VERSIONS = ["0.179.0", "0.177.4"];
 var MIN_CODEX_VERSION = "0.144.0";
 var MIN_CODEX_BEFORE_TURN_FORK_VERSION = "0.160.1";
 function parseCodexVersion(text2) {
@@ -26850,6 +26850,7 @@ async function prepareCodexRuntime(target, host, options = {}) {
   if (executable.broken === true) throw new Error(executable.diagnostic ?? codexText("codex-not-installed"));
   if (!codexVersionSupported(executable.version)) throw new Error(codexText("codex-too-old", { version: executable.version ?? "", min: MIN_CODEX_VERSION }));
   const launch = codexChannelLaunch(profile, host.tokenStore);
+  if (launch.provider && host.mioCatalog) launch.args.push("-c", "model_catalog_json=" + JSON.stringify(host.mioCatalog));
   const channelModels = { ...profile?.models };
   const credential = launch.provider === void 0 ? host.oauthCredential?.(CODEX_OAUTH_PROVIDER) : void 0;
   let cwd = target.cwd ?? host.cwd;
@@ -29031,6 +29032,18 @@ async function openAcpSession(backendId, launch, target, host, agentKey, discove
     },
     async submit(input, placement) {
       if (status === "disposed") return { accepted: false, reason: "disposed", dropped: true };
+      // DSH 的引导复用本轮，不调用会关闭当前回合的 userPrompt。
+      if (backendId === "acp:dsh" && placement === "steer" && status === "running" && !authentication?.busy) {
+        const turn = translator.currentTurn;
+        const prompt = await promptBlocks(input, new AbortController().signal);
+        if (status !== "running" || translator.currentTurn !== turn)
+          return { accepted: false, dropped: true, reason: "当前回合已结束" };
+        const answer = await withTimeout(connection.request("session/prompt", { sessionId, prompt, _meta: { mioSteer: true } }), 30000, "session/prompt");
+        if (!answer?._meta?.mioSteered) throw new Error("未收到引导确认");
+        emit([{ type: "user.message", id: input.clientMessageId, clientMessageId: input.clientMessageId, turn,
+          seq: ++translator.seq, time: now(), source: "user", text: input.text, images: input.images ?? [] }]);
+        return { accepted: true };
+      }
       if (status !== "idle" || authentication?.busy || placement === "steer") return { accepted: false, reason: "busy", dropped: true };
       status = "running";
       const preparation = new AbortController();

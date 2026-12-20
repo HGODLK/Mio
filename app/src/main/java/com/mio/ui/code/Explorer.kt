@@ -75,7 +75,9 @@ internal fun Explorer(graph: AppGraph, state: WorkspaceUiState, onOperation: (Fi
         }
     }
     LaunchedEffect(open, state.treeVersion) { open.forEach(graph.workspace::loadDirectory) }
+    var revealed by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(rows, cursor) {
+        if (cursor == null) revealed = null
         val index = rows.indexOfFirst { it.path == cursor }
         if (index < 0 && cursor != null && cursor in open) {
             val chain = rows.firstOrNull { it.path.startsWith(cursor.orEmpty() + "/") }
@@ -84,7 +86,10 @@ internal fun Explorer(graph: AppGraph, state: WorkspaceUiState, onOperation: (Fi
                 if (chain.folder && chain.path !in open) open = open + chain.path
             }
         }
-        if (index >= 0 && list.layoutInfo.visibleItemsInfo.none { it.index == index }) list.scrollToItem(index)
+        if (index >= 0 && cursor != revealed) {
+            revealed = cursor
+            if (list.layoutInfo.visibleItemsInfo.none { it.key == cursor }) list.scrollToItem(index)
+        }
     }
     fun activate(row: ExplorerRow) {
         cursor = row.path
@@ -121,7 +126,7 @@ internal fun Explorer(graph: AppGraph, state: WorkspaceUiState, onOperation: (Fi
             })
         }
     }
-    Column(Modifier.fillMaxHeight().width(204.dp).background(palette.low.copy(alpha = .32f))) {
+    Column(Modifier.fillMaxSize().background(palette.low.copy(alpha = .32f))) {
         Row(Modifier.fillMaxWidth().height(32.dp).padding(start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).fillMaxHeight().clickable { deviceWorkspaceOpen = true },
                 verticalAlignment = Alignment.CenterVertically) {

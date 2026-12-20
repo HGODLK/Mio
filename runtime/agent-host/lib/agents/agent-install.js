@@ -15,7 +15,7 @@ import { installPackages, runManager } from './package-install.js';
 
 // 随 DeskOne 0.0.1 发布，版本升级须同步验证模型切换和网关请求。
 const DSH_VERSION = '0.3.0-rc.4';
-const AGY_BUILDS = {
+const PREVIOUS_AGY = {
   "linux_arm64": {
     "version": "1.6.0",
     "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.0-6289397793030144/linux-arm/cli_linux_arm64.tar.gz",
@@ -27,7 +27,19 @@ const AGY_BUILDS = {
     "sha512": "213ec4765c6d34a570a65755ab67ffb3f64888be7481e2359873aaaa828a99bda23e8b982375a560d05026b52fa12a4750e791b129b78659a35a4fc0669ca843"
   }
 };
-const CODEX_VERSION = '0.177.4';
+const AGY_BUILDS = {
+  "linux_amd64": {
+    "version": "1.6.1",
+    "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.1-5833254750781440/linux-x64/cli_linux_x64.tar.gz",
+    "sha512": "30b9f46b8d3574f6b264ea4599d98ef026e32b46e0bcb1605221d8e2796968adf7ab5e5fafefde73719bca5fc3cc481fdc2716061d0463c76961533e3ebcf2c0"
+  },
+  "linux_arm64": {
+    "version": "1.6.1",
+    "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.1-5833254750781440/linux-arm/cli_linux_arm64.tar.gz",
+    "sha512": "285b61051acd1d6ff45caf837e7ec8c967fd19ebaae3f9f497f1e1518d90c7eed0cff59a5d210d59f52488655868e405f4fef4cd3d9c9908cd7288edf75cd474"
+  }
+};
+const CODEX_VERSION = '0.179.0';
 const PI_VERSION = '1.10.0';
 const PI_ACP_VERSION = '0.0.36';
 const MB = 1 << 20;
@@ -195,7 +207,7 @@ export function selectedInstallation(id, module, root, version) {
   spec.version = version ?? spec.version;
   if (spec.packages) spec.packages[0].version = spec.version;
   if (spec.kind === 'agy-release') {
-    spec.release = [AGY_BUILDS[agyRelease.platform], ...previousAgy(root)].find(r => r.version === spec.version);
+    spec.release = [AGY_BUILDS[agyRelease.platform], PREVIOUS_AGY[agyRelease.platform], ...previousAgy(root)].find(r => r.version === spec.version);
     if (!spec.release) throw new Error('缺少此版本的官方下载信息，请重新检查更新');
   }
   return spec;
@@ -214,12 +226,15 @@ export async function availableVersions(id, module, root) {
   const data = await response.json();
   if (agy) {
     if (!validAgy(data)) throw new Error('无效的官方版本清单');
-    const rows = [data, ...previousAgy(root).filter(r => r.version !== data.version)].slice(0, 30);
+    const rows = [data, AGY_BUILDS[agyRelease.platform], PREVIOUS_AGY[agyRelease.platform], ...previousAgy(root)]
+      .filter((r, i, all) => r && all.findIndex(x => x?.version === r.version) === i).slice(0, 30);
     writeFileSync(agyCache(root), JSON.stringify(rows), { mode: 0o600 });
     return { latest: data.version, versions: rows.map(r => r.version) };
   }
   const latest = data['dist-tags']?.latest;
   if (!validVersion(latest)) throw new Error('版本清单不可用');
   const versions = Object.keys(data.versions).reverse().filter(v => validVersion(v) && !v.includes('-')).slice(0, 30);
+  const prior = { codex: '0.177.4', claude: '0.3.346' }[id];
+  if (prior && data.versions[prior] && !versions.includes(prior)) versions.push(prior);
   return { latest, versions };
 }

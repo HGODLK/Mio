@@ -1,5 +1,6 @@
 package com.mio.ui.settings
 
+import com.mio.ui.components.menuTransition
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -19,16 +20,16 @@ import com.mio.motion.deskTween
 internal fun SettingsReveal(
     visible: Boolean,
     modifier: Modifier = Modifier,
-    durationMillis: Int = 220,
+    durationMillis: Int = 240,
     content: @Composable () -> Unit,
 ) {
     AnimatedVisibility(
         visible = visible,
         modifier = modifier,
         enter = expandVertically(deskTween(durationMillis), expandFrom = Alignment.Top) +
-            fadeIn(deskTween((durationMillis - 40).coerceAtLeast(80))),
-        exit = shrinkVertically(deskTween((durationMillis - 50).coerceAtLeast(80)), shrinkTowards = Alignment.Top) +
-            fadeOut(deskTween(130)),
+            slideInVertically(deskTween(320)) { -it / 8 } + fadeIn(deskTween(durationMillis)),
+        exit = shrinkVertically(deskTween(durationMillis), shrinkTowards = Alignment.Top) +
+            slideOutVertically(deskTween(durationMillis)) { -it / 8 } + fadeOut(deskTween(160)),
     ) {
         content()
     }
@@ -44,16 +45,7 @@ internal fun SettingsSearchSwitch(
     AnimatedContent(
         targetState = searching,
         modifier = modifier,
-        transitionSpec = {
-            val direction = if (targetState) 1f else -1f
-            (
-                fadeIn(deskTween(200)) +
-                    slideInVertically(deskTween(240)) { height -> (height / 18f * direction).toInt() }
-                ) togetherWith (
-                fadeOut(deskTween(140)) +
-                    slideOutVertically(deskTween(160)) { height -> (-height / 24f * direction).toInt() }
-                )
-        },
+        transitionSpec = { menuTransition(if (targetState) 1 else -1) },
         label = "搜索与分类切换",
     ) { value -> content(value) }
 }
@@ -69,15 +61,7 @@ internal fun SettingsStateSwitch(
     AnimatedContent(
         targetState = target,
         modifier = modifier,
-        transitionSpec = {
-            (
-                fadeIn(deskTween(190)) +
-                    slideInVertically(deskTween(220)) { height -> height / 22 }
-                ) togetherWith (
-                fadeOut(deskTween(120)) +
-                    slideOutVertically(deskTween(140)) { height -> -height / 26 }
-                )
-        },
+        transitionSpec = { menuTransition(1) },
         label = label,
     ) { value -> content(value) }
 }

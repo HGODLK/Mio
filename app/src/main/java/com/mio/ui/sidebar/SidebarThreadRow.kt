@@ -109,10 +109,7 @@ internal fun SidebarThreadRow(
             returning.animateTo(0f, deskTween(190))
         }
     }
-    var mouseDrag by remember { mutableStateOf(false) }
-    val dragEnabled = (hovered || mouseDrag) && onDragStart != null
     val menu = rememberUpdatedState(onMenu)
-    val touchDrag = !hovered && !mouseDrag && onDragStart != null
 
     Row(
         modifier = Modifier
@@ -128,7 +125,7 @@ internal fun SidebarThreadRow(
                     alpha = 0.94f
                 }
             }
-            .padding(start = if (indent) 24.dp else 0.dp, top = 1.dp, bottom = 1.dp)
+            .padding(start = if (indent) 10.dp else 0.dp, top = 1.dp, bottom = 1.dp)
             .sidebarSelectionItem(thread.id)
             .clip(RoundedCornerShape(DeskGlassDefaults.ThreadSelectedCornerRadius))
             .background(
@@ -158,27 +155,30 @@ internal fun SidebarThreadRow(
                 onClick = onOpen,
                 onLongClick = { menu.value(bounds) },
             )
+            .heightIn(min = 36.dp)
+            .padding(start = 2.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (onDragStart != null) {
+            Icon(Icons.Rounded.DragIndicator, "拖动调整会话顺序", tint = palette.textMuted,
+                modifier = Modifier.size(22.dp, 32.dp)
             .draggable(
                 state = dragState,
                 orientation = Orientation.Vertical,
-                enabled = dragEnabled,
-                onDragStarted = { local ->
-                    mouseDrag = true
+                enabled = true,
+                onDragStarted = { _ ->
                     startCenter = bounds.center.y
-                    dragOrigin = Offset(bounds.center.x, bounds.top + local.y)
+                    dragOrigin = Offset(bounds.center.x, bounds.center.y)
                     dragDelta = 0f
                     dragVisualY = 0f
                     dragStartRef.value?.invoke(dragOrigin)
                 },
                 onDragStopped = {
-                    mouseDrag = false
                     dragEndRef.value?.invoke()
                 },
             )
-            .heightIn(min = 36.dp)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+                    .padding(horizontal = 3.dp))
+        }
         AgentMark(thread.backend)
         Column(Modifier.weight(1f)) {
             Text(
@@ -203,29 +203,9 @@ internal fun SidebarThreadRow(
             }
         }
         Spacer(Modifier.width(6.dp))
-        Box(Modifier.width(78.dp)
-            .draggable(
-                state = dragState,
-                orientation = Orientation.Vertical,
-                enabled = touchDrag,
-                onDragStarted = {
-                    startCenter = bounds.center.y
-                    dragOrigin = bounds.center
-                    dragDelta = 0f
-                    dragStartRef.value?.invoke(dragOrigin)
-                },
-                onDragStopped = {
-                    dragEndRef.value?.invoke()
-                },
-            ), contentAlignment = Alignment.CenterEnd) {
+        Box(Modifier.width(78.dp), contentAlignment = Alignment.CenterEnd) {
             if (hovered) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        Icons.Rounded.DragIndicator,
-                        contentDescription = "在当前工作区排序",
-                        tint = palette.textMuted,
-                        modifier = Modifier.size(14.dp),
-                    )
                     DeskIconButton(
                         icon = Icons.Rounded.PushPin,
                         contentDescription = if (pinned) "取消置顶" else "置顶",

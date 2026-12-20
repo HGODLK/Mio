@@ -1,5 +1,6 @@
 package com.mio.ui.chat
 
+import com.mio.ui.components.menuTransition
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -153,12 +154,9 @@ internal fun AgentModelPicker(
     }
 
     AnchoredPopup(expanded = expanded, onDismiss = { expanded = false }, anchorBounds = anchor, modifier = Modifier.width(360.dp)) {
-        PopupCard {
+        PopupCard(animateSize = false) {
             AnimatedContent(page, transitionSpec = {
-                val sign = if (targetState == 0) -1 else 1
-                ((fadeIn(deskTween(220)) + slideInVertically(deskTween(260)) { sign * it / 3 })
-                    togetherWith (fadeOut(deskTween(160)) + slideOutVertically(deskTween(190)) { -sign * it / 3 }))
-                    .using(SizeTransform { _, _ -> deskTween(240) })
+                menuTransition(if (targetState == 0) -1 else 1)
             }, label = "选择器切页") { shown ->
                 Column {
                     when (shown) {

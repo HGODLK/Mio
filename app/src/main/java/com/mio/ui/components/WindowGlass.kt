@@ -1,5 +1,7 @@
 package com.mio.ui.components
 
+import androidx.compose.animation.animateContentSize
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -60,6 +62,7 @@ internal fun WindowGlass(
     shape: RoundedCornerShape = RoundedCornerShape(DeskGlassDefaults.DialogCornerRadius),
     priority: Int = DeskGlassPriority.Floating,
     readabilityBoost: Float = 0f,
+    animateSize: Boolean = true,
     content: @Composable BoxScope.() -> Unit
 ) {
     val recordingHere = LocalRecordingView.current === androidx.compose.ui.platform.LocalView.current
@@ -91,7 +94,10 @@ internal fun WindowGlass(
         screenCoordinates = true,
     ) {
         CompositionLocalProvider(LocalScene provides childScene, LocalRecordingView provides view) {
-            content()
+            val sizing = if (animateSize) Modifier.animateContentSize(com.mio.motion.deskTween(240)) else Modifier
+            Box(sizing, propagateMinConstraints = true) {
+                content()
+            }
         }
     }
 }

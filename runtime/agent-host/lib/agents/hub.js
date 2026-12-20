@@ -27,7 +27,7 @@
 // prompt at a time, so the hub keeps that queue for it (#hold, #drain) and
 // announces it with the same `pending.changed` events the native queues emit.
 import { createHash, randomUUID } from 'node:crypto';
-import { accessSync, constants, mkdirSync, statSync } from 'node:fs';
+import { readFileSync, accessSync, constants, mkdirSync, statSync } from 'node:fs';
 import { mkdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
@@ -52,7 +52,7 @@ import { PeerServer } from './peer-server.js';
 import { PeerDefaults } from './peer-defaults.js';
 import { Peers } from './peers.js';
 import { Rooms } from './rooms.js';
-import { activeChannelSummary, listChannelModels, ModelChannels, resolveProviderActual, sourceModelPlan, targetIdsOf } from './channels.js';
+import { mioCodexCatalog, activeChannelSummary, listChannelModels, ModelChannels, resolveProviderActual, sourceModelPlan, targetIdsOf } from './channels.js';
 import { SessionCost } from './session-cost.js';
 import { DEFAULT_MODE_OPTION, isAutoApprovablePermission, isBypassMode, SessionModes } from './session-modes.js';
 import { SessionSettings } from './session-settings.js';
@@ -500,7 +500,7 @@ export class AgentHub {
 
   #debug = message => this.#logger?.debug?.(`agents: ${cleanAgentDiagnostic(message)}`);
 
-  #host(backendId, cwd, locale, mcpServers, { envSnapshot, dataDir, isolateSource = false, subagentSettings } = {}) {
+  #host(backendId, cwd, locale, mcpServers, { envSnapshot, dataDir, mioCatalog, isolateSource = false, subagentSettings } = {}) {
     const logger = this.#logger;
     const hub = this;
     const overridePath = this.#cliPaths.getSync(backendId);
@@ -527,6 +527,7 @@ export class AgentHub {
       // proot has neither bubblewrap nor Landlock.
       ...(this.#phone ? { sandboxAvailable: false } : {}),
       ...(subagentSettings === undefined ? {} : { subagentSettings: subagentBackendOptions(backendId, subagentSettings) }),
+      ...(mioCatalog ? { mioCatalog } : {}),
       dataDir: dataDir ?? this.#dataDir(backendId),
       appVersion: this.#appVersion,
       locale: () => (locale === 'en' ? 'en' : 'zh'),
@@ -1050,6 +1051,12 @@ export class AgentHub {
       const home = homeOf(`provider-${channelId.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 64)}-${createHash('sha256').update(channelId).digest('hex').slice(0, 6)}`);
       await mkdir(home, { recursive: true });
       writeJson(join(home, 'channels.json'), { channels: [profile.row], active: profile.row.id });
+      if (backendId === 'codex') {
+        let models;
+        try { models = JSON.parse(readFileSync(join(this.#dataRoot, 'deskone-models.json'), 'utf8'))[channelId]; }
+        catch { models = []; }
+        writeJson(join(home, 'mio-models.json'), mioCodexCatalog(plan.allowed.map(m => m.id), Array.isArray(models) ? models : []));
+      }
       return { source: profile.source, home, gateway: profile.gateway, plan };
     }
     throw new AgentError('bad-request', 'source.kind must be official or provider');
@@ -1344,7 +1351,7 @@ export class AgentHub {
       this.#querying.add(querying);
       const rows = (await query).map(row => ({
         id: row.id,
-        title: backendId === 'acp:dsh' && row.title?.source === 'fallback' ? '' : (typeof row.title === 'string' ? row.title : row.title?.text ?? ''),
+        title: (backendId === 'acp:dsh' || backendId === 'codex') && row.title?.source === 'fallback' ? '' : (typeof row.title === 'string' ? row.title : row.title?.text ?? ''),
         cwd: row.cwd,
         createdAt: row.createdAt,
         updatedAt: row.updatedAt,
@@ -1466,6 +1473,7 @@ export class AgentHub {
       session = await backend.open(target, this.#host(backendId, cwd, locale, servers, {
         envSnapshot,
         dataDir: sourceInfo.home,
+        mioCatalog: backendId === 'codex' && sourceInfo.source?.kind === 'provider' ? join(sourceInfo.home, 'mio-models.json') : undefined,
         isolateSource: sourceInfo.home !== undefined,
         subagentSettings,
       }));
@@ -1771,7 +1779,8 @@ export class AgentHub {
     }
     if (this.#live.get(live.key) !== live) return refuse('this session is no longer running on the host', staged);
     if (live.cancellation) return refuse('a cancellation is still unsettled for this session', staged);
-    if (kindOf(live.backendId) === 'acp' && (placement === 'followup' || placement === 'steer')) {
+    if (kindOf(live.backendId) === 'acp' && (placement === 'followup' || placement === 'steer') &&
+        !(live.backendId === 'acp:dsh' && placement === 'steer' && live.session.status === 'running')) {
       if (live.queue.length > 0 || live.session.status !== 'idle') {
         if (live.queue.length >= MAX_QUEUED) return refuse('too many messages are already waiting for this turn', staged);
         live.claiming = false;

@@ -12,8 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
 /*
@@ -25,7 +24,7 @@ import kotlin.math.roundToInt
 internal val ChatMotionEase = DeskEase
 
 /** 新阶段 / 新块首次入场时长（毫秒），落在 220–280ms 区间。 */
-internal const val ChatEntranceMillis: Int = 260
+internal const val ChatEntranceMillis: Int = 240
 
 /** 运行 → 完成等状态切换的淡入淡出时长（毫秒），落在 160–200ms 区间。 */
 internal const val ChatStateFadeMillis: Int = 180
@@ -36,12 +35,11 @@ internal const val ChatRevealEnterMillis: Int = 240
 /** 折叠内容收起 / 退出的淡出时长（毫秒），落在 160–200ms 区间。 */
 internal const val ChatRevealExitMillis: Int = 180
 
-/** 以窗口下沿为起点，与行高、内容类型无关。 */
-internal fun chatEntranceOffsetPx(bottom: Float, top: Float, progress: Float): Float =
-    (bottom - top).coerceAtLeast(0f) * (1f - progress.coerceIn(0f, 1f))
+internal fun chatEntranceOffsetPx(distance: Float, progress: Float): Float =
+    distance * (1f - progress.coerceIn(0f, 1f))
 
 /**
- * 按稳定单元 key 只入场一次：key 首次出现时从窗口底部滑入；之后流式增量、重组、滑出屏幕再回来都不重播。
+ * 按稳定单元 key 只入场一次：key 首次出现时从下方短距离淡入；之后流式增量、重组、滑出屏幕再回来都不重播。
  * 历史消息的已有 key 由列表在首次组合时登记为已见，展开旧阶段只走高度展开，不重播入场。
  */
 @Composable
@@ -61,7 +59,7 @@ internal fun StageEntrance(
     LaunchedEffect(progress) {
         if (progress.value < 1f) {
             withFrameNanos { }
-            progress.animateTo(1f, com.mio.motion.deskTween(300))
+            progress.animateTo(1f, com.mio.motion.deskTween(ChatEntranceMillis))
         }
     }
     Box(modifier.messageRise(progress), propagateMinConstraints = true) { content() }
@@ -99,7 +97,7 @@ internal fun ChatReveal(
                 modifier = Modifier.graphicsLayer {
                     val p = progress.value.coerceIn(0f, 1f)
                     alpha = p
-                    translationY = (1f - p) * size.height / 3f
+                    translationY = -(1f - p) * 12.dp.toPx()
                 },
             ) { content() }
         },
@@ -113,25 +111,13 @@ internal fun ChatReveal(
     }
 }
 
-internal val LocalChatBottom = androidx.compose.runtime.staticCompositionLocalOf<() -> Float> { { 0f } }
-
 @Composable
 internal fun Modifier.messageRise(progress: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>): Modifier {
-    val bottom = LocalChatBottom.current
-    val view = androidx.compose.ui.platform.LocalView.current
-    val distance = remember(progress) { androidx.compose.runtime.mutableFloatStateOf(-1f) }
     if (com.mio.motion.DeskMotionDurationScale.reduceMotion) return this
-    return onGloballyPositioned { coordinates ->
-        // 列表追底前可能先在屏外排版，等实际进入聊天视口再锁定距离。
-        if (distance.floatValue < 0f && progress.value < 1f) {
-            val edge = bottom().takeIf { it > 0f } ?: view.height.toFloat()
-            val delta = edge - coordinates.positionInRoot().y
-            if (delta > 0f) distance.floatValue = delta
-        }
-    }.graphicsLayer {
+    return graphicsLayer {
         val p = progress.value.coerceIn(0f, 1f)
         alpha = p
-        translationY = chatEntranceOffsetPx(distance.floatValue, 0f, p)
+        translationY = chatEntranceOffsetPx(12.dp.toPx(), p)
     }
 }
 
@@ -139,7 +125,7 @@ internal fun Modifier.messageRise(progress: Animatable<Float, androidx.compose.a
 internal fun ToolEntrance(added: Boolean, content: @Composable () -> Unit) {
     val progress = remember { Animatable(if (added && !com.mio.motion.DeskMotionDurationScale.reduceMotion) 0f else 1f) }
     LaunchedEffect(progress) {
-        if (progress.value < 1f) progress.animateTo(1f, com.mio.motion.deskTween(300))
+        if (progress.value < 1f) progress.animateTo(1f, com.mio.motion.deskTween(ChatEntranceMillis))
     }
     Box(Modifier.messageRise(progress), propagateMinConstraints = true) { content() }
 }

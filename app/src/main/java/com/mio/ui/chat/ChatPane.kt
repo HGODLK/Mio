@@ -143,8 +143,7 @@ fun ChatPane(
     }
 
     Box(modifier.fillMaxSize().background(palette.base)) {
-        val chatBottom = remember { { backdropBounds.bottom - composerHeightPx } }
-        androidx.compose.runtime.CompositionLocalProvider(LocalChatBottom provides chatBottom) {
+        Box(Modifier.fillMaxSize()) {
             // 底层真实聊天内容：录进 backdrop 图层，供悬浮顶栏与悬浮输入框实时模糊采样。
             Box(
                 modifier = Modifier
@@ -351,7 +350,7 @@ fun ChatPane(
                             } else {
                                 val text = draft.trim()
                                 if (text.isNotEmpty() || images.isNotEmpty()) {
-                                    val accepted = graph.agent.send(thread.id, text, images)
+                                    val accepted = graph.agent.enqueueOrSend(thread.id, text, images)
                                     if (accepted && thread.messages.isEmpty()) {
                                         graph.threads.thread(thread.id)?.messages?.firstOrNull()?.let { ChatAnimationMemory.expectFirst(thread.id, it.id) }
                                     }

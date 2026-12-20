@@ -132,6 +132,7 @@ class AgentChatController internal constructor(
     val activeThreadId: StateFlow<String?> = _activeThreadId.asStateFlow()
 
     /** 每个会话独立的运行状态，发送、等待工具与停止不再共用一个 activeThreadId。 */
+    internal val waiting = TurnQueue()
     internal val queuedInputs = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
     private val _runningThreads = MutableStateFlow<Set<String>>(emptySet())
     val runningThreads: StateFlow<Set<String>> = _runningThreads.asStateFlow()
@@ -171,6 +172,7 @@ class AgentChatController internal constructor(
 
     private var channel: AgentChannel? = null
     private var channelJob: Job? = null
+    private var loginSubmission: Job? = null
     private var loginPollJob: Job? = null
     private var activeUrl: String? = null
     private var activeToken: String? = null
@@ -482,7 +484,7 @@ class AgentChatController internal constructor(
                 val threadId = keyToThread[push.key] ?: return
                 val transcript = transcripts.getOrPut(threadId) { AgentTranscript() }
                 // 兜底过滤旧版 Claude 后端那条过时的“跳过权限不会带到新会话”提示（只精确匹配原文）。
-                val events = push.events.filterNot { ApprovalPreference.isLegacyBypassNoticeEvent(it) }
+                val events = push.events.filterNot { ApprovalPreference.isLegacyBypassNoticeEvent(it) || isAgentDiagnostic(it) }
                 for (event in events) {
                     if (event.optString("type") != "pending.changed") continue
                     val items = event.optJSONArray("items") ?: continue
@@ -525,13 +527,17 @@ class AgentChatController internal constructor(
                 updateThread(threadId, transcript)
                 if (liveRuntime?.backendId == AgentBackend.CLAUDE_CODE.wire &&
                     events.any { it.optString("type") == "turn.end" }) claudeTitles.refresh()
-                if (liveRuntime?.backendId == AgentBackend.DSH.wire &&
+                if (liveRuntime?.backendId in setOf(AgentBackend.DSH.wire, AgentBackend.CODEX.wire) &&
                     events.any { it.optString("type") == "turn.end" }) channelOrNull()?.let(dshTitles::refresh)
                 val pendingLocal = threads.thread(threadId)?.messages?.any {
                     it.role == MessageRole.USER && (it.sendState == SendState.SENDING || it.sendState == SendState.ACCEPTED)
                 } == true
+                val wasRunning = threadId in runningThreads.value
                 val nowRunning = push.turn != null || transcript.running || pendingLocal
                 setThreadRunning(threadId, nowRunning)
+                if (!nowRunning && (wasRunning || events.any { it.optString("type") == "turn.end" }) && threadId !in waiting.guiding) {
+                    scope.launch { kotlinx.coroutines.yield(); dispatchWaiting(threadId) }
+                }
                 if (!nowRunning && _activeThreadId.value == threadId) _activeThreadId.value = null
                 if (push.events.any { it.optString("type") in setOf("tool.result", "turn.end") }) {
                     threads.thread(threadId)?.let { onWorkspaceChanged?.invoke(it.projectId) }
@@ -585,7 +591,7 @@ class AgentChatController internal constructor(
                 if (key.isEmpty()) return@forEach
                 runCatching { opened.attach(key, limit = HISTORY_PAGE_TURNS) }.onSuccess { attachment ->
                     val transcript = transcripts.getOrPut(threadId) { AgentTranscript() }
-                    val events = attachment.events.filterNot { ApprovalPreference.isLegacyBypassNoticeEvent(it) }
+                    val events = attachment.events.filterNot { ApprovalPreference.isLegacyBypassNoticeEvent(it) || isAgentDiagnostic(it) }
                     transcript.reset(events)
                     subagents.reset(threadId, events)
                     resetHistory(threadId, key, events, attachment.hasMore, attachment.nextCursor)
@@ -717,7 +723,7 @@ class AgentChatController internal constructor(
             if (histories[threadId] !== history || history.generation != generation || runtimes[threadId] !== runtime || channel !== opened) return@launch
             result.onSuccess { page ->
                 val transcript = transcripts.getOrPut(threadId) { AgentTranscript() }
-                val pageEvents = page.events.filterNot { ApprovalPreference.isLegacyBypassNoticeEvent(it) }
+                val pageEvents = page.events.filterNot { ApprovalPreference.isLegacyBypassNoticeEvent(it) || isAgentDiagnostic(it) }
                 val window = synchronized(history) {
                     history.events.addAll(0, pageEvents)
                     history.nextCursor = if (page.hasMore) page.nextCursor else null
@@ -1125,6 +1131,51 @@ class AgentChatController internal constructor(
             library.injection(thread), library.officeHint(text, thread), usb.guide(text)).filter { it.isNotBlank() }.joinToString("\n")
     }
 
+    internal fun enqueueOrSend(threadId: String, text: String, images: List<AgentInputImage>): Boolean {
+        if (threadId !in runningThreads.value) {
+            waiting.paused.remove(threadId)
+            return send(threadId, text, images)
+        }
+        if (text.isBlank() && images.isEmpty()) return false
+        waiting.add(threadId, WaitingInput(text, images))
+        return true
+    }
+
+    internal fun finishWaitingEdit(threadId: String) {
+        waiting.editing.remove(threadId)
+        dispatchWaiting(threadId)
+    }
+
+    private fun dispatchWaiting(threadId: String) {
+        if (threadId in waiting.editing) return
+        if (threadId in waiting.paused || threadId in waiting.guiding || threadId in runningThreads.value) return
+        val next = waiting.items(threadId).firstOrNull() ?: return
+        if (send(threadId, next.text, next.images)) waiting.remove(threadId, next.id)
+    }
+
+    internal fun guide(threadId: String, id: String) {
+        val thread = threads.thread(threadId) ?: return
+        if (!waiting.guiding.add(threadId)) return
+        scope.launch {
+            try {
+                if (thread.backend == AgentBackend.ANTIGRAVITY && threadId in runningThreads.value) {
+                    val runtime = runtimes[threadId] ?: error("会话已断开")
+                    interruptForAction(threadId, channelOrNull() ?: error("未连接"), runtime)
+                }
+                val next = waiting.items(threadId).find { it.id == id } ?: return@launch
+                if (send(threadId, next.text, next.images)) {
+                    waiting.remove(threadId, id)
+                    waiting.paused.remove(threadId)
+                } else reportAction("暂时无法引导，消息仍在排队")
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                waiting.paused.add(threadId)
+                reportAction("未确认中断，消息已保留")
+            } finally { waiting.guiding.remove(threadId) }
+        }
+    }
+
     fun send(threadId: String, rawText: String, images: List<AgentInputImage> = emptyList(), replaceMessageId: String? = null): Boolean {
         if (rawText.isBlank() && images.isEmpty()) return false
         val thread = threads.thread(threadId) ?: return false
@@ -1356,7 +1407,7 @@ class AgentChatController internal constructor(
         }
         runtimes.put(thread.id, runtime)?.takeIf { it.key != key }?.let { keyToThread.remove(it.key, thread.id) }
         val transcript = transcripts.getOrPut(thread.id) { AgentTranscript() }
-        val events = attachment.events.filterNot { ApprovalPreference.isLegacyBypassNoticeEvent(it) }
+        val events = attachment.events.filterNot { ApprovalPreference.isLegacyBypassNoticeEvent(it) || isAgentDiagnostic(it) }
         transcript.reset(events)
         subagents.reset(thread.id, events)
         resetHistory(thread.id, key, events, attachment.hasMore, attachment.nextCursor)
@@ -1659,6 +1710,7 @@ class AgentChatController internal constructor(
     fun stop(threadId: String? = _activeThreadId.value) {
         val targetThread = threadId ?: return
         val runtime = runtimes[targetThread] ?: return
+        waiting.paused.add(targetThread)
         scope.launch {
             val opened = ensureChannel() ?: return@launch
             runCatching { opened.cancel(runtime.key, runtime.turn) }.onFailure { error ->
@@ -1855,6 +1907,7 @@ class AgentChatController internal constructor(
     }
 
     private fun releaseThread(threadId: String) {
+        waiting.clear(threadId)
         setThreadRunning(threadId, false)
         autoOpenJobs.remove(threadId)?.cancel()
         val runtime = runtimes.remove(threadId)
@@ -2273,6 +2326,8 @@ class AgentChatController internal constructor(
             return
         }
         launchedLogin = null
+        loginSubmission?.cancel()
+        loginSubmission = null
         loginPollJob?.cancel()
         scope.launch {
             val opened = ensureChannel()
@@ -2330,31 +2385,52 @@ class AgentChatController internal constructor(
 
     /** 登录弹窗关闭：清掉界面状态，未完成的登录交给主机自行超时；用户可显式取消。 */
     fun dismissAuth() {
+        loginSubmission?.cancel()
+        loginSubmission = null
         loginPollJob?.cancel(); loginPollJob = null
         _authView.value = null
     }
 
     fun cancelLogin(backend: String, loginId: String) {
+        loginSubmission?.cancel()
+        _authView.update { if (it?.loginId == loginId) it.copy(state = "cancelled") else it }
         loginPollJob?.cancel()
         scope.launch {
             val opened = ensureChannel() ?: return@launch
             runCatching { opened.cancelBackendLogin(backend, loginId) }
-                .onSuccess { _authView.value = it.copy(state = it.state ?: "cancelled") }
+                .onSuccess { view -> _authView.update { if (it?.loginId == loginId) view.copy(state = view.state ?: "cancelled") else it } }
                 .onFailure { _notice.value = "取消登录失败：${it.message}" }
         }
     }
 
     fun submitLoginCode(backend: String, loginId: String, code: String) {
         if (code.isBlank()) { _notice.value = "请输入登录码"; return }
+        if (_authView.value?.loginId != loginId || loginSubmission?.isActive == true) return
         loginPollJob?.cancel()
-        scope.launch {
-            val opened = ensureChannel() ?: return@launch
-            _busy.update { it + backend }
-            _authView.update { it?.copy(message = "正在提交登录码…", error = null) }
-            runCatching { opened.submitBackendLoginCode(backend, loginId, code.trim()) }
-                .onSuccess { view -> _authView.value = view; finishLogin(view) }
-                .onFailure { error -> _authView.update { it?.copy(state = "failed", error = error.message ?: "提交失败") } }
-            _busy.update { it - backend }
+        _authView.update { it?.copy(state = "verifying", message = "正在验证…", error = null) }
+        loginSubmission = scope.launch {
+            val opened = channelOrNull()
+            val result = try {
+                withTimeoutOrNull(60_000L) {
+                    checkNotNull(opened)
+                    var view = opened.submitBackendLoginCode(backend, loginId, code.trim())
+                    while (!isTerminal(view.state) && view.error.isNullOrBlank()) {
+                        delay(850)
+                        view = opened.authStatus(backend, loginId)
+                    }
+                    view
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) { null }
+            if (result == null) {
+                withTimeoutOrNull(3000L) { runCatching { opened?.cancelBackendLogin(backend, loginId) } }
+            }
+            val view = result ?: _authView.value?.copy(state = "failed", error = "验证超时或连接中断，请重新登录") ?: return@launch
+            if (_authView.value?.loginId == loginId) {
+                _authView.value = view
+                finishLogin(view)
+            }
         }
     }
 
@@ -2536,9 +2612,9 @@ internal fun mergeWindowedHistory(
     return out
 }
 
-/** 剔除旧版 Claude 后端回放或旧记录里落盘的过时提示消息（精确原文、仅纯提示）；其它消息原样保留。 */
+/** 过滤旧权限提示和主机兼容性通知，保留普通对话与执行错误。 */
 internal fun withoutLegacyClaudeNotices(messages: List<ChatMessage>): List<ChatMessage> =
-    messages.filterNot { ApprovalPreference.isLegacyBypassNoticeMessage(it) }
+    messages.filterNot { ApprovalPreference.isLegacyBypassNoticeMessage(it) || isAgentDiagnostic(it) }
 
 /** `failThread` 本地追加的错误条 id 前缀；它们不在主机窗口里，但按窗口渲染时仍需显示。 */
 internal const val LOCAL_ERROR_MESSAGE_PREFIX = "agent-error-"

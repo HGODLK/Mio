@@ -199,10 +199,10 @@ class DeskPopupPositionProvider(
     ): IntOffset {
         val x = if (alignEnd) anchor.right.roundToInt() - popupContentSize.width else anchor.left.roundToInt()
         val clampedX = x.coerceIn(8, (windowSize.width - popupContentSize.width - 8).coerceAtLeast(8))
-        var y = anchor.bottom.roundToInt() + gapPx
-        if (y + popupContentSize.height > windowSize.height - 8) {
-            y = anchor.top.roundToInt() - gapPx - popupContentSize.height
-        }
+        // 展开异步列表时保持同一侧，避免跨过锚点瞬移。
+        val y = if (anchor.center.y > windowSize.height / 2f)
+            anchor.top.roundToInt() - gapPx - popupContentSize.height
+        else anchor.bottom.roundToInt() + gapPx
         val clampedY = y.coerceIn(8, (windowSize.height - popupContentSize.height - 8).coerceAtLeast(8))
         return IntOffset(clampedX, clampedY).also(placed)
     }
@@ -219,8 +219,13 @@ fun AnchoredPopup(
     content: @Composable () -> Unit,
 ) {
     val progress = remember { Animatable(0f) }
+    val scale = remember { Animatable(if (expanded) .84f else .92f) }
     LaunchedEffect(expanded) {
-        progress.animateTo(if (expanded) 1f else 0f, deskTween(if (expanded) 310 else 180))
+        progress.animateTo(if (expanded) 1f else 0f, deskTween(if (expanded) 220 else 180))
+    }
+    LaunchedEffect(expanded) {
+        if (expanded || progress.value > 0f) scale.animateTo(if (expanded) 1f else .92f, deskTween(if (expanded) 280 else 220))
+        if (!expanded) scale.snapTo(.84f)
     }
     val mounted by remember { androidx.compose.runtime.derivedStateOf { progress.value > 0f } }
     if (!expanded && !mounted) return
@@ -244,12 +249,11 @@ fun AnchoredPopup(
             Box(modifier.graphicsLayer {
                 val p = progress.value
                 alpha = p
-                scaleX = 0.94f + 0.06f * p
+                scaleX = scale.value
                 scaleY = scaleX
                 // 使用布局裁切后的真实弹层位置，窄窗和靠边菜单也从按钮处展开。
                 val x = (anchor.center.x - origin.x) / size.width.coerceAtLeast(1f)
                 val y = (anchor.center.y - origin.y) / size.height.coerceAtLeast(1f)
-                translationY = (if (y < 0.5f) -10.dp else 10.dp).toPx() * (1f - p)
                 transformOrigin = androidx.compose.ui.graphics.TransformOrigin(
                     x.coerceIn(0f, 1f), y.coerceIn(0f, 1f),
                 )

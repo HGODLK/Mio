@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Folder
@@ -132,12 +133,15 @@ private fun FileEditorPane(graph: AppGraph, modifier: Modifier) {
             graph.workspace.importFromUri(uri, name, context)
         }
     }
+    val split = remember { ExplorerSplit() }
     Column(modifier) {
         Row(
             modifier = Modifier.fillMaxWidth().height(38.dp).padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            DeskIconButton(Icons.Rounded.AccountTree, if (split.visible) "隐藏文件树" else "显示文件树",
+                { split.visible = !split.visible }, size = 28.dp, iconSize = 16.dp)
             DeskPill("⎇ ${state.git.branch}", background = palette.low, border = palette.subtle, color = palette.textSecondary)
             Text("+${state.git.totalAdded}", color = palette.cdp, fontSize = DeskType.caption, fontFamily = MonoFamily)
             Text("-${state.git.totalDeleted}", color = palette.danger, fontSize = DeskType.caption, fontFamily = MonoFamily)
@@ -170,7 +174,7 @@ private fun FileEditorPane(graph: AppGraph, modifier: Modifier) {
         }
         DeskDivider()
         EditorTabStrip(graph, state)
-        Row(Modifier.weight(1f).fillMaxWidth()) {
+        ExplorerSplitPane(split, Modifier.weight(1f).fillMaxWidth(), tree = {
             Box(Modifier.retainedSwitch(state.projectId, direction = 2)) {
                 key(state.projectId) {
                     Explorer(graph, state, onOperation = { operation, initial ->
@@ -179,7 +183,7 @@ private fun FileEditorPane(graph: AppGraph, modifier: Modifier) {
                     }, onDelete = { deleteTarget = it }, onImport = { importer.launch(arrayOf("*/*")) })
                 }
             }
-            Box(Modifier.width(1.dp).fillMaxHeight().background(palette.subtle))
+        }) {
             EditorPane(
                 graph = graph,
                 modifier = Modifier.weight(1f).fillMaxHeight(),

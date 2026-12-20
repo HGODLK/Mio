@@ -148,7 +148,7 @@ internal fun SidebarHomePage(
         val point = dragPoint
         dragThreadId = null
         val source = live.firstOrNull { it.id == id } ?: return
-        val target = live.firstOrNull { it.id != id && bounds[it.id]?.contains(point) == true } ?: return
+        val target = live.firstOrNull { it.projectId == source.projectId && it.id != id && bounds[it.id]?.contains(point) == true } ?: return
         order.move(source, target, live, pinnedIds)
     }
 

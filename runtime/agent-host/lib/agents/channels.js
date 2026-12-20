@@ -1035,3 +1035,28 @@ export class ModelChannels {
     return this.#answer(channel, targetIds);
   }
 }
+
+// 仅生成所选服务商声明的模型，官方账号仍使用 Codex 自带目录。
+export function mioCodexCatalog(ids, profiles = []) {
+  const models = ids.map((slug, priority) => {
+    const model = profiles.find(row => row.id === slug) ?? {};
+    const levels = model.reasoningEnabled ? (model.tiers ?? []).map(t => t.apiValue || t.level)
+      .filter(level => ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(level)) : [];
+    const context = Number(model.contextWindow);
+    return {
+      base_instructions: "You are a coding assistant. Follow the user’s instructions and the applicable workspace rules.",
+      slug, display_name: model.displayName || slug, description: model.displayName || slug, priority,
+      supported_reasoning_levels: [...new Set(levels)].map(effort => ({ effort, description: effort })),
+      shell_type: 'shell_command', visibility: 'list', supported_in_api: true,
+      additional_speed_tiers: [], service_tiers: [], experimental_supported_tools: [],
+      input_modalities: model.supportsImage ? ['text', 'image'] : ['text'],
+      supports_reasoning_summary_parameter: false, default_reasoning_summary: 'none',
+      support_verbosity: false, supports_parallel_tool_calls: false,
+      supports_image_detail_original: false, supports_search_tool: false,
+      web_search_tool_type: 'text', truncation_policy: { mode: 'tokens', limit: 10000 },
+      effective_context_window_percent: 95,
+      ...(Number.isSafeInteger(context) && context > 0 ? { context_window: context } : {}),
+    };
+  });
+  return { models };
+}

@@ -14,7 +14,27 @@ export function deskoneModeEvents(value) {
 }
 
 // 仅适配已知的 DSH ACP 桥，其他版本保留原始行为。
+export function adaptSteering(source) {
+  const guard = 'if (this.inflight !== void 0) throw invalidParams$1("a prompt is already in flight for this session");';
+  if (!source.includes(guard) || !source.includes('admitAcpPrompt(this.ctx, promptSelection, params.prompt, imageEnabled,')) return source;
+  return source.replace(guard, `
+    if (params._meta?.mioSteer === true) {
+      const current = this.inflight;
+      if (!current?.messageQueued || current.settlementStarted || typeof this.agent.steer !== "function")
+        throw invalidParams$1("steering unavailable");
+      const signal = requestSignal ?? new AbortController().signal;
+      const content = await admitAcpPrompt(this.ctx, this.agent.model.current(), params.prompt, imageEnabled, signal);
+      signal.throwIfAborted();
+      if (this.inflight !== current || current.settlementStarted || current.admissionController.signal.aborted)
+        throw invalidParams$1("turn ended during steering");
+      this.agent.steer(createUserMessage({content, source: {kind: "user"}}));
+      return {stopReason:"end_turn", _meta:{mioSteered:true}};
+    }
+    ${guard}`);
+}
+
 export function adaptAcp(source) {
+  source = adaptSteering(source);
   const changes = [
     // 初始化时只检查传输能力，实际提交仍由 assertImageRoute 校验当前模型。
     ['imagePromptEnabled = await supportsAcpImagePrompts(ctx, config.provider, config.model);',

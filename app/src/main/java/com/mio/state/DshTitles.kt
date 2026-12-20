@@ -28,23 +28,32 @@ internal class DshTitles(private val scope: CoroutineScope, private val threads:
                     delay(pause)
                     if (channel.isClosed()) return@launch
                     val missing = threads.threads.value.filter {
-                        it.backend == AgentBackend.DSH && !it.isDraft && !it.archived &&
+                        it.backend in setOf(AgentBackend.DSH, AgentBackend.CODEX) && !it.isDraft && !it.archived &&
                             it.remoteSessionId != null && nativeTitle(it.title) == null
                     }
                     if (missing.isEmpty()) break
-                    val entries = try {
-                        channel.sessions(AgentBackend.DSH.wire).associateBy { it.id }
-                    } catch (cancel: kotlinx.coroutines.CancellationException) {
-                        throw cancel
-                    } catch (_: Exception) {
-                        continue
-                    }
-                    for (thread in missing) {
-                        val key = thread.remoteSessionId ?: continue
-                        val row = entries[key.substringAfter('/')] ?: entries[key] ?: continue
-                        val title = nativeTitle(row.title) ?: continue
-                        threads.updateThread(thread.id, persistNow = true) {
-                            if (it.remoteSessionId == key && nativeTitle(it.title) == null) it.copy(title = title) else it
+                    for ((backend, targets) in missing.groupBy { it.backend }) {
+                        val entries = try {
+                            channel.sessions(backend.wire).associateBy { it.id }
+                        } catch (cancel: kotlinx.coroutines.CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) {
+                            continue
+                        }
+                        for (thread in targets) {
+                            val key = thread.remoteSessionId ?: continue
+                            val row = entries[key.substringAfter('/')] ?: entries[key]
+                            val title = nativeTitle(stripPerTurnInjection(row?.title.orEmpty()))?.takeUnless {
+                                it.startsWith("<!-- deskone:") || it.startsWith("参考上下文（字符数）") || it.startsWith("Model metadata for ")
+                            } ?: if (backend == AgentBackend.CODEX && pause == 8000L) {
+                                thread.messages.firstOrNull { it.role == com.mio.core.model.MessageRole.USER }
+                                    ?.content?.let(::stripPerTurnInjection)?.trim()?.lineSequence()?.firstOrNull()
+                                    ?.take(48)?.takeIf { it.isNotBlank() }
+                            } else null
+                            if (title == null) continue
+                            threads.updateThread(thread.id, persistNow = true) {
+                                if (it.remoteSessionId == key && nativeTitle(it.title) == null) it.copy(title = title) else it
+                            }
                         }
                     }
                 }

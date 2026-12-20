@@ -18,6 +18,21 @@ class ProviderModelsTest {
         bindings = setOf(ProviderCatalog.TARGET_CLAUDE, ProviderCatalog.TARGET_DSH),
     )
 
+    @Test fun newProviderNeverUsesExistingIdEvenWithSameKeyAndEndpoint() {
+        val first = validDraft()
+        val saved = ProviderRecord("one", first.name, first.protocol, first.baseUrl, first.models,
+            keyTail = first.newKey.takeLast(4), hasKey = true)
+        val second = first.copy(name = "另一个服务商")
+        val target = second.editTarget(listOf(saved))
+        assertNull(target)
+        assertFalse(ProviderJson.channelSaveArgs(second, second.newKey, target?.id).has("channelId"))
+        val pending = saved.copy(id = "pending-1", pending = true)
+        assertNull(second.editTarget(listOf(pending)))
+        assertEquals(saved, first.copy(id = "one").editTarget(listOf(saved)))
+        assertNull(first.copy(id = "missing").editTarget(listOf(saved)))
+        assertEquals(pending.id, first.copy(id = "one").editTarget(listOf(pending.copy(replaceId = "one")))?.id)
+    }
+
     @Test fun validatesRequiredFieldsDuplicatesAndUrlRules() {
         assertNotNull(ProviderValidator.validate(validDraft().copy(name = " "), hasStoredKey = false))
         assertNotNull(ProviderValidator.validate(validDraft(), mapOf("other" to "我的 deepseek"), hasStoredKey = false))

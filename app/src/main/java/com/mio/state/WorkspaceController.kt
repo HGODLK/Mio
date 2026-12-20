@@ -110,7 +110,8 @@ class WorkspaceController(
         val project = currentProject ?: return
         val projectGen = projectGeneration
         val dirGen = directoryGeneration
-        if (_state.value.directoryChildren.containsKey(relativeDir)) return
+        // 同一轮只加载一次。刷新期间继续展示上一轮子树，等新结果就绪后按目录替换。
+        if (relativeDir.isEmpty()) return
         if (directoryRequests[relativeDir] == dirGen) return
         directoryRequests[relativeDir] = dirGen
         scope.launch {
@@ -118,10 +119,10 @@ class WorkspaceController(
                 runCatching { repository.listChildren(project, relativeDir) }
             }
             if (projectGen != projectGeneration || dirGen != directoryGeneration || currentProject?.id != project.id) return@launch
-            directoryRequests.remove(relativeDir)
             children.onSuccess { rows ->
-                _state.update { it.copy(directoryChildren = it.directoryChildren + (relativeDir to rows)) }
+                _state.update { it.copy(directoryChildren = it.directoryChildren.refreshBranch(relativeDir, rows)) }
             }.onFailure { error ->
+                directoryRequests.remove(relativeDir)
                 _state.update { it.copy(statusMessage = error.message ?: "读取子目录失败") }
             }
         }
@@ -346,11 +347,11 @@ class WorkspaceController(
             }
             if (projectGen != projectGeneration || refreshGen != directoryGeneration || currentProject?.id != projectId) return@launch
             val result = outcome.getOrElse { error ->
-                _state.update { it.copy(loading = false, directoryChildren = emptyMap(), treeError = error.message ?: "读取目录失败") }
+                _state.update { it.copy(loading = false, statusMessage = error.message ?: "读取目录失败") }
                 return@launch
             }
             if (documentGeneration != documentGen || lastDiskHash != baseline || _state.value.editorText != before.editorText) {
-                _state.update { it.copy(directoryChildren = mapOf("" to result.rootChildren), treeVersion = it.treeVersion + 1, git = result.git) }
+                _state.update { it.copy(directoryChildren = it.directoryChildren.refreshBranch("", result.rootChildren), treeVersion = it.treeVersion + 1, git = result.git) }
                 return@launch
             }
             if (result.diskText != null) lastDiskHash = result.diskHash
@@ -362,7 +363,7 @@ class WorkspaceController(
                     else -> successMessage ?: state.statusMessage
                 }
                 state.copy(
-                    directoryChildren = mapOf("" to result.rootChildren),
+                    directoryChildren = state.directoryChildren.refreshBranch("", result.rootChildren),
                     treeVersion = state.treeVersion + 1,
                     git = result.git,
                     editorText = result.diskText ?: state.editorText,

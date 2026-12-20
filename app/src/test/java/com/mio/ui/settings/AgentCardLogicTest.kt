@@ -47,7 +47,7 @@ class AgentCardLogicTest {
     @Test
     fun maintenanceButtonFollowsInstallAndRuntimeState() {
         val installed = agentCardActionState(AgentBackend.CODEX, AgentBackend.DSH, installed = true, engineReady = true, working = false)
-        assertEquals("重装", installed.maintenanceLabel)
+        assertEquals("重装/更新", installed.maintenanceLabel)
         assertTrue(installed.maintenanceEnabled)
 
         val missing = agentCardActionState(AgentBackend.CODEX, AgentBackend.DSH, installed = false, engineReady = true, working = false)

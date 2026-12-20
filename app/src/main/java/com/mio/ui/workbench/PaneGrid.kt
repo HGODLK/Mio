@@ -42,6 +42,7 @@ import com.mio.AppGraph
 import com.mio.core.model.DeskLayoutMode
 import com.mio.motion.deskSpring
 import com.mio.motion.deskTween
+import com.mio.state.collapseTargets
 import com.mio.state.PaneBox
 import com.mio.state.PaneDividerAxis
 import com.mio.state.PaneDrop
@@ -69,7 +70,20 @@ private class PaneGhost(
 @Composable
 internal fun PaneGrid(graph: AppGraph, mode: DeskLayoutMode) {
     val state by graph.shell.state.collectAsState()
-    val panes = state.panes
+    Column(Modifier.fillMaxSize()) {
+        androidx.compose.animation.AnimatedVisibility(visible = state.chatCollapsed) {
+            androidx.compose.material3.TextButton(onClick = graph.shell::revealChat, modifier = Modifier.height(36.dp)) {
+                Text("返回会话", fontSize = DeskType.caption)
+            }
+        }
+        GridContent(graph, mode, state)
+    }
+}
+
+@Composable
+private fun GridContent(graph: AppGraph, mode: DeskLayoutMode, state: com.mio.state.ShellUiState) {
+    val panes = if (state.chatCollapsed) state.panes - WorkbenchTab.CHAT else state.panes
+    var closing by remember(panes) { mutableStateOf(emptySet<WorkbenchTab>()) }
     val palette = LocalDeskPalette.current
     val density = LocalDensity.current
     var dragging by remember(panes) { mutableStateOf<WorkbenchTab?>(null) }
@@ -191,7 +205,7 @@ internal fun PaneGrid(graph: AppGraph, mode: DeskLayoutMode) {
                         val enter = remember(tab) { Animatable(if (seenTabs.add(tab)) 0f else 1f) }
                         LaunchedEffect(tab) { if (enter.value < 1f) enter.animateTo(1f, deskTween(WorkbenchMotion.ENTER_MILLIS)) }
                         val hiddenByMaximize by animateFloatAsState(
-                            targetValue = if (maxActive && !maximizedHere) 0f else 1f,
+                            targetValue = if (maxActive && !maximizedHere) 0f else if (tab in closing) .55f else 1f,
                             animationSpec = deskTween(200),
                             label = "非最大化窗口淡出",
                         )
@@ -321,12 +335,15 @@ internal fun PaneGrid(graph: AppGraph, mode: DeskLayoutMode) {
                             limits = if (horizontalSplit) layout.horizontalLimits else layout.verticalLimits,
                             ratio = if (horizontalSplit) layout.horizontalRatio else layout.verticalRatio,
                             onDragStart = { dividerDrag = divider.axis },
-                            onDrag = { ratio ->
+                            onDrag = { ratio, raw ->
+                                closing = layout.collapseTargets(panes, divider.axis, raw)
                                 if (horizontalSplit) graph.shell.previewSplitRatio(ratio) else graph.shell.previewRowRatio(ratio)
                             },
                             onDragEnd = { ratio ->
                                 dividerDrag = null
-                                if (horizontalSplit) graph.shell.commitSplitRatio(ratio) else graph.shell.commitRowRatio(ratio)
+                                if (closing.isNotEmpty()) graph.shell.collapsePanes(closing, divider.axis)
+                                else if (horizontalSplit) graph.shell.commitSplitRatio(ratio) else graph.shell.commitRowRatio(ratio)
+                                closing = emptySet()
                             },
                             onReset = {
                                 dividerDrag = null

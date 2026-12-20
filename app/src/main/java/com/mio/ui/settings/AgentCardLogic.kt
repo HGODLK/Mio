@@ -48,7 +48,7 @@ internal fun agentCardActionState(
         primaryLabel = if (inUse) "使用中" else "使用",
         primaryStatic = inUse,
         primaryEnabled = !inUse,
-        maintenanceLabel = if (installed) "重装" else "下载",
+        maintenanceLabel = if (installed) "重装/更新" else "下载",
         maintenanceEnabled = engineReady && !working,
     )
 }

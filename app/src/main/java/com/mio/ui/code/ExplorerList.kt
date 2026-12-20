@@ -51,7 +51,7 @@ internal fun ExplorerList(
         // 大目录只对首屏新增项做入场，避免零高度行令整棵树一次性进入组合。
         arriving = rows.asSequence().map { it.path }.filterNot { it in previous }.take(36).toSet()
         shown = mergeTreeRows(shown, rows, visible)
-        delay(240)
+        delay(320)
         shown = rows
         arriving = emptySet()
     }
@@ -62,10 +62,10 @@ internal fun ExplorerList(
             transition.targetState = present
             AnimatedVisibility(
                 visibleState = transition,
-                enter = expandVertically(deskTween(210), expandFrom = Alignment.Top) +
-                    slideInVertically(deskTween(210)) { -it / 3 } + fadeIn(deskTween(170)),
-                exit = shrinkVertically(deskTween(175), shrinkTowards = Alignment.Top) +
-                    slideOutVertically(deskTween(175)) { -it / 3 } + fadeOut(deskTween(130)),
+                enter = expandVertically(deskTween(240), expandFrom = Alignment.Top) +
+                    slideInVertically(deskTween(320)) { -it / 8 } + fadeIn(deskTween(240)),
+                exit = shrinkVertically(deskTween(240), shrinkTowards = Alignment.Top) +
+                    slideOutVertically(deskTween(240)) { -it / 8 } + fadeOut(deskTween(160)),
             ) {
                 ExplorerItem(row, row.path == cursor, row.path in open, status[row.path], row.path in dirty,
                     { if (present) activate(row) }, { if (present) menu(row, it) })

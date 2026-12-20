@@ -119,7 +119,8 @@ class ProviderController(
 
     /** 校验通过返回 null 并异步保存；返回字符串表示表单有误，不关闭编辑页。 */
     fun submit(draft: ProviderDraft): String? {
-        val existing = _providers.value.firstOrNull { it.id == draft.id || it.replaceId == draft.id }
+        val existing = draft.editTarget(_providers.value)
+        if (existing == null && (draft.id != null || draft.replaceId != null)) return "服务商已变更，请返回列表重新打开"
         val names = buildMap {
             hostChannels.channels.forEach { put(it.id, it.name) }
             _local.value.forEach { if (it.id != existing?.id && it.id != existing?.replaceId) put(it.id, it.name) }
@@ -174,7 +175,7 @@ class ProviderController(
         }
         val replaceId = when {
             existing?.pending == true -> existing.replaceId
-            else -> existing?.id ?: draft.replaceId?.takeIf { it.isNotBlank() && !it.startsWith("pending-") }
+            else -> existing?.id
         }
         val hadKey = existing?.hasKey == true || vault.get(pendingKeyId(id)) != null
         val record = ProviderRecord(

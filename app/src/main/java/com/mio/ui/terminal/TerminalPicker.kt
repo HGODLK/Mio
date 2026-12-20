@@ -1,6 +1,5 @@
 package com.mio.ui.terminal
 
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -36,7 +35,7 @@ internal fun TerminalPicker(pty: GuestPty, current: GuestPty.State) {
     }
     AnchoredPopup(expanded, { expanded = false }, anchor, Modifier.width(248.dp), alignEnd = false) {
         PopupCard {
-            Box(Modifier.animateContentSize(deskTween(200))) {
+            Box(Modifier) {
                 val active = sessions.indexOfFirst { it.value.sessionId == current.sessionId }
                 val top by animateDpAsState((active.coerceAtLeast(0) * 52 + 10).dp, deskTween(200), label = "当前终端")
                 if (active >= 0) Box(Modifier.offset(y = top).size(3.dp, 32.dp)

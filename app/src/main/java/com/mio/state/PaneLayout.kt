@@ -5,7 +5,7 @@ import com.mio.core.model.DeskRatio
 internal fun ShellUiState.withPanes(next: List<WorkbenchTab>, focus: WorkbenchTab = activeTab): ShellUiState {
     if (WorkbenchTab.CHAT !in next) return this
     val tools = next - WorkbenchTab.CHAT
-    return copy(panes = next, sidebarOpen = false, workbenchOpen = tools.isNotEmpty(),
+    return copy(panes = next, chatCollapsed = false, sidebarOpen = false, workbenchOpen = tools.isNotEmpty(),
         activeTab = focus.takeIf { it in tools } ?: tools.lastOrNull() ?: WorkbenchTab.CODE,
         terminalOpen = WorkbenchTab.TERMINAL in tools)
 }

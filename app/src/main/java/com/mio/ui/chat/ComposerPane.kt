@@ -330,6 +330,7 @@ fun ComposerPane(
                 target = dropTarget,
             ),
     ) {
+        if (child == null && !locked) WaitingMessages(graph, thread.id)
         SlashMenu(commands, commandIndex, ::choose)
         // 模型切换：输入框上方 2dp 细进度条；完成或失败后底部控制区用 160ms 淡入恢复。
         AnimatedVisibility(visible = switching, enter = fadeIn(deskTween(100)), exit = fadeOut(deskTween(160))) {
@@ -548,7 +549,9 @@ private fun PermissionModeChip(graph: AppGraph, thread: ChatThread, caps: AgentS
     val palette = LocalDeskPalette.current
     var expanded by remember { mutableStateOf(false) }
     var anchor by remember { mutableStateOf(Rect.Zero) }
-    val modes = caps?.platformModes().orEmpty()
+    val modes = caps?.platformModes().orEmpty().map {
+        if (thread.backend == com.mio.core.model.AgentBackend.ANTIGRAVITY) it.localizedAgyMode() else it
+    }
     val current = modes.firstOrNull { it.id == caps?.mode }
     // 只显示平台真实报告的权限模式；不再出现“平台默认权限/连接会话”等临时占位。
     val title = when {
@@ -589,10 +592,11 @@ private fun PermissionModeChip(graph: AppGraph, thread: ChatThread, caps: AgentS
 }
 
 @Composable
-internal fun PopupCard(content: @Composable () -> Unit) {
+internal fun PopupCard(animateSize: Boolean = true, content: @Composable () -> Unit) {
     val maxPopupHeight = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.72f).coerceIn(220f, 560f).dp
     com.mio.ui.components.WindowGlass(
         modifier = Modifier.fillMaxWidth().padding(2.dp),
+        animateSize = animateSize,
         shape = RoundedCornerShape(DeskGlassDefaults.MenuCornerRadius),
     ) {
         Column(Modifier.fillMaxWidth().heightIn(max = maxPopupHeight).verticalScroll(rememberScrollState()).padding(6.dp)) { content() }
@@ -620,8 +624,16 @@ internal fun PopupOption(title: String, subtitle: String?, selected: Boolean, en
     ) {
         Column(Modifier.weight(1f)) {
             Text(title, color = if (enabled) palette.textPrimary else palette.textMuted.copy(alpha = 0.55f), fontSize = DeskType.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (subtitle != null) Text(subtitle, color = palette.textMuted, fontSize = DeskType.caption, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (subtitle != null) Text(subtitle, color = palette.textMuted, fontSize = DeskType.caption, lineHeight = DeskType.caption * 1.3f, maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
         if (selected) Icon(Icons.Rounded.Check, contentDescription = "已选", tint = palette.textPrimary, modifier = Modifier.size(16.dp))
     }
+}
+
+internal fun com.mio.dsh.AgentOption.localizedAgyMode() = when (label.lowercase()) {
+    "default" -> copy(label = "默认", description = "按权限设置，在编辑文件或执行命令前询问。")
+    "accept edits" -> copy(label = "自动接受编辑", description = "自动批准工作区内的文件修改。")
+    "plan" -> copy(label = "计划模式", description = "先制定计划，再执行任务。")
+    "bypass permissions", "跳过权限" -> copy(label = "跳过权限", description = "自动批准所有权限请求，请谨慎使用。")
+    else -> this
 }

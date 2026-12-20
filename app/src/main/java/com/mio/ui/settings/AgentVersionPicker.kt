@@ -1,5 +1,6 @@
 package com.mio.ui.settings
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -43,24 +44,30 @@ internal fun AgentVersionPicker(graph: AppGraph, backend: AgentBackend, info: Ag
         if (versions.isEmpty()) check()
     }, modifier = Modifier.fillMaxWidth().then(BoundsReporter { anchor = it }), enabled = enabled)
     AnchoredPopup(visible, { visible = false }, anchor, Modifier.width(250.dp)) {
-        PopupCard {
+        PopupCard(animateSize = false) {
             PopupHeading(backend.label + if (backend.wire == "claude") " SDK" else "")
-            val choices = (listOfNotNull(current, recommended) + versions).distinct()
-            if (choices.isEmpty()) PopupOption("安装推荐版", null, false) {
-                visible = false
-                graph.agent.installBackend(backend.wire)
-            }
-            choices.forEach { version ->
-                val hints = listOfNotNull(
-                    "当前".takeIf { version == current },
-                    "推荐".takeIf { version == recommended },
-                    "最新".takeIf { version == versions.firstOrNull() },
-                    "未验证".takeIf { version != recommended },
-                )
-                PopupOption(version, hints.joinToString(" · "), version == (current ?: recommended)) {
-                    visible = false
-                    if (version == recommended) graph.agent.installBackend(backend.wire, version)
-                    else pending = version
+            AnimatedContent(versions, transitionSpec = {
+                menuTransition(if (targetState.size >= initialState.size) 1 else -1)
+            }, label = "版本列表") { shown ->
+                Column {
+                    val choices = (listOfNotNull(current, recommended) + shown).distinct()
+                    if (choices.isEmpty()) PopupOption("安装推荐版", null, false) {
+                        visible = false
+                        graph.agent.installBackend(backend.wire)
+                    }
+                    choices.forEach { version ->
+                        val hints = listOfNotNull(
+                            "当前".takeIf { version == current },
+                            "推荐".takeIf { version == recommended },
+                            "最新".takeIf { version == shown.firstOrNull() },
+                            "未验证".takeIf { version != recommended },
+                        )
+                        PopupOption(version, hints.joinToString(" · "), version == (current ?: recommended), enabled = shown == versions) {
+                            visible = false
+                            if (version == recommended) graph.agent.installBackend(backend.wire, version)
+                            else pending = version
+                        }
+                    }
                 }
             }
             PopupOption(if (checking) "正在检查更新…" else if (error) "检查失败，点击重试" else "检查更新",

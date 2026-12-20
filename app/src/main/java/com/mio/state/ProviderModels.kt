@@ -61,6 +61,13 @@ data class ProviderRecord(
     val clearKey: Boolean = false,
 )
 
+// 新建草稿没有 ID，不能让两个空 ID 命中已有记录。
+internal fun ProviderDraft.editTarget(records: List<ProviderRecord>): ProviderRecord? {
+    val target = id?.takeIf { it.isNotBlank() } ?: return null
+    return records.firstOrNull { it.id == target }
+        ?: records.singleOrNull { it.pending && it.replaceId == target }
+}
+
 object ProviderCatalog {
     const val TARGET_CLAUDE = "claude"
     const val TARGET_CODEX = "codex"

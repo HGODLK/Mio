@@ -16,8 +16,6 @@ import com.mio.ui.components.BoundsReporter
 import com.mio.ui.components.WindowGlass
 import com.mio.ui.components.DeskGlassDefaults
 import com.mio.ui.code.ExplorerList
-import androidx.compose.animation.animateContentSize
-import com.mio.motion.deskTween
 import com.mio.ui.code.ExplorerRow
 import com.mio.ui.code.explorerRows
 import androidx.compose.ui.geometry.Rect
@@ -84,7 +82,7 @@ private fun FolderTree(files: List<WorkspaceFile>?, current: String, choose: (St
     }
     val palette = LocalDeskPalette.current
     WindowGlass(shape = androidx.compose.foundation.shape.RoundedCornerShape(DeskGlassDefaults.MenuCornerRadius)) {
-        Column(Modifier.fillMaxWidth().animateContentSize(deskTween(200)).padding(6.dp)) {
+        Column(Modifier.fillMaxWidth().padding(6.dp)) {
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Text("工作区", fontSize = DeskType.caption, color = palette.textPrimary,
                     modifier = Modifier.weight(1f).clickable { selected = ""; query = "" }.padding(8.dp))

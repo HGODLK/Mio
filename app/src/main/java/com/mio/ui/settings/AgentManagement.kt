@@ -1,5 +1,6 @@
 package com.mio.ui.settings
 
+import com.mio.ui.components.menuTransition
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -41,7 +42,7 @@ import java.util.Locale
  * Agent 卡与工具链卡的维护按钮因此落在同一竖列；窄屏时整组操作换到下一行并右对齐。
  */
 private val ToolCardPrimarySlotWidth = 92.dp
-private val ToolCardSecondarySlotWidth = 72.dp
+private val ToolCardSecondarySlotWidth = 98.dp
 private val ToolCardSlotSpacing = 8.dp
 private val ToolCardStackBreakpoint = 360.dp
 
@@ -58,10 +59,12 @@ internal fun AgentSettingsSection(graph: AppGraph, scrollState: ScrollState, onS
         var showTools by remember { mutableStateOf(false) }
         SettingsCard {
             SettingsRow("开发工具链", if (showTools) "收起" else "展开查看安装状态与管理选项", onClick = { showTools = !showTools }) {
-                Text(if (showTools) "−" else "＋")
+                SettingsStateSwitch(showTools, label = "工具链开关") { Text(if (it == true) "−" else "＋") }
             }
         }
-        if (showTools) ToolchainRows(graph)
+        SettingsReveal(showTools) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { ToolchainRows(graph) }
+        }
     }
 }
 
@@ -85,11 +88,7 @@ internal fun AgentRows(graph: AppGraph) {
     androidx.compose.animation.AnimatedContent(
         targetState = detail,
         transitionSpec = {
-            val direction = if (targetState == null) -1 else 1
-            (androidx.compose.animation.slideInVertically(com.mio.motion.deskTween(220)) { direction * 32 } +
-                    androidx.compose.animation.fadeIn(com.mio.motion.deskTween(190))) togetherWith
-                (androidx.compose.animation.slideOutVertically(com.mio.motion.deskTween(170)) { -direction * 32 } +
-                    androidx.compose.animation.fadeOut(com.mio.motion.deskTween(150)))
+            menuTransition(if (targetState == null) -1 else 1)
         },
         label = "后端详情",
     ) { selected ->

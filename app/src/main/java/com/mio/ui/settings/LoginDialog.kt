@@ -3,7 +3,6 @@ package com.mio.ui.settings
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -99,10 +98,15 @@ internal fun LoginDialog(graph: AppGraph) {
     }
     // 登录成功后立刻刷新官方账号状态，设置卡片无需等下次进入分类再更新。
     LaunchedEffect(current.backend, state) {
-        if (state == "completed" && current.error.isNullOrBlank()) graph.agent.refreshOfficialAuth(current.backend)
+        if (state == "completed" && current.error.isNullOrBlank()) {
+            graph.agent.refreshOfficialAuth(current.backend)
+            kotlinx.coroutines.delay(350)
+            requestClose()
+        }
     }
     val statusLabel = when {
         !current.error.isNullOrBlank() -> "登录失败"
+        state == "verifying" -> "正在验证"
         state == "completed" -> "登录成功"
         state == "waiting" -> if (isCodex) "等待网页授权" else "等待登录码"
         state == "starting" -> "正在启动登录流程"
@@ -120,6 +124,7 @@ internal fun LoginDialog(graph: AppGraph) {
     )
     val stageKey = when {
         !current.error.isNullOrBlank() -> "error"
+        state == "verifying" -> "verifying"
         state == "completed" -> "completed"
         isCodex && current.code != null -> "codex"
         canSubmitCode -> "code"
@@ -136,7 +141,7 @@ internal fun LoginDialog(graph: AppGraph) {
             modifier = Modifier.widthIn(max = 480.dp).padding(20.dp).graphicsLayer { alpha = p; scaleX = 0.97f + 0.03f * p; scaleY = scaleX }.clickable { },
         ) {
             Column(
-                Modifier.fillMaxWidth().animateContentSize(com.mio.motion.deskTween(220)).padding(22.dp),
+                Modifier.fillMaxWidth().padding(22.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -147,13 +152,15 @@ internal fun LoginDialog(graph: AppGraph) {
                 }
                 SettingsStateSwitch(target = stageKey, modifier = Modifier.fillMaxWidth(), label = "登录流程状态") { key ->
                     when (key) {
-                        "completed" -> Text("登录成功，可以关闭了。", color = palette.cdp, fontSize = DeskType.body)
+                        "verifying" -> androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        "completed" -> Text("登录成功", color = palette.cdp, fontSize = DeskType.body)
                         "error" -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            SettingsChoice("重新登录", true, { graph.agent.loginBackend(current.backend, force = true) }, Modifier.fillMaxWidth())
                             Text("登录失败：${current.error}", color = palette.danger, fontSize = DeskType.body)
                             current.tail.lastOrNull()?.takeIf { it.isNotBlank() }?.let { Text(it, color = palette.textMuted, fontSize = DeskType.caption, fontFamily = MonoFamily) }
                         }
                         "codex" -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("在网页里输入下面的设备码，主机检测到授权后会自动完成。", color = palette.textSecondary, fontSize = DeskType.body, lineHeight = 22.sp)
+                            Text("在网页里输入下面的设备码，主机检测到授权后会自动完成。", color = palette.textSecondary, fontSize = DeskType.body, lineHeight = DeskType.body * 1.32f)
                             SelectionContainer {
                                 Text(current.code.orEmpty(), color = palette.textPrimary, fontSize = 28.sp, fontWeight = FontWeight.SemiBold, fontFamily = MonoFamily, letterSpacing = 3.sp, modifier = Modifier.clip(RoundedCornerShape(14.dp)).background(palette.high).padding(horizontal = 18.dp, vertical = 12.dp))
                             }
@@ -163,7 +170,7 @@ internal fun LoginDialog(graph: AppGraph) {
                             }
                         }
                         "code" -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("用系统浏览器打开登录页，完成授权后把页面上的登录码粘贴到这里。", color = palette.textSecondary, fontSize = DeskType.body, lineHeight = 22.sp)
+                            Text("用系统浏览器打开登录页，完成授权后把页面上的登录码粘贴到这里。", color = palette.textSecondary, fontSize = DeskType.body, lineHeight = DeskType.body * 1.32f)
                             SettingsChoice("打开网页", true, { openBrowser() }, Modifier.fillMaxWidth())
                             SettingsField(label = current.prompt?.message ?: "粘贴登录码", value = code, onValueChange = { code = it }, modifier = Modifier.fillMaxWidth(), mono = true)
                             SettingsChoice(

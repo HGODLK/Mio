@@ -38,6 +38,7 @@ data class ShellUiState(
     val stacked: Boolean = false,
     val splitLeft: Boolean = false,
     val panes: List<WorkbenchTab> = listOf(WorkbenchTab.CHAT),
+    val chatCollapsed: Boolean = false,
     val workbenchOpen: Boolean = false,
     val activeTab: WorkbenchTab = WorkbenchTab.CODE,
     /** 平板上临时最大化的窗口；不写进工作区布局记忆，切换布局/关闭/换位即还原。 */
@@ -79,7 +80,7 @@ class ShellController(
     fun onLayoutMode(mode: DeskLayoutMode) {
         if (_state.value.layoutRatio == mode.ratio) return
         _state.update {
-            val updated = it.copy(layoutRatio = mode.ratio, sidebarOpen = false, maximizedPane = null)
+            val updated = it.copy(layoutRatio = mode.ratio, chatCollapsed = false, sidebarOpen = false, maximizedPane = null)
             if (mode.ratio == DeskRatio.PHONE && it.workbenchOpen)
                 updated.withPanes(listOf(WorkbenchTab.CHAT,it.activeTab))
             else updated
@@ -104,7 +105,7 @@ class ShellController(
     fun revealChat() {
         _state.update {
             if (it.layoutRatio == DeskRatio.PHONE) it.withPanes(listOf(WorkbenchTab.CHAT))
-            else it.copy(sidebarOpen = false)
+            else it.copy(sidebarOpen = false, chatCollapsed = false, maximizedPane = null)
         }
         persistLayout()
     }
@@ -125,6 +126,11 @@ class ShellController(
         _state.update { it.openPane(tab).copy(maximizedPane = null) }
         persistLayout()
     }
+    internal fun collapsePanes(targets: Set<WorkbenchTab>, axis: PaneDividerAxis) {
+        _state.update { it.collapseSide(targets, axis) }
+        persistLayout()
+    }
+
     fun closePane(tab: WorkbenchTab) {
         _state.update { it.withPanes(it.panes - tab).let { next -> next.copy(maximizedPane = next.maximizedPane?.takeIf { it in next.panes && next.panes.size > 1 }) } }
         persistLayout()
@@ -186,7 +192,7 @@ class ShellController(
         workspaceId = id
         val saved = workbench.stateOf(id).layout
         if (saved != null) {
-            _state.value = _state.value.applyWorkspaceLayout(saved).copy(maximizedPane = null)
+            _state.value = _state.value.applyWorkspaceLayout(saved).copy(maximizedPane = null, chatCollapsed = false)
         } else {
             workbench.rememberLayout(id, _state.value.toWorkspaceLayoutMemory())
         }

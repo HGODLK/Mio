@@ -7,6 +7,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PaneLayoutTest {
+    @Test fun overdragClosesOnlyTheCompressedSide() {
+        val panes = listOf(WorkbenchTab.CHAT, WorkbenchTab.CODE, WorkbenchTab.OFFICE)
+        val grid = layoutPaneGrid(panes, false, false, .5f, .5f, 1200f, 800f)
+        val x = PaneDividerAxis.VERTICAL
+        val y = PaneDividerAxis.HORIZONTAL
+        assertTrue(grid.collapseTargets(panes, x, grid.horizontalLimits.maxRatio).isEmpty())
+        assertEquals(panes.drop(1).toSet(), grid.collapseTargets(panes, x, .9f))
+        assertEquals(setOf(WorkbenchTab.CODE), grid.collapseTargets(panes, y, .1f))
+        val collapsed = ShellUiState(panes = panes).collapseSide(grid.collapseTargets(panes, x, .1f), x)
+        assertTrue(collapsed.chatCollapsed && collapsed.stacked)
+        assertTrue(WorkbenchTab.CHAT in collapsed.panes)
+    }
+
     @Test fun chatCannotCloseAndFourthToolReplacesAnExistingTool() {
         var state = ShellUiState()
         assertEquals(state, state.withPanes(emptyList()))
