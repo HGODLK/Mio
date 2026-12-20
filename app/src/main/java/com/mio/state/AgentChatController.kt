@@ -532,9 +532,19 @@ class AgentChatController internal constructor(
                 }
             }
             is AgentChannelPush.Closed -> {
-                val threadId = keyToThread.remove(push.key) ?: return
+                val threadId = keyToThread[push.key] ?: return
+                val runtime = runtimes[threadId] ?: return
+                if (runtime.key != push.key || !keyToThread.remove(push.key, threadId) ||
+                    !runtimes.remove(threadId, runtime)) return
+                if (runtime.prepared) {
+                    if (preparedManager.currentFor(threadId)?.remoteKey == push.key) preparedManager.remove(threadId)
+                    preparedManager.forgetKey(push.key)
+                    clearDraftWindow(threadId)
+                    threads.updateThread(threadId) { it.releaseDraftKey(push.key) }
+                    return
+                }
                 queuedInputs.update { it - threadId }
-                runtimes.remove(threadId)?.closedReason = push.reason
+                runtime.closedReason = push.reason
                 setThreadRunning(threadId, false)
                 val transcript = transcripts.getOrPut(threadId) { AgentTranscript() }
                 transcript.applyEvent(JSONObject().put("type", "notice").put("level", "info").put("text", closedText(push.reason)))
@@ -798,42 +808,45 @@ class AgentChatController internal constructor(
     }
 
     private suspend fun releasePrepared(session: PreparedSession, unregister: Boolean = true) {
+        val id = session.threadId
         val key = session.remoteKey
-        if (key != null) {
-            val opened = channelOrNull()
-            if (opened != null) {
-                val responded = withTimeoutOrNull(6_000L) { runCatching { opened.discardPrepared(key) }.isSuccess } ?: false
-                if (responded) preparedManager.forgetKey(key)
-            }
-            val runtime = runtimes[session.threadId]
-            if (runtime != null && runtime.key == key) {
-                runtimes.remove(session.threadId)
-                keyToThread.remove(key)
-                // 预备会话已释放：丢弃旧 transcript 与事件窗口，重新准备后由 register/updateThread 重建。
-                transcripts.remove(session.threadId)
-                childMessages.clear(session.threadId)
-                subagents.clearThread(session.threadId)
-                clearHistory(session.threadId)
-                _threadCapabilities.update { it - session.threadId }
-            }
+        if (unregister && preparedManager.currentFor(id) == session) preparedManager.remove(id)
+        if (key == null) return
+        // 回收请求可能先收到关闭推送，再收到响应。挂起前解除旧绑定，响应后不再修改草稿。
+        val runtime = runtimes[id]
+        if (runtime?.key == key && !runtime.prepared) return
+        keyToThread.remove(key, id)
+        if (runtime != null && runtime.key == key && runtimes.remove(id, runtime)) {
+            clearDraftWindow(id)
         }
-        if (unregister) preparedManager.remove(session.threadId)
-        threads.thread(session.threadId)?.takeIf { it.isDraft }?.let { thread ->
-            threads.updateThread(thread.id) { it.copy(prepared = false, remoteSessionId = null) }
-        }
+        threads.updateThread(id) { it.releaseDraftKey(key) }
+        val opened = channelOrNull() ?: return
+        if (!canReleaseKey(id, key)) return
+        val responded = withTimeoutOrNull(6_000L) { runCatching { opened.discardPrepared(key) }.isSuccess } ?: false
+        if (responded) preparedManager.forgetKey(key)
     }
 
-    /** 释放指定草稿的预备会话（切换工作区、后端、服务商或来源前调用）。 */
-    internal suspend fun releasePreparedFor(threadId: String) {
-        preparedManager.currentFor(threadId)?.let { releasePrepared(it) }
-        val runtime = runtimes[threadId]
-        if (runtime != null && !runtime.prepared) return
-        if (runtime != null && runtimes.remove(threadId, runtime)) keyToThread.remove(runtime.key)
-        // 草稿失效/被替换（删除草稿线程）时清掉旧事件窗口与窗口 id；不触碰正式会话（本方法只用于草稿）。
+    private fun canReleaseKey(id: String, key: String) =
+        key !in keyToThread.keys && !threads.threads.value.hasOtherOwner(key, id)
+
+    private fun clearDraftWindow(threadId: String) {
         transcripts.remove(threadId)
         childMessages.clear(threadId)
         subagents.clearThread(threadId)
         clearHistory(threadId)
+        _threadCapabilities.update { it - threadId }
+    }
+
+    /** 释放指定草稿的预备会话（切换工作区、后端、服务商或来源前调用）。 */
+    internal suspend fun releasePreparedFor(threadId: String) {
+        preparedManager.currentFor(threadId)?.let { return releasePrepared(it) }
+        val runtime = runtimes[threadId]
+        if (runtime != null) {
+            if (!runtime.prepared || !runtimes.remove(threadId, runtime)) return
+            keyToThread.remove(runtime.key, threadId)
+            threads.updateThread(threadId) { it.releaseDraftKey(runtime.key) }
+        }
+        clearDraftWindow(threadId)
     }
 
     /** 草稿来源切换：保存选择后释放旧预备会话并按新来源重新初始化，不改动登录凭据或服务商记录。 */
@@ -992,9 +1005,11 @@ class AgentChatController internal constructor(
                 }
                 // 清理同一草稿上可能残留的旧 runtime（不触碰正式会话）。
                 runtimeNow?.let { old ->
-                    if (old.prepared) runCatching { withTimeoutOrNull(4_000L) { opened.discardPrepared(old.key) } }
-                    runtimes.remove(threadId)
-                    keyToThread.remove(old.key)
+                    runtimes.remove(threadId, old)
+                    keyToThread.remove(old.key, threadId)
+                    if (old.prepared && canReleaseKey(threadId, old.key)) {
+                        runCatching { withTimeoutOrNull(4_000L) { opened.discardPrepared(old.key) } }
+                    }
                 }
                 transcripts.remove(threadId)
                 clearHistory(threadId)
@@ -1266,8 +1281,10 @@ class AgentChatController internal constructor(
                         id != null && id != thread.id && id != _activeThreadId.value &&
                             runtimes[id]?.key == session.key && runtimes[id]?.turn == null && runtimes[id]?.prepared != true
                     } ?: throw error
+                val idleId = keyToThread[idle.key] ?: throw error
+                val idleRuntime = runtimes[idleId] ?: throw error
                 opened.detach(idle.key)
-                keyToThread.remove(idle.key)?.let { runtimes.remove(it) }
+                if (runtimes.remove(idleId, idleRuntime)) keyToThread.remove(idle.key, idleId)
                 open()
             }
             val current = threads.thread(thread.id)
@@ -1277,15 +1294,15 @@ class AgentChatController internal constructor(
             }
             val runtime = register(current, attachment, prepared = attachment.session.prepared)
             if (!sourceMatches(source, attachment.capabilities)) {
+                runtimes.remove(thread.id, runtime)
+                keyToThread.remove(runtime.key, thread.id)
                 if (attachment.session.prepared) opened.discardPrepared(attachment.session.key) else opened.detach(attachment.session.key)
-                runtimes.remove(thread.id)
-                keyToThread.remove(runtime.key)
                 error("后端未确认会话的模型来源")
             }
             if (source?.source == ModelSource.PROVIDER && !sourceModelConfirmed(current, attachment.capabilities)) {
+                runtimes.remove(thread.id, runtime)
+                keyToThread.remove(runtime.key, thread.id)
                 if (attachment.session.prepared) opened.discardPrepared(attachment.session.key) else opened.detach(attachment.session.key)
-                runtimes.remove(thread.id)
-                keyToThread.remove(runtime.key)
                 error("后端当前模型不属于所选服务商渠道")
             }
             val latest = threads.thread(thread.id) ?: current
@@ -1329,8 +1346,12 @@ class AgentChatController internal constructor(
         runtime.turn = attachment.session.turn
         runtime.prepared = prepared
         runtime.confirmedRequestModel = requestModelFor(thread, attachment.capabilities)
-        runtimes[thread.id] = runtime
-        if (key.isNotEmpty()) keyToThread[key] = thread.id
+        check(threads.thread(thread.id)?.projectId == thread.projectId) { "会话所属工作区已变更" }
+        if (key.isNotEmpty()) {
+            val owner = keyToThread.putIfAbsent(key, thread.id)
+            check(owner == null || owner == thread.id) { "该会话已绑定其他对话" }
+        }
+        runtimes.put(thread.id, runtime)?.takeIf { it.key != key }?.let { keyToThread.remove(it.key, thread.id) }
         val transcript = transcripts.getOrPut(thread.id) { AgentTranscript() }
         val events = attachment.events.filterNot { ApprovalPreference.isLegacyBypassNoticeEvent(it) }
         transcript.reset(events)
@@ -1481,7 +1502,7 @@ class AgentChatController internal constructor(
                 rewound = true
                 runCatching { opened.detach(runtime.key) }
                 runtimes.remove(threadId, runtime)
-                keyToThread.remove(runtime.key)
+                keyToThread.remove(runtime.key, threadId)
                 transcripts.remove(threadId)
                 childMessages.clear(threadId)
                 subagents.clearThread(threadId)
@@ -1501,7 +1522,7 @@ class AgentChatController internal constructor(
                 val snapshot = before
                 if (rewound && snapshot != null) {
                     // 回退已发生但重连/发送失败：恢复原线程指向与消息快照，编辑草稿仍可重试。
-                    runtimes.remove(threadId)?.let { old -> keyToThread.remove(old.key) }
+                    runtimes.remove(threadId)?.let { old -> keyToThread.remove(old.key, threadId) }
                     transcripts.remove(threadId)
                     childMessages.clear(threadId)
                     subagents.clearThread(threadId)
@@ -1838,22 +1859,22 @@ class AgentChatController internal constructor(
         childMessages.clear(threadId)
         subagents.clearThread(threadId)
         clearHistory(threadId)
-        runtime?.let { keyToThread.remove(it.key) }
+        runtime?.let { keyToThread.remove(it.key, threadId) }
         _threadCapabilities.update { it - threadId }
-        preparedManager.currentFor(threadId)?.let { prepared ->
-            preparedManager.remove(threadId)
-            prepared.remoteKey?.let { key ->
-                scope.launch {
-                    val opened = ensureChannel()
-                    val responded = opened != null && withTimeoutOrNull(5_000L) { runCatching { opened.discardPrepared(key) }.isSuccess } == true
-                    if (responded) preparedManager.forgetKey(key)
-                }
-            }
+        val preparedKey = preparedManager.remove(threadId)?.remoteKey ?: runtime?.takeIf { it.prepared }?.key
+        if (preparedKey != null) scope.launch {
+            val opened = ensureChannel() ?: return@launch
+            if (!canReleaseKey(threadId, preparedKey)) return@launch
+            val responded = withTimeoutOrNull(5_000L) { runCatching { opened.discardPrepared(preparedKey) }.isSuccess }
+            if (responded == true) preparedManager.forgetKey(preparedKey)
         }
         modelSwitch.clearThread(threadId)
         if (_activeThreadId.value == threadId) _activeThreadId.value = null
-        if (runtime != null) scope.launch {
-            runCatching { ensureChannel()?.close(runtime.key) }.onFailure { error -> _notice.value = "关闭会话失败：${error.message}" }
+        if (runtime != null && !runtime.prepared) scope.launch {
+            runCatching {
+                val opened = ensureChannel()
+                if (canReleaseKey(threadId, runtime.key)) opened?.close(runtime.key)
+            }.onFailure { error -> _notice.value = "关闭会话失败：${error.message}" }
         }
     }
 

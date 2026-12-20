@@ -30,7 +30,7 @@ class ThreadRepository(
     private val _projects = MutableStateFlow(initialProjects.ifEmpty { listOf(defaultProject()) })
     val projects: StateFlow<List<Project>> = _projects.asStateFlow()
 
-    private val _threads = MutableStateFlow(initialThreads)
+    private val _threads = MutableStateFlow(initialThreads.map { it.restoreClosedDraft() })
     val threads: StateFlow<List<ChatThread>> = _threads.asStateFlow()
 
     private val initialProjectId = prefs.selectedProjectId
@@ -84,12 +84,6 @@ class ThreadRepository(
         } else if (selected != currentBefore) {
             onProjectChanged(selected)
         }
-    }
-
-    private fun matchingProject(cwd: String?): Project? {
-        if (cwd.isNullOrBlank()) return null
-        return _projects.value.firstOrNull { it.guestPath == cwd }
-            ?: _projects.value.firstOrNull { cwd.startsWith((it.guestPath ?: "/nonexistent") + "/") }
     }
 
     fun selectProject(projectId: String) {
@@ -203,11 +197,11 @@ class ThreadRepository(
                 thread.copy(title = hostTitle)
             } else thread
         }
-        val added = live.filter { it.key.isNotEmpty() && it.key !in known }.map { session ->
+        val added = live.filter { it.key.isNotEmpty() && it.key !in known }.distinctBy { it.key }.mapNotNull { session ->
             val backend = AgentBackend.fromWire(session.backendId)
             ChatThread(
                 id = "agent-${session.key}",
-                projectId = matchingProject(session.cwd)?.id ?: defaultProject().id,
+                projectId = _projects.value.importProjectId(session.cwd, defaultProject().id) ?: return@mapNotNull null,
                 title = session.title?.takeIf { it.isNotBlank() } ?: backend.label,
                 contextTrayVisible = false,
                 createdAt = session.startedAt ?: System.currentTimeMillis(),
@@ -250,7 +244,7 @@ class ThreadRepository(
     internal fun deleteThread(threadId: String) {
         val target = thread(threadId) ?: return
         // 关闭通知到达前，主机仍可能推送一次旧快照，不能把刚删除的会话重新导入。
-        target.remoteSessionId?.let { prefs.removedSessionKeys = prefs.removedSessionKeys + it }
+        target.remoteSessionId?.takeUnless { _threads.value.hasOtherOwner(it, threadId) }?.let { prefs.removedSessionKeys = prefs.removedSessionKeys + it }
         if (threadId in _pinnedIds.value) togglePin(threadId)
         _threads.update { list -> list.filterNot { it.id == threadId } }
         if (_selectedThreadId.value == threadId) selectProject(target.projectId)
