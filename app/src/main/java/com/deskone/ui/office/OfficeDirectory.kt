@@ -54,11 +54,15 @@ internal fun OfficeDirectory(controller: com.deskone.state.OfficeController, pro
             modifier = BoundsReporter { anchor = it }.fillMaxWidth().clickable { choosing = true }.padding(8.dp))
         OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text("搜索目录或文件", fontSize = DeskType.caption) }, modifier = Modifier.fillMaxWidth())
         key(folder, query) {
-            LazyColumn(Modifier.fillMaxSize()) {
-                    if (visible.isEmpty()) item { Text("没有匹配文件", color = palette.textMuted, modifier = Modifier.padding(8.dp)) }
-                    items(visible, key = { it.relativePath }) { file ->
-                        OfficeFileRow(file, file.relativePath == selected) { open(file.relativePath) }
+            val list = androidx.compose.foundation.lazy.rememberLazyListState()
+            val index = remember(visible, selected) { visible.indexOfFirst { it.relativePath == selected } }
+            LazyColumn(Modifier.fillMaxSize().officeSelection(list, index), state = list) {
+                if (visible.isEmpty()) item { Text("没有匹配文件", color = palette.textMuted, modifier = Modifier.padding(8.dp)) }
+                items(visible, key = { it.relativePath }) { file ->
+                    OfficeFileRow(file, file.relativePath == selected) {
+                        if (file.relativePath != selected) open(file.relativePath)
                     }
+                }
             }
         }
     }

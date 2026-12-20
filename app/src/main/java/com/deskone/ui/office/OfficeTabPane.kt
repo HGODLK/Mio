@@ -2,8 +2,8 @@ package com.deskone.ui.office
 
 import android.graphics.BitmapFactory
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -93,6 +93,14 @@ fun OfficeTabPane(graph: AppGraph, modifier: Modifier = Modifier, documents: Boo
     val palette = LocalDeskPalette.current
     val state by controller.state.collectAsState()
     val source = state.selectedPath?.takeIf { it.substringAfterLast('.').lowercase() in setOf("docx", "xlsx", "pptx") }
+    val selectedIndex = remember(state.files, state.selectedPath) {
+        state.files.indexOfFirst { it.relativePath == state.selectedPath }
+    }
+    val lastIndex = remember(state.projectId) { intArrayOf(-1) }
+    val direction = remember(state.selectedPath, selectedIndex) {
+        if (lastIndex[0] < 0 || selectedIndex < 0) 0 else selectedIndex.compareTo(lastIndex[0])
+    }
+    androidx.compose.runtime.SideEffect { lastIndex[0] = selectedIndex }
     var original by remember(state.projectId, source) { mutableStateOf(true) }
     Column(modifier.background(palette.base)) {
         Row(Modifier.fillMaxWidth().height(42.dp).padding(start = 10.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -120,7 +128,7 @@ fun OfficeTabPane(graph: AppGraph, modifier: Modifier = Modifier, documents: Boo
             val file = remember(source, state.projectId, state.loading) { source?.let { controller.absoluteFile(it) } }
             if (original && file != null) {
                 LocalOfficeView(file, Modifier.weight(1f).fillMaxHeight())
-            } else Box(Modifier.weight(1f).fillMaxHeight().retainedSwitch(state.selectedPath, !state.loading)) {
+            } else Box(Modifier.weight(1f).fillMaxHeight().retainedSwitch(state.selectedPath, !state.loading, direction)) {
                 when {
                     state.loading -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                         CircularProgressIndicator(color = palette.accent, strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
@@ -146,11 +154,10 @@ fun OfficeTabPane(graph: AppGraph, modifier: Modifier = Modifier, documents: Boo
 internal fun OfficeFileRow(file: WorkspaceFile, selected: Boolean, onClick: () -> Unit) {
     val palette = LocalDeskPalette.current
     val ext = file.relativePath.substringAfterLast('.', "").uppercase()
-    val background by animateColorAsState(if (selected) palette.high else Color.Transparent, deskTween(160), label = "文档选中背景")
-    val nameColor by animateColorAsState(if (selected) palette.textPrimary else palette.textSecondary, deskTween(160), label = "文档选中文字")
-    val mark by animateFloatAsState(if (selected) 1f else 0f, deskTween(160), label = "文档选中标记")
-    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(background).clickable(onClick = onClick)) {
-        Column(Modifier.padding(horizontal = 7.dp, vertical = 6.dp)) {
+    val nameColor = if (selected) palette.textPrimary else palette.textSecondary
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+        .selectable(selected = selected, interactionSource = null, indication = null, onClick = onClick)) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.clip(RoundedCornerShape(5.dp)).background(palette.container).padding(horizontal = 4.dp, vertical = 1.dp)) {
                     Text(ext.take(4).ifBlank { "FILE" }, color = palette.textSecondary, fontSize = DeskType.micro, fontWeight = FontWeight.Medium)
@@ -161,14 +168,6 @@ internal fun OfficeFileRow(file: WorkspaceFile, selected: Boolean, onClick: () -
             val meta = listOf(formatFileSize(file.sizeBytes), SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(file.lastModifiedMs)))
                 .joinToString(" · ")
             Text(meta, color = palette.textMuted, fontSize = DeskType.micro, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 2.dp, top = 2.dp))
-        }
-        // 左侧选中标记用 graphicsLayer 读帧，选中切换时轻量展开，不参与列表重组。
-        Box(Modifier.matchParentSize()) {
-            Box(
-                Modifier.align(Alignment.CenterStart).padding(vertical = 5.dp).width(3.dp).fillMaxHeight()
-                    .graphicsLayer { alpha = mark; scaleY = mark; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f) }
-                    .clip(RoundedCornerShape(99.dp)).background(palette.accent),
-            )
         }
     }
 }
