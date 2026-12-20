@@ -53,6 +53,7 @@ class MainActivity : ComponentActivity() {
         readNotificationIntent(intent)
         lifecycleScope.launch {
             container.bootstrap.filter { it.ready }.first()
+            container.graph?.initialization?.revealed?.first { it }
             if (isFinishing || isDestroyed) return@launch
             requestNotificationPermissionWhenReady()
             consumeNotificationIntent()
@@ -84,7 +85,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onKeyShortcut(keyCode: Int, event: android.view.KeyEvent): Boolean =
-        container.graph?.handleShortcut(event) == true || super.onKeyShortcut(keyCode, event)
+        container.graph?.takeIf { it.initialization.revealed.value }?.handleShortcut(event) == true || super.onKeyShortcut(keyCode, event)
 
     override fun onStart() {
         super.onStart()
@@ -127,10 +128,11 @@ class MainActivity : ComponentActivity() {
         safeIntent.removeExtra(DeskNotifications.EXTRA_QUICK_RETRY)
     }
 
-    /** 打开通知对应的线程；依赖图尚未就绪时等 bootstrap 完成后再消费。 */
+    /** 打开通知对应的线程；等初始化完成并显示工作台后再消费。 */
     private fun consumeNotificationIntent() {
         val threadId = pendingNotificationThreadId ?: return
         val graph = container.graph ?: return
+        if (!graph.initialization.revealed.value) return
         pendingNotificationThreadId = null
         val retry = pendingNotificationRetry
         pendingNotificationRetry = null

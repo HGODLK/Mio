@@ -19,7 +19,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "DeskOneAndroid"
+rootProject.name = "MioAndroid"
 include(":app", ":office-engine")
 // Termux 终端模拟器/渲染器 vendored 本地库（GPLv3，见 third_party/termux-terminal/LICENSE.md）。
 include(":third_party:termux-terminal")

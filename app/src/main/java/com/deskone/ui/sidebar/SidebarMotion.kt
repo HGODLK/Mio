@@ -32,16 +32,12 @@ import androidx.compose.ui.unit.dp
 import com.deskone.motion.deskTween
 import com.deskone.theme.LocalDeskPalette
 
-/**
- * 会话选中背景的共享位置表。只记录每个带 key 会话行在侧栏滚动内容里的局部矩形，
- * 选中变化时由外壳用一条 tween 连续移动背景，滚动时局部坐标不变、不产生逐帧写状态。
- */
+/** 只为定位和落位提示记录行坐标，选中背景由会话行自身绘制。 */
 @Stable
 internal class SidebarSelectionTracker {
     private var host: LayoutCoordinates? = null
     private val coordinates = mutableMapOf<String, LayoutCoordinates>()
     val bounds = mutableStateMapOf<String, Rect>()
-    val origins = mutableMapOf<String, Rect>()
 
     fun attachHost(next: LayoutCoordinates) {
         if (host === next) return
@@ -57,8 +53,7 @@ internal class SidebarSelectionTracker {
 
     fun remove(key: String) {
         coordinates.remove(key)
-        bounds.remove(key)?.let { origins[key] = it }
-        if (origins.size > 64) origins.remove(origins.keys.first())
+        bounds.remove(key)
     }
 
     private fun compute(key: String, row: LayoutCoordinates) {
@@ -76,12 +71,11 @@ internal class SidebarSelectionTracker {
 internal val LocalSidebarSelection = staticCompositionLocalOf<SidebarSelectionTracker?> { null }
 
 /**
- * 侧栏列表外壳：在内容层底部绘制选中背景与创建/落位脉冲，内容层随列表一起滚动。
+ * 侧栏列表外壳：在内容层底部绘制创建和落位提示，内容层随列表一起滚动。
  * 位置与透明度只在绘制阶段读 Animatable，不触发布局或重组。
  */
 @Composable
 internal fun SidebarSelectionSurface(
-    selectedKey: String?,
     modifier: Modifier = Modifier,
     flashKey: String? = null,
     scroll: androidx.compose.foundation.ScrollState? = null,
@@ -91,30 +85,7 @@ internal fun SidebarSelectionSurface(
 ) {
     val palette = LocalDeskPalette.current
     val tracker = remember { SidebarSelectionTracker() }
-    val move = remember { Animatable(Rect.Zero, Rect.VectorConverter) }
-    val visible = remember { Animatable(0f) }
     val pulse = remember { Animatable(0f) }
-    var shown by remember { mutableStateOf(false) }
-    var lastKey by remember { mutableStateOf<String?>(null) }
-    val selectedRect = selectedKey?.let { tracker.bounds[it] }
-    LaunchedEffect(selectedKey, selectedRect) {
-        if (selectedRect == null) {
-            visible.snapTo(0f)
-            shown = false
-        } else if (!shown || visible.value <= 0.01f) {
-            move.snapTo(selectedRect)
-            visible.animateTo(1f, deskTween(180))
-            shown = true
-        } else if (lastKey == selectedKey) {
-            move.snapTo(selectedRect)
-            visible.snapTo(1f)
-        } else {
-            if (visible.value < 1f) visible.animateTo(1f, deskTween(120))
-            // 快速、连续跟随选中迁移，不弹跳，不打断正在进行的移动。
-            move.animateTo(selectedRect, deskTween(210))
-        }
-        lastKey = selectedKey
-    }
     val flashRect = flashKey?.let { tracker.bounds[it] }
     LaunchedEffect(flashKey, flashNonce, flashRect != null) {
         if (flashKey != null && flashRect != null) {
@@ -135,16 +106,6 @@ internal fun SidebarSelectionSurface(
         Box(
             Modifier.matchParentSize().drawBehind {
                 val radius = CornerRadius(corner.toPx(), corner.toPx())
-                val alpha = visible.value
-                if (alpha > 0.001f) {
-                    val r = move.value
-                    drawRoundRect(
-                        color = palette.accent.copy(alpha = 0.12f * alpha),
-                        topLeft = Offset(r.left, r.top),
-                        size = r.size,
-                        cornerRadius = radius,
-                    )
-                }
                 val flash = pulse.value
                 if (flash > 0.001f && flashRect != null && flashRect.width > 0f) {
                     drawRoundRect(
@@ -167,20 +128,12 @@ internal fun SidebarSelectionSurface(
     }
 }
 
-/** 登记会话行位置，供 [SidebarSelectionSurface] 连续移动选中背景与落位高亮。 */
+/** 登记会话行位置，供 [SidebarSelectionSurface] 绘制落位提示。 */
 internal fun Modifier.sidebarSelectionItem(key: String?): Modifier = composed {
     val tracker = LocalSidebarSelection.current
     if (tracker == null || key == null) return@composed this
     DisposableEffect(tracker, key) { onDispose { tracker.remove(key) } }
-    val origin = remember(key) { tracker.bounds[key] ?: tracker.origins[key] }
-    val progress = remember(key) { Animatable(0f) }
-    LaunchedEffect(key) { progress.animateTo(1f, deskTween(280)) }
-    onGloballyPositioned { tracker.report(key, it) }.graphicsLayer {
-        val target = tracker.bounds[key]
-        if (origin != null && target != null && progress.value < 1f) {
-            translationY = (origin.top - target.top).coerceIn(-96.dp.toPx(), 96.dp.toPx()) * (1f - progress.value)
-        }
-    }
+    onGloballyPositioned { tracker.report(key, it) }
 }
 
 /** 首次进入该 key 时淡入并轻微上移一次，快速、不随流式或重组重播。 */

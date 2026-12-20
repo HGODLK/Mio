@@ -156,5 +156,5 @@ private fun GateButton(text: String, background: Color, color: Color, onClick: (
 
 internal fun copyToClipboard(context: Context, text: String) {
     val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-    manager.setPrimaryClip(ClipData.newPlainText("DeskOne", text))
+    manager.setPrimaryClip(ClipData.newPlainText("Mio", text))
 }

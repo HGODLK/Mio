@@ -1807,6 +1807,10 @@ class AgentChatController internal constructor(
         }
     }
 
+    internal fun detachForWorkspaceMove(threadId: String) {
+        releaseThread(threadId)
+    }
+
     fun deleteThread(threadId: String) {
         releaseThread(threadId)
         library.replace(library.items.value.filterNot { it.scope == "t:$threadId" })

@@ -104,7 +104,7 @@ class AppPreferences(context: Context) {
         set(value) = prefs.edit().putStringSet(KEY_PINNED_THREADS, value.toSet()).apply()
 
     var commitMessageDraft: String
-        get() = prefs.getString(KEY_COMMIT_MESSAGE, "DeskOne 工作区更新") ?: "DeskOne 工作区更新"
+        get() = prefs.getString(KEY_COMMIT_MESSAGE, "Mio 工作区更新") ?: "Mio 工作区更新"
         set(value) = prefs.edit().putString(KEY_COMMIT_MESSAGE, value).apply()
 
     /** Agent 文件读取范围；非法或缺失值回退到最保守的仅工作区。 */

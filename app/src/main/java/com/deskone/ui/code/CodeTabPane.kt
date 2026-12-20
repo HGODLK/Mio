@@ -159,11 +159,13 @@ fun CodeTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
         DeskDivider()
         EditorTabStrip(graph, state)
         Row(Modifier.weight(1f).fillMaxWidth()) {
-            key(state.projectId) {
-                Explorer(graph, state, onOperation = { operation, initial ->
-                    op = operation
-                    opInput = initial
-                }, onDelete = { deleteTarget = it }, onImport = { importer.launch(arrayOf("*/*")) })
+            Box(Modifier.retainedSwitch(state.projectId, direction = 2)) {
+                key(state.projectId) {
+                    Explorer(graph, state, onOperation = { operation, initial ->
+                        op = operation
+                        opInput = initial
+                    }, onDelete = { deleteTarget = it }, onImport = { importer.launch(arrayOf("*/*")) })
+                }
             }
             Box(Modifier.width(1.dp).fillMaxHeight().background(palette.subtle))
             EditorPane(

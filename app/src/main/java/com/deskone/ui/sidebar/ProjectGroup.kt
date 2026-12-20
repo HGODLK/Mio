@@ -45,7 +45,7 @@ internal fun ProjectGroup(
     // 拖拽悬停到卡片时轻微抬起，与强调描边一起给出可落位反馈。
     val lift by animateFloatAsState(if (dropTarget) 1.012f else 1f, deskTween(160), label = "工作区落位抬起")
     Column(
-        modifier.fillMaxWidth().sidebarSelectionItem(motionKey).animateContentSize(deskTween(220))
+        modifier.fillMaxWidth().sidebarSelectionItem(motionKey)
             .padding(vertical = 4.dp).clip(shape)
             .background(fill)
             .border(if (dropTarget) 1.5.dp else 1.dp, edge, shape)
@@ -68,9 +68,9 @@ internal fun Modifier.projectChevron(collapsed: Boolean): Modifier {
 internal fun ProjectThreads(expanded: Boolean, content: @Composable ColumnScope.() -> Unit) {
     AnimatedVisibility(
         visible = expanded,
-        enter = expandVertically(deskTween(320)) + fadeIn(deskTween(240, 40)) + slideInVertically(deskTween(320)) { -it / 12 },
-        exit = shrinkVertically(deskTween(240)) + fadeOut(deskTween(160)) + slideOutVertically(deskTween(240)) { -it / 12 },
+        enter = expandVertically(deskTween(250), expandFrom = androidx.compose.ui.Alignment.Top),
+        exit = shrinkVertically(deskTween(250), shrinkTowards = androidx.compose.ui.Alignment.Top),
     ) {
-        Column(Modifier.fillMaxWidth().animateContentSize(deskTween(300)), content = content)
+        Column(Modifier.fillMaxWidth(), content = content)
     }
 }

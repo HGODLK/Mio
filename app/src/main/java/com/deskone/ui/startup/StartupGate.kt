@@ -1,12 +1,10 @@
 package com.deskone.ui.startup
 
 import androidx.compose.animation.core.Animatable
-import com.deskone.motion.DeskEase
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,42 +16,25 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.deskone.motion.deskTween
 import com.deskone.state.initialization.AgentInitializationState
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
-import kotlinx.coroutines.launch
 
-private val StartupEasing = DeskEase
-private val MaskLight = Color(0xFFF7F8FA)
-private val MaskDark = Color(0xFF121314)
-
-/**
- * 启动遮罩门禁：初始化未就绪前只显示纯色遮罩并吞掉所有输入；
- * Ready 后等工作台首帧布局完成，再按 260ms/220ms 同时淡入工作台、淡出遮罩。
- * 不设计启动动画、Logo、加载圈或延迟。
- */
+/** 仅就绪后挂载工作台，配置和失败恢复不依赖工作台。 */
 @Composable
 fun StartupGate(
+    launchStart: Long,
     state: AgentInitializationState,
     revealed: Boolean,
     slowHint: Boolean,
@@ -65,86 +46,46 @@ fun StartupGate(
     onRevealed: () -> Unit,
     content: @Composable () -> Unit,
 ) {
-    if (revealed) {
-        content()
-        return
-    }
-    val palette = LocalDeskPalette.current
-    val maskColor = if (light) MaskLight else MaskDark
-    val canReveal = state is AgentInitializationState.Ready || state == AgentInitializationState.ConfigurationRequired
-    val contentAlpha = remember { Animatable(0f) }
-    val maskAlpha = remember { Animatable(1f) }
-    val overlayFocus = remember { FocusRequester() }
-    val scope = rememberCoroutineScope()
-    var animating by remember { mutableStateOf(false) }
-
-    LaunchedEffect(canReveal) {
-        if (!canReveal) return@LaunchedEffect
-        // 工作台先以透明度 0 完成首帧布局，再启动淡入，避免首帧跳变。
-        withFrameNanos { }
-        withFrameNanos { }
-        animating = true
-        val fadeIn = launch { contentAlpha.animateTo(1f, tween(260, easing = StartupEasing)) }
-        val fadeOut = launch { maskAlpha.animateTo(0f, tween(220, easing = StartupEasing)) }
-        fadeIn.join()
-        fadeOut.join()
-        onRevealed()
-    }
-
-    LaunchedEffect(canReveal, state) {
-        if (canReveal && state == AgentInitializationState.ConfigurationRequired) {
-            // 等 LaunchedEffect(canReveal) 完成淡入并标记 revealed 后再打开设置，避免重复触发。
-            kotlinx.coroutines.delay(300)
+    val ready = state is AgentInitializationState.Ready
+    val exit = remember { Animatable(if (revealed) 815f else 0f) }
+    val lastStatus = remember { mutableStateOf("正在初始化") }
+    LaunchedEffect(ready, state.takeUnless { ready }, revealed) {
+        if (revealed) return@LaunchedEffect
+        if (ready) {
+            if (com.deskone.motion.DeskMotionDurationScale.reduceMotion) exit.snapTo(815f)
+            else exit.animateTo(815f, tween(815, easing = androidx.compose.animation.core.LinearEasing))
+            onRevealed()
+        } else {
+            exit.snapTo(0f)
+            if (state !is AgentInitializationState.Failed) lastStatus.value = state.launchLabel()
             if (state == AgentInitializationState.ConfigurationRequired) onOpenSettings()
         }
     }
-
-    LaunchedEffect(canReveal) {
-        if (!canReveal) runCatching { overlayFocus.requestFocus() }
-    }
-
-    Box(Modifier.fillMaxSize()) {
-        if (canReveal) {
-            Box(Modifier.fillMaxSize().graphicsLayer { alpha = contentAlpha.value }) { content() }
+    Box(Modifier.fillMaxSize().then(if (revealed) Modifier else Modifier.background(launchBackground(light)))) {
+        if (ready || revealed) {
+            Box(Modifier.fillMaxSize().graphicsLayer {
+                val show = if (revealed) 1f else ease((exit.value - 355) / 460)
+                alpha = show
+                translationY = (1f - show) * 12.dp.toPx()
+            }) { content() }
         }
-        // 遮罩消失前始终盖在最上层，吞掉指针与键盘，工作台无法提前接收输入。
-        Box(
-            Modifier
-                .fillMaxSize()
-                .graphicsLayer { alpha = maskAlpha.value }
-                .background(maskColor)
-                .pointerInput(Unit) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            event.changes.forEach { it.consume() }
-                        }
-                    }
+        if (!revealed) {
+            Box(Modifier.fillMaxSize().pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) awaitPointerEvent().changes.forEach { it.consume() }
                 }
-                .focusRequester(overlayFocus)
-                .focusable()
-                .onPreviewKeyEvent { true },
-            contentAlignment = Alignment.Center,
-        ) {
-            when {
-                state is AgentInitializationState.Failed -> InitErrorCard(state, onRetry, onOpenSettings, onViewLogs)
-                slowHint && !animating -> SlowHint(onCancel)
+            }, contentAlignment = Alignment.Center) {
+                when (state) {
+                    is AgentInitializationState.Failed -> InitErrorCard(state, onRetry, onOpenSettings, onViewLogs)
+                    AgentInitializationState.ConfigurationRequired -> Text(
+                        "配置 Agent 和模型服务", Modifier.clickable(onClick = onOpenSettings).padding(16.dp),
+                        color = LocalDeskPalette.current.accent,
+                    )
+                    else -> MioLaunch(launchStart, light, lastStatus.value, { exit.value },
+                        onCancel = if (slowHint && !ready) onCancel else null)
+                }
             }
         }
-    }
-}
-
-@Composable
-private fun SlowHint(onCancel: () -> Unit) {
-    val palette = LocalDeskPalette.current
-    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("正在初始化 DeskOne…", color = palette.textSecondary, fontSize = DeskType.detail)
-        Text(
-            "取消",
-            color = palette.accent,
-            fontSize = DeskType.detail,
-            modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onCancel).padding(horizontal = 14.dp, vertical = 6.dp),
-        )
     }
 }
 
@@ -166,7 +107,7 @@ private fun InitErrorCard(
             .padding(horizontal = 22.dp, vertical = 20.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text("DeskOne 初始化失败", color = palette.textPrimary, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold)
+        Text("Mio 初始化失败", color = palette.textPrimary, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold)
         Text(state.reason, color = palette.textSecondary, fontSize = DeskType.detail, lineHeight = 21.sp, textAlign = TextAlign.Start)
         if (!state.retryable) {
             Text("这项配置无法仅靠重试恢复，请先在设置中完成配置。", color = palette.textMuted, fontSize = DeskType.caption)

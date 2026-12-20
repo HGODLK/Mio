@@ -85,7 +85,7 @@ class AgentHostService : Service() {
             else @Suppress("DEPRECATION") Notification.Builder(context)
             return builder
                 .setSmallIcon(R.drawable.ic_deskone)
-                .setContentTitle("DeskOne")
+                .setContentTitle("Mio")
                 .setContentText("Agent 主机运行中")
                 .setOngoing(true)
                 .setContentIntent(open)

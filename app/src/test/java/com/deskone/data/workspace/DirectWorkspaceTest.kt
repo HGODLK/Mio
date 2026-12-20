@@ -11,6 +11,10 @@ class DirectWorkspaceTest {
         assertEquals("$root/Download/示例", volumeDirectory("primary:Download/示例", root)?.replace('\\', '/'))
         assertNull(volumeDirectory("primary:../escape", root))
         assertNull(volumeDirectory("cloud:sample", root))
+        val uuid = "41217664-9172-527a-b3d5-edabb50a7d69"
+        assertNull(volumeDirectory("$uuid:测试", root))
+        assertEquals("/storage/card/测试", volumeDirectory("$uuid:测试", root,
+            mapOf(uuid to "/storage/card"))?.replace('\\', '/'))
         assertNull(volumeDirectory("primary:Android/data/other", root))
     }
 

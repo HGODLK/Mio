@@ -112,6 +112,7 @@ internal fun ProvideUiScaleDensity(
 
 @Composable
 fun DeskOneApp(container: AppContainer) {
+    val launchStart = remember { android.os.SystemClock.uptimeMillis() }
     val boot by container.bootstrap.collectAsStateWithLifecycle()
     val graph = container.graph
     if (boot.ready && graph != null) {
@@ -133,17 +134,18 @@ fun DeskOneApp(container: AppContainer) {
                 DeskOneTheme(forceLight = themeSetting) {
                     Box(Modifier.fillMaxSize()) {
                         StartupGate(
+                            launchStart = launchStart,
                             state = initState,
                             revealed = revealed,
                             slowHint = slowHint,
                             light = light,
                             onRetry = { graph.initialization.retry() },
                             onOpenSettings = {
-                                if (!revealed && initState is AgentInitializationState.Failed) startupSettingsOpen = true
+                                if (!revealed) startupSettingsOpen = true
                                 graph.shell.openSettings(com.deskone.state.SettingsSection.MODELS)
                             },
                             onViewLogs = {
-                                if (!revealed && initState is AgentInitializationState.Failed) startupSettingsOpen = true
+                                if (!revealed) startupSettingsOpen = true
                                 graph.shell.openRuntimeLogs()
                             },
                             onCancel = { graph.initialization.cancel() },
@@ -172,24 +174,25 @@ fun DeskOneApp(container: AppContainer) {
         val placeholderScale = remember { container.preferences.uiScalePercent }
         ProvideUiScaleDensity(placeholderScale) {
             DeskOneTheme(forceLight = prefLight) {
-                StartupPlaceholder(error = boot.error, light = light, onRetry = container::retry)
+                StartupPlaceholder(launchStart, error = boot.error, light = light, onRetry = container::retry)
             }
         }
     }
 }
 
 @Composable
-private fun StartupPlaceholder(error: String?, light: Boolean, onRetry: () -> Unit) {
+private fun StartupPlaceholder(launchStart: Long, error: String?, light: Boolean, onRetry: () -> Unit) {
     val palette = LocalDeskPalette.current
-    val mask = if (light) Color(0xFFF7F8FA) else Color(0xFF121314)
+    val mask = com.deskone.ui.startup.launchBackground(light)
     Box(Modifier.fillMaxSize().background(mask), contentAlignment = Alignment.Center) {
-        if (error != null) {
+        if (error == null) com.deskone.ui.startup.MioLaunch(launchStart, light, "正在加载工作区")
+        else {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
                 modifier = Modifier.clip(RoundedCornerShape(22.dp)).background(palette.base).padding(horizontal = 24.dp, vertical = 20.dp),
             ) {
-                Text("DeskOne 初始化失败", color = palette.danger, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold)
+                Text("Mio 初始化失败", color = palette.danger, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold)
                 Text(error, color = palette.textSecondary, fontSize = DeskType.detail, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 12.dp))
                 Text(
                     "重试",

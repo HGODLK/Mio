@@ -143,7 +143,7 @@ internal fun RuntimeSettingsSection(
         SettingsGroupTitle("设备内存", Modifier.searchTarget("runtime-memory"))
         SettingsCard {
             SettingsCardBody {
-                SettingsDescription("已用 ${formatGb(memory.usedBytes)} / ${formatGb(memory.totalBytes)} GB，DeskOne 占用 ${formatMb(memory.appPidBytes)} MB")
+                SettingsDescription("已用 ${formatGb(memory.usedBytes)} / ${formatGb(memory.totalBytes)} GB，Mio 占用 ${formatMb(memory.appPidBytes)} MB")
                 Spacer(Modifier.height(2.dp))
                 Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(99.dp)).background(palette.high)) {
                     Box(

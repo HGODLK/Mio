@@ -123,7 +123,7 @@ internal class DeskTerminalViewClient(
         val selected = target.selectedText ?: target.storedSelectedText
         if (selected.isNullOrEmpty()) return
         runCatching {
-            clipboard(target)?.setPrimaryClip(ClipData.newPlainText("DeskOne 终端", selected))
+            clipboard(target)?.setPrimaryClip(ClipData.newPlainText("Mio 终端", selected))
         }
         target.stopTextSelectionMode()
     }

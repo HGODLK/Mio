@@ -13,7 +13,7 @@ internal fun builtInOfficeSkills(): List<Entry> = listOf(
         |mkdir -p $dir && tar -xzf $base/${pack.archive}.tgz -C $dir
         |技能根目录 $dir，OfficeCLI 已随包提供，使用 $base/officecli，必要时将 $base 加入 PATH。
         |只加载相关指南。先检查依赖，缺失时说明；不要自动下载、上传文件或运行宏。保留原件并验证输出。
-    """.trimMargin(), "*", category = "Office", source = "DeskOne 内置", id = "deskone-${pack.name}")
+    """.trimMargin(), "*", category = "Office", source = "Mio 内置", id = "deskone-${pack.name}")
 }
 
 private val officeRequest = Regex("""(?i)word\b|excel\b|powerpoint|ppt[xm]?|docx|xlsx|pdf\b|幻灯片|演示文稿|工作簿|电子表格|表格|文档排版|办公文档""")

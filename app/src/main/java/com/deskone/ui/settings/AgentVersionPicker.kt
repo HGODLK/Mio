@@ -70,7 +70,7 @@ internal fun AgentVersionPicker(graph: AppGraph, backend: AgentBackend, info: Ag
     pending?.let { version ->
         GlassPrompt(onDismissRequest = { pending = null },
             title = { Text("安装 ${backend.label} $version？") },
-            text = { Text("此版本未经 DeskOne 验证，部分功能可能不可用。可在版本菜单中切回推荐版。") },
+            text = { Text("此版本未经 Mio 验证，部分功能可能不可用。可在版本菜单中切回推荐版。") },
             dismissButton = { close -> androidx.compose.material3.TextButton(close) { Text("取消") } },
             confirmButton = { close -> androidx.compose.material3.TextButton({
                 close()

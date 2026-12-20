@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">DeskOne</string>
+    <string name="app_name">Mio</string>
 
     <string name="install_alert_channel">运行环境</string>
     <string name="install_failed_text">点按查看</string>

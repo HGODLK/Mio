@@ -65,7 +65,7 @@ internal fun PersonalizationSettingsSection(graph: AppGraph, scrollState: Scroll
                 description = "Claude Code 和 Codex 使用原生指令，Antigravity 使用全局规则。主机空闲时自动重启，新会话生效。",
                 enabled = draft.nativeEnabled,
                 text = draft.nativeText,
-                placeholder = "例如：你是 DeskOne 的编程助手，修改代码前先了解现有实现。",
+                placeholder = "例如：你是 Mio 的编程助手，修改代码前先了解现有实现。",
                 onEnabledChange = { enabled -> update(draft.copy(nativeEnabled = enabled)) },
                 onTextChange = { value -> update(draft.copy(nativeText = value)) },
                 footer = { RuntimeRestartNotice(graph, Modifier.padding(top = 10.dp)) },

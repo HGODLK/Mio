@@ -22,7 +22,7 @@ internal fun AboutSettingsSection(
     val palette = LocalDeskPalette.current
     val uriHandler = LocalUriHandler.current
     SettingsPage(scrollState) {
-        SettingsGroupTitle("DeskOne", Modifier.searchTarget("about"))
+        SettingsGroupTitle("Mio", Modifier.searchTarget("about"))
         SettingsCard {
             SettingsRow(
                 title = "版本",
@@ -44,7 +44,7 @@ internal fun AboutSettingsSection(
         SettingsGroupTitle("开源与许可")
         SettingsCard {
             SettingsCardBody {
-                SettingsDescription("DeskOne 基于 ccch1mneyyy/dsh-go 二次开发，不是官方应用，也不使用它的 Logo、吉祥物和美术资产。")
+                SettingsDescription("Mio 基于 ccch1mneyyy/dsh-go 二次开发，借鉴了其设计思路与技术实现，遵循 AGPL-3.0。")
             }
             SettingsRow(
                 title = "上游仓库",

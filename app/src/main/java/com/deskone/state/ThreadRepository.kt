@@ -39,6 +39,15 @@ class ThreadRepository(
     private val _selectedProjectId = MutableStateFlow(initialProjectId)
     val selectedProjectId: StateFlow<String> = _selectedProjectId.asStateFlow()
 
+    private fun activateWorkspace(id: String) {
+        val previous = _selectedProjectId.value
+        if (previous == id) return
+        val presentation = WorkspacePresentation.get(prefs)
+        if (previous.isNotBlank()) presentation.setCollapsed(previous, true)
+        presentation.setCollapsed(id, false)
+        _selectedProjectId.value = id
+    }
+
     private val _selectedThreadId = MutableStateFlow("")
     val selectedThreadId: StateFlow<String> = _selectedThreadId.asStateFlow()
 
@@ -85,7 +94,7 @@ class ThreadRepository(
 
     fun selectProject(projectId: String) {
         val project = project(projectId) ?: return
-        _selectedProjectId.value = project.id
+        activateWorkspace(project.id)
         prefs.selectedProjectId = project.id
         val candidate = _threads.value.workspaceThread(project.id, prefs.lastThread(project.id)) ?: createThread(project.id)
         selectThreadInternal(candidate.id)
@@ -219,7 +228,7 @@ class ThreadRepository(
         val target = thread(threadId) ?: return
         if (target.projectId != _selectedProjectId.value) {
             project(target.projectId)?.let {
-                _selectedProjectId.value = it.id
+                activateWorkspace(it.id)
                 prefs.selectedProjectId = it.id
                 onProjectChanged(it)
             }

@@ -112,7 +112,7 @@ private fun restore(context:android.content.Context,g:AppGraph,j:JSONObject,grou
     }
     Text("ZIP 不加密。凭据留在本机加密库，文字中手动输入的敏感信息仍需自行检查。")
     Strip {
-        Action("导出 ZIP",groups.isNotEmpty()){save.launch(if(single)"DeskOne-chat.zip" else "DeskOne.zip")}
+        Action("导出 ZIP",groups.isNotEmpty()){save.launch(if(single)"Mio-chat.zip" else "Mio.zip")}
         if(!single)Action("选择备份恢复",groups.isNotEmpty()){open.launch(arrayOf("application/zip","application/octet-stream"))}
     }
     Text(result)

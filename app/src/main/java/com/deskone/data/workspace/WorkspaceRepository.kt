@@ -49,7 +49,7 @@ class WorkspaceRepository(private val context: Context) {
             }
         }.getOrDefault(emptyList())
         val enabled = directAllowed(context)
-        val resolved = saved.map { it.directIfAccessible(enabled) }
+        val resolved = saved.map { it.directIfAccessible(enabled, context) }
         // 迁移后记住直连状态。设备离线时不允许回到旧副本继续双向同步。
         if (resolved != saved) persist(resolved)
         return listOf(defaultProject()) + resolved
@@ -90,7 +90,7 @@ class WorkspaceRepository(private val context: Context) {
             storageKind = WorkspaceStorageKind.SAF_WORKING_COPY, sourceTreeUri = treeUri.toString(),
             locationLabel = kind,
         )
-        val resolved = project.directIfAccessible(directAllowed(context))
+        val resolved = project.directIfAccessible(directAllowed(context), context)
         if (resolved.storageKind != WorkspaceStorageKind.DEVICE_DIRECT) root(resolved).mkdirs()
         persist(projects + resolved)
         return resolved
@@ -118,7 +118,7 @@ class WorkspaceRepository(private val context: Context) {
             sourceTreeUri = DeviceWorkspaceSource.encode(source.path),
             locationLabel = "设备文件夹 ${DevicePathPolicy.normalize(source.path)}",
         )
-        val resolved = project.directIfAccessible(directAllowed(context))
+        val resolved = project.directIfAccessible(directAllowed(context), context)
         if (resolved.storageKind != WorkspaceStorageKind.DEVICE_DIRECT) {
             check(root(resolved).mkdirs() || root(resolved).isDirectory) { "无法创建工作副本目录，请检查运行环境" }
         }
@@ -161,7 +161,7 @@ class WorkspaceRepository(private val context: Context) {
     @Synchronized
     fun enableDirectAccess(): List<Project> {
         if (!directAllowed(context)) return projects
-        val next = projects.map { it.directIfAccessible(true) }
+        val next = projects.map { it.directIfAccessible(true, context) }
         if (next != projects) persist(next)
         return projects
     }

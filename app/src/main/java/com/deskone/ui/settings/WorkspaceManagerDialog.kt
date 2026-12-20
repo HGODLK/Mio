@@ -221,24 +221,7 @@ private fun WorkspaceManagerCard(
                     SettingsChoice("重命名", false, onStartRename, Modifier.weight(1f))
                 }
                 if (project.storageKind != WorkspaceStorageKind.DEFAULT) {
-                    SettingsChoice(
-                        "移除记录",
-                        false,
-                        {
-                            graph.workspaceManager.remove(project.id)
-                            graph.shell.showToast("已移除工作区记录，原文件保留")
-                        },
-                        enabled = removable,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    if (!removable) {
-                        Text(
-                            "归档或移走全部对话后可移除记录",
-                            color = palette.textMuted,
-                            fontSize = DeskType.micro,
-                            lineHeight = 16.sp,
-                        )
-                    }
+                    WorkspaceDeleteAction(graph, project, removable)
                 }
                 if (renameActive) {
                     SettingsField(

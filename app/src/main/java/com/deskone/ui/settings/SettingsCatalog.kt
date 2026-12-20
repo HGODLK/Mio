@@ -149,7 +149,7 @@ internal object SettingsCatalog {
             id = "runtime-memory",
             section = SettingsSection.RUNTIME,
             title = "设备内存",
-            description = "查看设备已用内存与 DeskOne 占用",
+            description = "查看设备已用内存与 Mio 占用",
             keywords = listOf("运行环境", "内存", "memory", "ram"),
         ),
         SettingsSearchEntry(
@@ -163,7 +163,7 @@ internal object SettingsCatalog {
         SettingsSearchEntry(
             id = "about",
             section = SettingsSection.ABOUT,
-            title = "关于 DeskOne",
+            title = "关于 Mio",
             description = "版本信息、开源许可与上游仓库",
             keywords = listOf("关于", "版本", "许可", "license", "agpl", "github", "repo", "upstream"),
         ),

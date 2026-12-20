@@ -132,7 +132,7 @@ data class Project(
 )
 
 enum class WorkspaceStorageKind(val label: String) {
-    DEFAULT("DeskOne 工作区"),
+    DEFAULT("Mio 工作区"),
     LOCAL("本地工作区"),
     DEVICE_DIRECT("设备目录 · 直连"),
     SAF_WORKING_COPY("外部目录 · 工作副本"),

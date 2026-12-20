@@ -1,6 +1,5 @@
 package com.deskone.ui.sidebar
 
-import androidx.compose.animation.animateContentSize
 import com.deskone.motion.retainedSwitch
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -95,8 +94,8 @@ internal fun SidebarHomePage(
 
     val live = remember(threads) { sidebarLiveThreads(threads) }
     val manualOrder by workspaceMemory.manualOrder.collectAsState()
-    val orderedProjects = remember(projects, pinnedWorkspaces, recentWorkspaceIds, manualOrder) {
-        orderSidebarWorkspaces(projects, pinnedWorkspaces, manualOrder + recentWorkspaceIds)
+    val orderedProjects = remember(projects, pinnedWorkspaces, manualOrder) {
+        orderSidebarWorkspaces(projects, pinnedWorkspaces, manualOrder)
     }
     val recentProjects = remember(projects, recentWorkspaceIds) {
         recentWorkspaceProjects(projects, recentWorkspaceIds)
@@ -182,13 +181,12 @@ internal fun SidebarHomePage(
                 .verticalScroll(scroll),
         ) {
           SidebarSelectionSurface(
-              selectedKey = selectedThreadId,
               flashKey = flashKey?.takeUnless { it == selectedThreadId },
               scroll = uiState.scrollMemory.stateFor(SidebarPage.Home),
               flashNonce = flashNonce,
               modifier = Modifier.fillMaxWidth(),
           ) {
-           Column(Modifier.fillMaxWidth().animateContentSize(deskTween(240)).padding(horizontal = 8.dp, vertical = 4.dp)) {
+           Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
             val pinned = order.arrange(live.filter { it.id in pinnedIds })
             if (pinned.isNotEmpty()) {
                 SidebarSectionHeading("置顶")

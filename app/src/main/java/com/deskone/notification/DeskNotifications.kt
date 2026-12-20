@@ -106,7 +106,7 @@ object DeskNotifications {
     private fun publicVersion(context: Context, channelId: String, open: PendingIntent): Notification =
         Notification.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_deskone)
-            .setContentTitle("DeskOne")
+            .setContentTitle("Mio")
             .setContentText("后台任务有更新，解锁查看")
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setContentIntent(open)

@@ -59,7 +59,7 @@ fun GitTreePopover(graph: AppGraph, onDismiss: () -> Unit) {
     val palette = LocalDeskPalette.current
     val workspace by graph.workspace.state.collectAsState()
     val git = workspace.git
-    var message by remember { mutableStateOf("DeskOne 工作区更新") }
+    var message by remember { mutableStateOf("Mio 工作区更新") }
 
     LaunchedEffect(Unit) { graph.workspace.refresh() }
 

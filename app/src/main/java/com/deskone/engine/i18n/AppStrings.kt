@@ -6,7 +6,7 @@ import android.content.Context
 import androidx.annotation.StringRes
 
 object AppStrings {
-    const val APP_NAME = "DeskOne"
+    const val APP_NAME = "Mio"
 
     fun context(ctx: Context): Context = ctx.applicationContext ?: ctx
 

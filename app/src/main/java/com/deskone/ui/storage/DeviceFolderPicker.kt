@@ -180,7 +180,7 @@ private fun InlineDeviceAccessCard(
             }
             DeviceGrantRoute.ALL_FILES_ACCESS_SETTINGS -> {
                 if (!graph.workspaceManager.openDeviceAccessSettings()) {
-                    actionError = "无法打开系统授权页面，请在系统设置中为 DeskOne 开启“所有文件访问权限”，或改用“通过系统选择文件夹”。"
+                    actionError = "无法打开系统授权页面，请在系统设置中为 Mio 开启“所有文件访问权限”，或改用“通过系统选择文件夹”。"
                 }
             }
             DeviceGrantRoute.NONE -> Unit
@@ -193,7 +193,7 @@ private fun InlineDeviceAccessCard(
     ) {
         Text("访问设备文件", color = palette.textPrimary, fontSize = DeskType.title, fontWeight = FontWeight.SemiBold)
         Text(
-            "允许 DeskOne 浏览设备共享存储中的文件，并将选择的文件夹作为工作区使用。",
+            "允许 Mio 浏览设备共享存储中的文件，并将选择的文件夹作为工作区使用。",
             color = palette.textSecondary,
             fontSize = DeskType.caption,
             lineHeight = 18.sp,

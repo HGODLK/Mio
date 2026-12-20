@@ -1,8 +1,8 @@
-# DeskOne（Android）
+# Mio（Android）
 
-DeskOne 是 [ccch1mneyyy/dsh-go](https://github.com/ccch1mneyyy/dsh-go) 的二次开发版（AGPL-3.0），一个 Kotlin + Jetpack Compose 的平板/手机 Agent 工作台。当前 `deepseek/agent-host` 分支起于 PR #2（Codex 风格界面），把旧 DSH 引擎运行时换成上游的**独立 Agent 主机** `runtime/agent-host`：安装包里没有 DSH、旧桥插件、pnpm 或补丁文件；四个 Agent 都按需下载，Claude Code、Codex、agy 手动登录，DSH 走服务商/API Key。
+Mio 是面向手机和平板的 Kotlin + Jetpack Compose Agent 工作台，基于 [ccch1mneyyy/dsh-go](https://github.com/ccch1mneyyy/dsh-go) 二次开发，借鉴了其设计思路与技术实现，遵循 AGPL-3.0。Mio 为独立项目，上游固定提交为 `5f65097`。
 
-> 基于 dsh-go 二次开发，遵循 AGPL-3.0。不是上游官方应用，未使用其名称、Logo 或吉祥物美术资产。上游固定提交 `5f65097`。
+应用使用独立的 Agent 主机 `runtime/agent-host`。四种 Agent 均按需下载，Claude Code、Codex 和 agy 可手动登录，DSH 使用服务商 API Key。
 
 ## 构建
 
@@ -27,7 +27,7 @@ DeskOne 是 [ccch1mneyyy/dsh-go](https://github.com/ccch1mneyyy/dsh-go) 的二�
 | `app/src/main/java/com/deskone/state/` | 轻量控制器：`AgentChatController`（唯一会话入口）、`ProviderController`（服务商与密钥暂存）、`ToolchainController`、设置与线程 |
 | `app/src/main/java/com/deskone/ui/` | Compose 界面；`DeskGlass` 毛玻璃及最多两层模糊预算；聊天/设置/侧栏/工作台 |
 | `app/src/main/java/com/deskone/data/` | 图片压缩与 EXIF、工作区 Git/文件、终端、浏览器 |
-| `runtime/` | DeskOne 自有构建脚本、锁文件、独立 agent-host（含 AGPL 原许可） |
+| `runtime/` | Mio 自有构建脚本、锁文件、独立 agent-host（含 AGPL 原许可） |
 
 - **模型与 Agent**：设置 → 模型与 Agent 四个 Agent 各一行；展示安装版本、登录状态和 `install-progress`。Codex 设备码、Claude Code / agy 粘贴码登录，网页走系统 `ACTION_VIEW`；agy 不接服务商。主机不支持卸载这些 Agent 或登出它们，因此不伪装成功，登出仅不可用显示。DSH 以 `dsh --profile acp` 运行，账号入口由服务商/API Key 替代。
 - **服务商**：支持 Anthropic、OpenAI Chat、OpenAI Responses、Gemini；DeepSeek/OpenAI/Anthropic/Gemini 模板可改。模型可配 ID、显示名、上下文/最大输出、文本/图片、推理档位及 API 参数值；绑定 Claude Code / Codex / DSH（agy 排除）。保存走 `channel-save`，并扩展主机支持 `clearKey` 与 `acp:dsh` 绑定。运行时未起时密钥经 AndroidKeyStore 加密暂存，主机就绪后自动推送并删除暂存。

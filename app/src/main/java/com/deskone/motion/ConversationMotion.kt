@@ -23,7 +23,8 @@ internal fun Modifier.conversationMotion(
     val direction = remember(target) {
         val old = previous.value
         when {
-            old.thread != threadId || old.project != projectId -> 0
+            old.project != projectId -> 2
+            old.thread != threadId -> 0
             old.child == null && agentId != null -> 1
             old.child != null && agentId == null -> -1
             else -> 0
@@ -77,8 +78,9 @@ internal fun Modifier.retainedSwitch(target: Any?, ready: Boolean = true, direct
         frame.recorded = true
         val p = progress.value
         if (!opaque) current.alpha = p
-        val travel = direction.coerceIn(-1, 1) * minOf(22.dp.toPx(), size.width * 0.06f)
-        translate(left = travel * (1f - p)) { drawLayer(current) }
+        val rise = if (direction == 2) 12.dp.toPx() else 0f
+        val travel = (if (direction == 2) 0 else direction.coerceIn(-1, 1)) * minOf(22.dp.toPx(), size.width * 0.06f)
+        translate(left = travel * (1f - p), top = rise * (1f - p)) { drawLayer(current) }
         if (p == 1f && frame.retained) {
             old.record { }
             frame.retained = false
@@ -86,7 +88,7 @@ internal fun Modifier.retainedSwitch(target: Any?, ready: Boolean = true, direct
         if (p < 1f) {
             frame.retained = true
             old.alpha = 1f - p
-            translate(left = -travel * p) { drawLayer(old) }
+            translate(left = -travel * p, top = -rise * p) { drawLayer(old) }
         }
     }
 }

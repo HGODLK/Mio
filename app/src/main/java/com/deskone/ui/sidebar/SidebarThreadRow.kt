@@ -86,7 +86,6 @@ internal fun SidebarThreadRow(
     onDragEnd: (() -> Unit)? = null,
 ) {
     val palette = LocalDeskPalette.current
-    val selectionHost = LocalSidebarSelection.current
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     var bounds by remember { mutableStateOf(Rect.Zero) }
@@ -135,8 +134,7 @@ internal fun SidebarThreadRow(
             .background(
                 when {
                     // 有共享选中外壳时背景由外壳连续移动，行内只保留悬停反馈。
-                    selected && selectionHost == null -> palette.accent.copy(alpha = 0.12f)
-                    selected -> Color.Transparent
+                    selected -> palette.accent.copy(alpha = 0.12f)
                     hovered -> palette.hover
                     else -> Color.Transparent
                 },
@@ -294,7 +292,7 @@ internal fun SidebarThreadSlot(
     onDragEnd: (() -> Unit)? = null,
 ) {
     // 新建/迁移进入列表时一次淡入上移；改名时原位交叉淡入并平滑改高，不重播入场。
-    Box(Modifier.fillMaxWidth().sidebarEnterOnce(thread.id)) {
+    Box(Modifier.fillMaxWidth()) {
         AnimatedContent(
             targetState = renaming,
             transitionSpec = {

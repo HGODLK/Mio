@@ -10,9 +10,9 @@ object SampleWorkspaceFactory {
     fun populateDemo(root: File) {
         root.mkdirs()
         write(root, "README.md", """
-            # DeskOne 示例工作区
+            # Mio 示例工作区
 
-            这是应用私有目录中的真实工作区。代码、Markdown、CSV、XLSX 与 DOCX 均由 DeskOne 本地读写。
+            这是应用私有目录中的真实工作区。代码、Markdown、CSV、XLSX 与 DOCX 均由 Mio 本地读写。
 
             ## 验证建议
 
@@ -45,10 +45,10 @@ object SampleWorkspaceFactory {
         """.trimIndent())
         write(root, "Q4营收.csv", """
             季度,产品线,营收(万元),同比增长
-            Q1,DeskOne 订阅,128,18%
-            Q2,DeskOne 订阅,164,24%
-            Q3,DeskOne 订阅,201,31%
-            Q4,DeskOne 订阅,248,42%
+            Q1,Mio 订阅,128,18%
+            Q2,Mio 订阅,164,24%
+            Q3,Mio 订阅,201,31%
+            Q4,Mio 订阅,248,42%
         """.trimIndent() + "\n")
         writeBytes(root, "Q4架构汇报.docx", buildDocx())
         writeBytes(root, "Q4预算.xlsx", buildXlsx())
@@ -124,7 +124,7 @@ object SampleWorkspaceFactory {
             <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
             <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
               <w:body>
-                <w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr><w:r><w:t>DeskOne Q4 架构汇报</w:t></w:r></w:p>
+                <w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr><w:r><w:t>Mio Q4 架构汇报</w:t></w:r></w:p>
                 <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>建设目标</w:t></w:r></w:p>
                 <w:p><w:r><w:t>以单一 System WebView 为渲染核，在平板桌面工作台内整合对话、代码、浏览器与 Office 预览。</w:t></w:r></w:p>
                 <w:tbl>

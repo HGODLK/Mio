@@ -574,7 +574,7 @@ class GuestPty(private val context: Context, private val scope: CoroutineScope) 
         if (text.isEmpty()) return
         runCatching {
             val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return@runCatching
-            clipboard.setPrimaryClip(ClipData.newPlainText("DeskOne 终端", text))
+            clipboard.setPrimaryClip(ClipData.newPlainText("Mio 终端", text))
         }
     }
 

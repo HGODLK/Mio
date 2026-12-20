@@ -99,6 +99,29 @@ class WorkspaceManagerController(
         threads.setProjects(repository.renameWorkspace(projectId, name))
     }
 
+    /** 先断开旧目录的运行实例，保留历史标识，后续恢复时使用默认工作区目录。 */
+    fun deleteWorkspace(id: String, keepThreads: Boolean, agent: AgentChatController) {
+        val target = threads.project(id) ?: return
+        val home = threads.projects.value.firstOrNull { it.storageKind == com.deskone.core.model.WorkspaceStorageKind.DEFAULT }?.id ?: return
+        if (id == home || threads.project(home) == null ||
+            target.storageKind == com.deskone.core.model.WorkspaceStorageKind.DEFAULT) return
+        if (threads.currentProject().id == id) threads.selectProject(home)
+        val members = threads.threads.value.filter { it.projectId == id }
+        if (keepThreads) {
+            members.forEach { member ->
+                agent.detachForWorkspaceMove(member.id)
+                threads.updateThread(member.id) {
+                    it.copy(projectId = home, prepared = false,
+                        remoteSessionId = if (it.prepared) null else it.remoteSessionId)
+                }
+            }
+            threads.flushPersist()
+        } else {
+            members.forEach { agent.deleteThread(it.id) }
+        }
+        remove(id)
+    }
+
     /** 移除记录不删除用户原目录；工作副本暂留，避免误删尚未同步内容。 */
     fun remove(projectId: String) {
         if (threads.threads.value.any { it.projectId == projectId && !it.archived }) return
