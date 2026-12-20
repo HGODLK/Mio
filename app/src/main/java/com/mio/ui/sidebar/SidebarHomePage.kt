@@ -59,7 +59,6 @@ import com.mio.state.visibleThreadCount
 import com.mio.theme.DeskType
 import com.mio.theme.LocalDeskPalette
 import com.mio.ui.components.DeskIconButton
-import com.mio.ui.settings.rememberWorkspaceSystemFolderPicker
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -266,7 +265,7 @@ internal fun SidebarHomePage(
                 Spacer(Modifier.height(6.dp))
             }
 
-            SidebarSectionHeading("工作区")
+            SidebarWorkspaceHeading(graph)
             orderedProjects.forEach { project ->
                 key(project.id) {
                     val isCurrent = project.id == selectedProjectId
