@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
@@ -15,15 +14,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.dp
 import com.deskone.AppGraph
 import com.deskone.motion.deskTween
 import com.deskone.core.model.ChatThread
 import com.deskone.core.model.ThreadSearch
-import com.deskone.ui.settings.WorkspaceBindingPanel
-import com.deskone.ui.settings.WorkspaceManagerPanel
-import com.deskone.ui.settings.rememberWorkspaceSystemFolderPicker
 import com.deskone.ui.storage.DeviceWorkspaceFlow
 
 /** 搜索内部页：标题/消息全文搜索、返回、独立滚动记忆，不再使用弹窗。 */
@@ -119,79 +114,7 @@ internal fun SidebarSearchPage(
                 renamingThreadId = target.id
                 threadRenameValue = target.title
             },
-            bind = { uiState.open(SidebarPage.bind(it.id)) },
             pinned = { Unit },
-        )
-    }
-}
-
-/** 工作区管理内部页：管理含同步、冲突处理与移除记录，新建未命名可跳过改名。 */
-@Composable
-internal fun SidebarWorkspacesPage(
-    graph: AppGraph,
-    uiState: SidebarUiState,
-    onCollapse: (() -> Unit)?,
-    modifier: Modifier = Modifier,
-) {
-    val pickSystemFolder = rememberWorkspaceSystemFolderPicker(graph)
-    Column(modifier.fillMaxSize()) {
-        SidebarPageHeader("工作区管理", onBack = { uiState.back() }, onCollapse = onCollapse)
-        WorkspaceManagerPanel(
-            graph = graph,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            onOpenDevicePicker = { uiState.open(SidebarPage.DevicePicker) },
-            onSystemPick = pickSystemFolder,
-        )
-    }
-}
-
-/** 设备目录内部页：授权说明与目录选择都嵌入侧栏，选定后按目录名自动命名并返回管理页。 */
-@Composable
-internal fun SidebarDevicePickerPage(
-    graph: AppGraph,
-    uiState: SidebarUiState,
-    onCollapse: (() -> Unit)?,
-    modifier: Modifier = Modifier,
-) {
-    val pickSystemFolder = rememberWorkspaceSystemFolderPicker(graph) { uiState.back() }
-    Column(modifier.fillMaxSize()) {
-        SidebarPageHeader("打开设备文件夹", onBack = { uiState.back() }, onCollapse = onCollapse)
-        DeviceWorkspaceFlow(
-            graph = graph,
-            onClose = { uiState.back() },
-            onBound = { project ->
-                uiState.back()
-                graph.shell.showToast("已切换到工作区「${project.name}」")
-            },
-            embedded = true,
-            onSystemPick = pickSystemFolder,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-        )
-    }
-}
-
-/** 绑定工作区内部页：同一工作区/原生分叉规则，不再从侧栏弹窗。 */
-@Composable
-internal fun SidebarBindPage(
-    graph: AppGraph,
-    uiState: SidebarUiState,
-    threadId: String,
-    onCollapse: (() -> Unit)?,
-    onNavigate: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(modifier.fillMaxSize()) {
-        SidebarPageHeader("绑定工作区", onBack = { uiState.back() }, onCollapse = onCollapse)
-        WorkspaceBindingPanel(
-            graph = graph,
-            threadId = threadId,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            scrollState = uiState.scrollMemory.stateFor(uiState.page),
-            onDone = {
-                uiState.goHome()
-                graph.shell.focusComposer()
-                onNavigate()
-            },
         )
     }
 }

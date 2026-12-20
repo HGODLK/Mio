@@ -33,9 +33,21 @@ private val families = buildMap {
     group("js", "js mjs cjs")
     group("react", "jsx tsx")
     group("git", "gitignore gitattributes gitmodules")
-    group("sh", "sh zsh bash bat cmd ps1")
-    group("config", "yaml yml toml properties ini conf")
-    group("code", "html htm xml")
+    group("sh", "sh zsh bash bat cmd")
+    group("asm", "asm s nasm")
+    group("clj", "clj cljs cljc edn")
+    group("ex", "ex exs")
+    group("erl", "erl hrl")
+    group("hs", "hs lhs")
+    group("m", "m mm")
+    group("pl", "pl pm")
+    group("makefile", "makefile gnumakefile mk")
+    group("txt", "txt text log")
+    group("scss", "scss sass")
+    group("html", "html htm")
+    group("yaml", "yml yaml")
+    group("config", "properties ini conf")
+    group("code", "xml")
     group("gradle", "gradle gradlew")
 }
 
@@ -63,7 +75,7 @@ internal fun FileSymbol(path: String, size: Dp = 16.dp, directory: Boolean = fal
 }
 
 /** 在 24 单位的矢量坐标系中绘制，按显示密度生成图标。 */
-private class SymbolPainter(val c: Canvas, val dark: Boolean) {
+internal class SymbolPainter(val c: Canvas, val dark: Boolean) {
     val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD }
     init { c.scale(c.width / 24f, c.height / 24f) }
     fun ink(rgb: Int) {
@@ -100,6 +112,7 @@ private class SymbolPainter(val c: Canvas, val dark: Boolean) {
         }
     }
     fun draw(k: String) {
+        if (drawLanguage(k)) return
         when (k) {
             "word" -> {
                 p.shader = LinearGradient(5f,1f,21f,22f, intArrayOf(0xff56d6fb.toInt(),
@@ -147,15 +160,12 @@ private class SymbolPainter(val c: Canvas, val dark: Boolean) {
             "c" -> label("C",0x607fa6,23)
             "cpp" -> label("C++",0x4a7189,12)
             "cs" -> label("C#",0x786692,15)
-            "rs" -> label("R",0x545961,20)
             "json" -> label("{}",0xb98c42,19)
             "sh" -> label(">_",0x578775,15)
             "code" -> label("<>",0xbf7152,15)
             "apk" -> label("APK",0x528a69,10)
             "config" -> label("⚙",0x687788,19)
-            "sql","php","rb","swift","dart","gradle","groovy","dockerfile","css","scss","lua" ->
-                label(when(k) { "dockerfile" -> "D"; "gradle" -> "G"; "swift" -> "S"; "scss" -> "Sc"; "dart" -> "D"; "groovy" -> "Gr"; else -> k.uppercase() },
-                    when(k) { "rb","swift" -> 0xbb6154; "gradle","groovy" -> 0x41827c; "php","scss" -> 0x886994; else -> 0x507ea0 }, if (k.length == 3) 10 else 14)
+            "gradle" -> label("G",0x41827c,17)
             else -> if (k.startsWith("folder")) {
                 path(0xd4a554,"M1,5 Q1,3 3,3 H9 L12,6 H21 Q23,6 23,8 V19 H1 Z")
                 rect(0xf2d483,1,8,22,13,2f)

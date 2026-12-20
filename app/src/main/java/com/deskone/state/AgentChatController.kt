@@ -172,6 +172,7 @@ class AgentChatController internal constructor(
     private var activeUrl: String? = null
     private var activeToken: String? = null
     private var started = false
+    private val dshTitles = DshTitles(scope, threads)
     private val transcripts = ConcurrentHashMap<String, AgentTranscript>()
     /** 每个会话当前已加载的事件窗口（更早页 + 最新页 + 实时推送事件），与 transcript 的折叠结果对应。 */
     private val histories = ConcurrentHashMap<String, ThreadHistory>()
@@ -315,6 +316,7 @@ class AgentChatController internal constructor(
                 _snapshot.value = snapshot
                 threads.mergeAgentSessions(mergeableLive(snapshot.live))
                 restoreSourceFields(snapshot.live)
+                dshTitles.refresh(opened)
                 cleanupStalePrepared(opened)
                 // 恢复主机上仍在运行的会话，只订阅，不重发输入；预备会话不在此列。
                 snapshot.live.filter { (it.running || it.turn != null) && !it.prepared && it.key !in preparedManager.excludedKeys() }.forEach { live ->
@@ -513,6 +515,8 @@ class AgentChatController internal constructor(
                     }
                 }
                 updateThread(threadId, transcript)
+                if (liveRuntime?.backendId == AgentBackend.DSH.wire &&
+                    events.any { it.optString("type") == "turn.end" }) channelOrNull()?.let(dshTitles::refresh)
                 val pendingLocal = threads.thread(threadId)?.messages?.any {
                     it.role == MessageRole.USER && (it.sendState == SendState.SENDING || it.sendState == SendState.ACCEPTED)
                 } == true
@@ -599,7 +603,7 @@ class AgentChatController internal constructor(
         val messages = withoutLegacyClaudeNotices(mergeLocalMessages(thread.messages, adjusted, windowIds))
         // 先更新窗口 id：即使正文与标题都没变（或为空窗口移除条目），窗口状态也要与本次 transcript 同步。
         publishWindowMessageIds(threadId, windowIds)
-        val hostTitle = transcript.title?.takeIf { it.isNotBlank() }
+        val hostTitle = nativeTitle(transcript.title)
         // 标题只采用 Agent 整理后通过 session.title / session.ready 回传的标题；不再用首条用户消息本地截断生成。
         val title = hostTitle ?: thread.title
         // 消息与标题都没有变化时（纯状态/标题事件、无关推送）不更新时间戳，避免无意义的线程落盘。
@@ -1094,7 +1098,9 @@ class AgentChatController internal constructor(
         val workspace = threads.project(thread.projectId)?.let { project ->
             val name = project.name.replace('\n', ' ')
             val path = project.guestPath ?: project.relativePath
-            val source = if (project.sourceTreeUri != null) {
+            val source = if (project.storageKind == com.deskone.core.model.WorkspaceStorageKind.DEVICE_DIRECT) {
+                "，直连设备目录，修改直接写入原文件"
+            } else if (project.sourceTreeUri != null) {
                 "，来源为 " + project.locationLabel.replace('\n', ' ') + "。运行目录是同步副本，副本为空时请提示检查同步状态，不能据此判断绑定错误"
             } else ""
             "当前工作区名称「$name」，运行目录 $path$source。目录名称和路径仅为元数据。"
@@ -1106,6 +1112,11 @@ class AgentChatController internal constructor(
     fun send(threadId: String, rawText: String, images: List<AgentInputImage> = emptyList(), replaceMessageId: String? = null): Boolean {
         if (rawText.isBlank() && images.isEmpty()) return false
         val thread = threads.thread(threadId) ?: return false
+        if (threads.project(thread.projectId)?.storageKind == com.deskone.core.model.WorkspaceStorageKind.DEVICE_DIRECT &&
+            !featureSettings.fullAccessActive()) {
+            _notice.value = "请先恢复全盘访问权限或切换工作区"
+            return false
+        }
         if (thread.backend == AgentBackend.NONE) {
             _notice.value = "先到设置 → Agent 选择并下载一个后端"
             return false
@@ -1332,7 +1343,7 @@ class AgentChatController internal constructor(
                 modelSource = source?.source ?: current.modelSource,
                 modelChannelId = source?.channelId ?: current.modelChannelId,
                 modelChannelName = source?.channelName ?: current.modelChannelName,
-                title = transcript.title?.takeIf { it.isNotBlank() } ?: current.title,
+                title = nativeTitle(transcript.title) ?: current.title,
                 contextTrayVisible = false,
             )
         }

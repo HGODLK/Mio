@@ -36,7 +36,7 @@ internal object SettingsLayout {
 /** 分类说明（手机首页与搜索结果共用）。 */
 internal fun settingsSectionDescription(section: SettingsSection): String = when (section) {
     SettingsSection.INTERACTION -> "回车批准权限、键盘、快捷键、Enter"
-    SettingsSection.WORKSPACES -> "管理工作区、目录、同步和工作副本"
+    SettingsSection.WORKSPACES -> "管理工作区、直连目录、同步和工作副本"
     SettingsSection.DEVICES -> "USB 设备、串口和默认波特率"
     SettingsSection.STORAGE -> "清理会话缓存、释放内存、自动清理"
     SettingsSection.GENERAL -> "常用设置"
@@ -60,7 +60,7 @@ internal const val SubagentDetail = "subagents"
 internal object SettingsCatalog {
     val entries: List<SettingsSearchEntry> = listOf(
         SettingsSearchEntry(id = "interaction", section = SettingsSection.INTERACTION, title = "回车批准权限", description = "键盘、快捷键、Enter"),
-        SettingsSearchEntry(id = "workspaces", section = SettingsSection.WORKSPACES, title = "管理工作区", description = "目录、同步和工作副本"),
+        SettingsSearchEntry(id = "workspaces", section = SettingsSection.WORKSPACES, title = "管理工作区", description = "直连目录、同步和工作副本"),
         SettingsSearchEntry(id = "devices", section = SettingsSection.DEVICES, title = "USB 设备", description = "串口和默认波特率"),
         SettingsSearchEntry(id = "storage", section = SettingsSection.STORAGE, title = "清理会话缓存", description = "释放内存、自动清理"),
         SettingsSearchEntry(id = "office-engine", section = SettingsSection.OFFICE,

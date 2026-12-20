@@ -33,7 +33,7 @@ internal class ThreadMenuState {
 @Composable
 internal fun ThreadActionsMenu(
     graph: AppGraph, actions: ThreadMenuState, pinnedIds: Set<String>,
-    rename: (ChatThread) -> Unit, bind: (ChatThread) -> Unit, pinned: (ChatThread) -> Unit,
+    rename: (ChatThread) -> Unit, pinned: (ChatThread) -> Unit,
 ) {
     val thread = actions.target ?: return
     var deleting by remember(thread.id) { mutableStateOf(false) }
@@ -46,7 +46,6 @@ internal fun ThreadActionsMenu(
                 pinned(thread)
             }
             PopupOption("重命名", null, false) { actions.dismiss(); rename(thread) }
-            PopupOption("绑定工作区", null, false) { actions.dismiss(); bind(thread) }
             PopupOption("归档", null, false) { actions.dismiss(); graph.agent.archiveThread(thread.id) }
             PopupDivider()
             PopupOption("删除会话", null, false) { actions.dismiss(); deleting = true }

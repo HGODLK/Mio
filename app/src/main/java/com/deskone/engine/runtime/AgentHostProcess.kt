@@ -49,7 +49,16 @@ class AgentHostProcess(
         // Android 10 及以下旧存储模型会把 Android/data、Android/obb 一并暴露，故全盘读取只对 Android 11+ 开放。
         val granted = PhoneStorage.supportsFullRead(Build.VERSION.SDK_INT) && PhoneStorage.isGranted(context)
         val bindPhoneStorage = PhoneStorage.shouldBind(prefs.agentFileAccessMode, granted)
-        val phoneStorageBinds = PhoneStorage.bindsFor(prefs.agentFileAccessMode, granted) { PhoneStorage.binds() }
+        val phoneStorageBinds = PhoneStorage.bindsFor(prefs.agentFileAccessMode, granted) {
+            // 已有后端会话可能仍记着旧 cwd，映射到同一真实目录，保留原副本不做覆盖。
+            PhoneStorage.binds() + com.deskone.data.workspace.WorkspaceRepository(context).projects.mapNotNull { project ->
+                val path = project.guestPath ?: return@mapNotNull null
+                if (project.storageKind != com.deskone.core.model.WorkspaceStorageKind.DEVICE_DIRECT ||
+                    !project.id.matches(Regex("[a-zA-Z0-9_-]+")) || !path.startsWith("/storage/") ||
+                    ':' in path || !java.io.File(path).isDirectory) return@mapNotNull null
+                path + ":/root/workspaces/" + project.id
+            }
+        }
         // `/root/手机存储` 快捷方式与本次挂载条件保持一致：仅全盘读取且已授权时存在，否则移除。
         PhoneStorage.syncShortcut(rootfs, bindPhoneStorage)
         val nativePrompt = prefs.promptInjection.effectiveNative

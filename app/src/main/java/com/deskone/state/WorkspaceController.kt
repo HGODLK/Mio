@@ -57,7 +57,7 @@ class WorkspaceController(
     fun currentProject(): Project? = currentProject
 
     fun setProject(project: Project) {
-        if (currentProject?.id == project.id && (loadedProjectId == project.id || _state.value.loading)) {
+        if (currentProject?.id == project.id && currentProject?.guestPath == project.guestPath && (loadedProjectId == project.id || _state.value.loading)) {
             currentProject = project
             _state.update { it.copy(projectName = project.name) }
             workbench.selectWorkspace(project.id)
@@ -141,11 +141,18 @@ class WorkspaceController(
             val snapshot = withContext(Dispatchers.IO) {
                 runCatching {
                     val file = repository.safeFile(project, path)
-                    val editable = repository.isTextPath(path) && file.isFile && file.length() <= 2_000_000L
-                    val text = if (editable) repository.readText(project, path) else ""
+                    val decoded = if (file.isFile && file.length() <= 2_000_000L) {
+                        com.deskone.data.workspace.WorkspaceScanner.decodeText(file.readBytes())
+                    } else null
+                    val editable = decoded != null
+                    val text = decoded.orEmpty()
                     val hash = if (editable) repository.sha256(file) else null
                     val git = repository.changes(project)
-                    EditorSnapshot(editable, text, hash, git.files.firstOrNull { it.path == path }?.diff, git, if (file.isFile) null else "文件不存在或无法读取")
+                    EditorSnapshot(editable, text, hash, git.files.firstOrNull { it.path == path }?.diff, git, when {
+                        !file.isFile -> "文件不存在或无法读取"
+                        file.length() > 2_000_000L -> "文件超过 2 MB，无法在轻量编辑器中打开"
+                        else -> null
+                    })
                 }.getOrElse { error ->
                     val git = runCatching { repository.changes(project) }.getOrElse { GitChangeSet() }
                     EditorSnapshot(false, "", null, null, git, "无法打开文件：${error.message ?: "读取失败"}")
@@ -301,7 +308,7 @@ class WorkspaceController(
                 var diskHash: String? = null
                 var conflict = false
                 var deleted = false
-                if (selected != null && baseline != null && repository.isTextPath(selected)) {
+                if (selected != null && baseline != null) {
                     val file = runCatching { repository.safeFile(project, selected) }.getOrNull()
                     if (file != null && file.isFile) {
                         diskHash = runCatching { repository.sha256(file) }.getOrNull()

@@ -11,9 +11,22 @@ object WorkspaceScanner {
     val TEXT_EXTENSIONS = setOf(
         "kt", "kts", "java", "xml", "json", "md", "markdown", "txt", "html", "htm", "css", "js", "ts",
         "csv", "tsv", "yml", "yaml", "gradle", "properties", "sh", "py", "c", "h", "cpp", "hpp",
-        "sql", "toml", "ini", "conf", "log",
+        "sql", "toml", "ini", "conf", "log", "asm", "s", "clj", "cljs", "cljc", "edn", "cs", "dart",
+        "erl", "hrl", "ex", "exs", "go", "groovy", "hs", "lhs", "jl", "jsx", "lua", "m", "mm", "php",
+        "pl", "pm", "ps1", "r", "rb", "rs", "scala", "scss", "sass", "swift", "tsx", "vue", "bash", "zsh",
+        "gradlew", "cc", "cxx", "hxx", "mjs", "cjs", "bat", "cmd", "pyi", "jsonl", "svg", "env", "mk",
     )
     private val SPECIAL_TEXT = setOf("readme", "license", ".gitignore", "dockerfile", "makefile")
+
+    // 扩展名只用于目录提示。打开文件时严格校验 UTF-8，避免误存为损坏的文本。
+    internal fun decodeText(bytes: ByteArray): String? {
+        if (bytes.any { it.toInt() in 0..8 || it.toInt() in 14..26 }) return null
+        return try {
+            bytes.decodeToString(throwOnInvalidSequence = true)
+        } catch (_: java.nio.charset.CharacterCodingException) {
+            null
+        }
+    }
 
     fun isTextPath(path: String): Boolean = path.substringAfterLast('.', "").lowercase() in TEXT_EXTENSIONS ||
         File(path).name.lowercase() in SPECIAL_TEXT

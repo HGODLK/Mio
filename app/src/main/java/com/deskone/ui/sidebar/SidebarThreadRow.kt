@@ -4,7 +4,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.hoverable
@@ -64,12 +63,11 @@ import com.deskone.core.model.TaskPhase
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.ui.PhaseLabel
-import com.deskone.ui.chat.PopupOption
 import com.deskone.ui.components.DeskGlassDefaults
 import com.deskone.ui.components.DeskIconButton
 import com.deskone.motion.deskTween
 
-/** 侧栏会话行：单击打开；长按/右键出菜单；悬停显示置顶与更多快捷；鼠标悬停时可拖到其他工作区。 */
+/** 侧栏会话行：单击打开；长按/右键出菜单；悬停显示置顶与更多快捷；鼠标悬停时可在当前工作区排序。 */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun SidebarThreadRow(
@@ -94,16 +92,23 @@ internal fun SidebarThreadRow(
     var bounds by remember { mutableStateOf(Rect.Zero) }
     var dragOrigin by remember { mutableStateOf(Offset.Zero) }
     var dragDelta by remember { mutableFloatStateOf(0f) }
-    var dragVisualX by remember { mutableFloatStateOf(0f) }
+    var startCenter by remember { mutableFloatStateOf(0f) }
+    val returning = remember(thread.id) { androidx.compose.animation.core.Animatable(0f) }
     var dragVisualY by remember { mutableFloatStateOf(0f) }
     val dragStartRef = rememberUpdatedState(onDragStart)
     val dragRef = rememberUpdatedState(onDrag)
     val dragEndRef = rememberUpdatedState(onDragEnd)
     val dragState = rememberDraggableState { delta ->
         dragDelta += delta
-        dragVisualX = 0f
         dragVisualY = dragDelta
         dragRef.value?.invoke(dragOrigin + Offset(0f, dragDelta))
+    }
+    androidx.compose.runtime.LaunchedEffect(dragging) {
+        if (!dragging && dragVisualY != 0f) {
+            returning.snapTo(startCenter + dragVisualY - bounds.center.y)
+            dragVisualY = 0f
+            returning.animateTo(0f, deskTween(190))
+        }
     }
     var mouseDrag by remember { mutableStateOf(false) }
     val dragEnabled = (hovered || mouseDrag) && onDragStart != null
@@ -113,12 +118,12 @@ internal fun SidebarThreadRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .onGloballyPositioned { bounds = it.boundsInWindow() }
             .zIndex(if (dragging) 1f else 0f)
-            // 拖动行整体跟手抬起，松手后由父级迁移/落位；只在图层阶段读帧。
+            // 拖动只更新图层，越界松手时回到原位。
             .graphicsLayer {
+                translationY = if (dragging || dragVisualY != 0f) dragVisualY else returning.value
                 if (dragging) {
-                    translationX = dragVisualX
-                    translationY = dragVisualY
                     scaleX = 1.015f
                     scaleY = 1.015f
                     alpha = 0.94f
@@ -126,7 +131,6 @@ internal fun SidebarThreadRow(
             }
             .padding(start = if (indent) 24.dp else 0.dp, top = 1.dp, bottom = 1.dp)
             .sidebarSelectionItem(thread.id)
-            .onGloballyPositioned { bounds = it.boundsInWindow() }
             .clip(RoundedCornerShape(DeskGlassDefaults.ThreadSelectedCornerRadius))
             .background(
                 when {
@@ -150,52 +154,11 @@ internal fun SidebarThreadRow(
                     }
                 }
             }
-            .pointerInput(thread.id, touchDrag) {
-                if (!touchDrag) return@pointerInput
-                var origin = Offset.Zero
-                var delta = Offset.Zero
-                var moving = false
-                detectDragGesturesAfterLongPress(
-                    onDragStart = {
-                        origin = bounds.topLeft + it
-                        delta = Offset.Zero
-                        dragVisualX = 0f
-                        dragVisualY = 0f
-                        moving = false
-                    },
-                    onDrag = { change, amount ->
-                        delta += amount
-                        if (!moving && delta.getDistance() > viewConfiguration.touchSlop) {
-                            moving = true
-                            dragStartRef.value?.invoke(origin)
-                        }
-                        if (moving) {
-                            change.consume()
-                            dragVisualX = delta.x
-                            dragVisualY = delta.y
-                            dragRef.value?.invoke(origin + delta)
-                        }
-                    },
-                    onDragEnd = {
-                        dragVisualX = 0f
-                        dragVisualY = 0f
-                        if (moving) dragEndRef.value?.invoke() else menu.value(bounds)
-                    },
-                    onDragCancel = {
-                        dragVisualX = 0f
-                        dragVisualY = 0f
-                        if (moving) {
-                            dragRef.value?.invoke(Offset(-1f, -1f))
-                            dragEndRef.value?.invoke()
-                        }
-                    },
-                )
-            }
             .combinedClickable(
                 interactionSource = interaction,
                 indication = null,
                 onClick = onOpen,
-                onLongClick = if (touchDrag) null else ({ menu.value(bounds) }),
+                onLongClick = { menu.value(bounds) },
             )
             .draggable(
                 state = dragState,
@@ -203,16 +166,14 @@ internal fun SidebarThreadRow(
                 enabled = dragEnabled,
                 onDragStarted = { local ->
                     mouseDrag = true
-                    dragOrigin = bounds.topLeft + local
+                    startCenter = bounds.center.y
+                    dragOrigin = Offset(bounds.center.x, bounds.top + local.y)
                     dragDelta = 0f
-                    dragVisualX = 0f
                     dragVisualY = 0f
-                    dragStartRef.value?.invoke(bounds.topLeft + local)
+                    dragStartRef.value?.invoke(dragOrigin)
                 },
                 onDragStopped = {
                     mouseDrag = false
-                    dragVisualX = 0f
-                    dragVisualY = 0f
                     dragEndRef.value?.invoke()
                 },
             )
@@ -220,6 +181,7 @@ internal fun SidebarThreadRow(
             .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        AgentMark(thread.backend)
         Column(Modifier.weight(1f)) {
             Text(
                 text = thread.title,
@@ -243,12 +205,26 @@ internal fun SidebarThreadRow(
             }
         }
         Spacer(Modifier.width(6.dp))
-        Box(Modifier.width(78.dp), contentAlignment = Alignment.CenterEnd) {
+        Box(Modifier.width(78.dp)
+            .draggable(
+                state = dragState,
+                orientation = Orientation.Vertical,
+                enabled = touchDrag,
+                onDragStarted = {
+                    startCenter = bounds.center.y
+                    dragOrigin = bounds.center
+                    dragDelta = 0f
+                    dragStartRef.value?.invoke(dragOrigin)
+                },
+                onDragStopped = {
+                    dragEndRef.value?.invoke()
+                },
+            ), contentAlignment = Alignment.CenterEnd) {
             if (hovered) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         Icons.Rounded.DragIndicator,
-                        contentDescription = "拖到其他工作区",
+                        contentDescription = "在当前工作区排序",
                         tint = palette.textMuted,
                         modifier = Modifier.size(14.dp),
                     )

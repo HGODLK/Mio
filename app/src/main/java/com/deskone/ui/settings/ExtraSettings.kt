@@ -17,10 +17,20 @@ internal fun ExtraSettings(graph: AppGraph, section: SettingsSection, scroll: Sc
     val palette = LocalDeskPalette.current
     if (section == SettingsSection.WORKSPACES) {
         var picking by remember { mutableStateOf(false) }
+        var binding by remember { mutableStateOf(false) }
+        val current by graph.threads.selectedThreadId.collectAsState()
+        if (binding && current != null) {
+            androidx.activity.compose.BackHandler { binding = false }
+            androidx.compose.foundation.layout.Column {
+                SettingsChoice("‹ 工作区", false, { binding = false })
+                WorkspaceBindingPanel(graph, current!!, Modifier.weight(1f), onDone = { binding = false })
+            }
+            return
+        }
         val system = rememberWorkspaceSystemFolderPicker(graph) { picking = false }
         if (picking) DeviceWorkspaceFlow(graph = graph, onClose = { picking = false },
             onBound = { picking = false }, embedded = false, onSystemPick = system, modifier = Modifier.fillMaxSize())
-        WorkspaceManagerPanel(graph, Modifier.fillMaxSize(), onOpenDevicePicker = { picking = true }, onSystemPick = system)
+        WorkspaceManagerPanel(graph, Modifier.fillMaxSize(), onBind = if (current == null) null else ({ binding = true }), onOpenDevicePicker = { picking = true }, onSystemPick = system)
         return
     }
     SettingsPage(scroll) {

@@ -19,7 +19,7 @@ import java.nio.file.LinkOption
 import java.security.MessageDigest
 import java.util.UUID
 
-/** 工作区文件系统入口；默认工作区直接映射 rootfs，外部 SAF 目录与设备目录都使用 rootfs 内真实工作副本。 */
+/** 工作区文件系统入口；已授权的共享目录直连，仅无法直连的目录走工作副本。 */
 class WorkspaceRepository(private val context: Context) {
     private val baseDir = File(context.filesDir, "workspaces")
     private val rootfs get() = GuestFiles.rootfs(context)
@@ -48,7 +48,11 @@ class WorkspaceRepository(private val context: Context) {
                 )
             }
         }.getOrDefault(emptyList())
-        return listOf(defaultProject()) + saved
+        val enabled = directAllowed(context)
+        val resolved = saved.map { it.directIfAccessible(enabled) }
+        // 迁移后记住直连状态。设备离线时不允许回到旧副本继续双向同步。
+        if (resolved != saved) persist(resolved)
+        return listOf(defaultProject()) + resolved
     }
 
     private fun persist(projects: List<Project>) {
@@ -86,13 +90,14 @@ class WorkspaceRepository(private val context: Context) {
             storageKind = WorkspaceStorageKind.SAF_WORKING_COPY, sourceTreeUri = treeUri.toString(),
             locationLabel = kind,
         )
-        root(project).mkdirs()
-        persist(projects + project)
-        return project
+        val resolved = project.directIfAccessible(directAllowed(context))
+        if (resolved.storageKind != WorkspaceStorageKind.DEVICE_DIRECT) root(resolved).mkdirs()
+        persist(projects + resolved)
+        return resolved
     }
 
     /**
-     * 新建设备目录工作区：源目录路径以 device:// 编码写入 sourceTreeUri，运行时仍只用 rootfs 内的真实工作副本。
+     * 新建设备目录工作区，保留原目录标识以便再次打开时复用。
      * 是否允许绑定由调用方先完成设备存储授权校验；这里再次校验目录存在、位于共享存储且不是平台受限目录。
      */
     fun addDeviceWorkspace(displayName: String, devicePath: String): Project {
@@ -113,9 +118,12 @@ class WorkspaceRepository(private val context: Context) {
             sourceTreeUri = DeviceWorkspaceSource.encode(source.path),
             locationLabel = "设备文件夹 ${DevicePathPolicy.normalize(source.path)}",
         )
-        check(root(project).mkdirs() || root(project).isDirectory) { "无法创建工作副本目录，请检查运行环境" }
-        persist(projects + project)
-        return project
+        val resolved = project.directIfAccessible(directAllowed(context))
+        if (resolved.storageKind != WorkspaceStorageKind.DEVICE_DIRECT) {
+            check(root(resolved).mkdirs() || root(resolved).isDirectory) { "无法创建工作副本目录，请检查运行环境" }
+        }
+        persist(projects + resolved)
+        return resolved
     }
 
     /** 按设备源目录查找已绑定的工作区，避免同一目录重复创建工作副本。 */
@@ -150,13 +158,29 @@ class WorkspaceRepository(private val context: Context) {
         }
     }
 
+    @Synchronized
+    fun enableDirectAccess(): List<Project> {
+        if (!directAllowed(context)) return projects
+        val next = projects.map { it.directIfAccessible(true) }
+        if (next != projects) persist(next)
+        return projects
+    }
+
     fun ensureWorkspaces(): List<Project> {
-        projects.forEach { project -> root(project).mkdirs() }
+        projects.filterNot { it.storageKind == WorkspaceStorageKind.DEVICE_DIRECT }.forEach { root(it).mkdirs() }
         return projects
     }
 
     fun root(project: Project): File {
         val guest = project.guestPath ?: project.relativePath
+        if (project.storageKind == WorkspaceStorageKind.DEVICE_DIRECT) {
+            val file = File(guest).canonicalFile
+            require(directAllowed(context) && file.path == guest && guest.startsWith("/storage/") &&
+                !DevicePathPolicy.isRestricted(guest) && file.isDirectory && file.canRead()) {
+                "设备目录不可用，请检查存储设备和全盘访问权限"
+            }
+            return file
+        }
         if (guest.startsWith("/")) return File(rootfs, guest.removePrefix("/"))
         return File(baseDir, project.relativePath)
     }
@@ -218,8 +242,7 @@ class WorkspaceRepository(private val context: Context) {
         return target
     }
 
-    fun isTextPath(path: String): Boolean = path.substringAfterLast('.', "").lowercase() in TEXT_EXTENSIONS ||
-        File(path).name.lowercase() in setOf("readme", "license", ".gitignore", "dockerfile", "makefile")
+    fun isTextPath(path: String): Boolean = WorkspaceScanner.isTextPath(path)
 
     fun sha256(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
@@ -239,10 +262,5 @@ class WorkspaceRepository(private val context: Context) {
         const val DEFAULT_ID = "root-workspace"
         const val MAX_SCAN_ENTRIES = WorkspaceScanner.MAX_SCAN_ENTRIES
         val SKIP_DIRS = setOf(".git", "node_modules", "build", ".dsh", ".gradle", ".venv", "__pycache__", ".cache", "dist", "target")
-        val TEXT_EXTENSIONS = setOf(
-            "kt", "kts", "java", "xml", "json", "md", "markdown", "txt", "html", "htm", "css", "js", "ts",
-            "csv", "tsv", "yml", "yaml", "gradle", "properties", "sh", "py", "c", "h", "cpp", "hpp",
-            "sql", "toml", "ini", "conf", "log",
-        )
     }
 }

@@ -485,6 +485,10 @@ private class CodeSyntaxTransformation(private val language: String, palette: co
             val words = when (language) {
                 "kotlin" -> setOf("fun", "val", "var", "if", "else", "when", "for", "while", "return", "class", "data", "object", "package", "import", "private", "internal", "suspend", "true", "false", "null")
                 "json" -> setOf("true", "false", "null")
+                "clojure" -> setOf("ns", "def", "defn", "let", "fn", "if", "do", "when", "loop", "recur", "true", "false", "nil")
+                "python" -> setOf("def", "from", "import", "as", "for", "while", "if", "elif", "else", "return", "class", "True", "False", "None", "in")
+                "systems" -> setOf("int", "void", "auto", "char", "double", "float", "if", "else", "for", "while", "return", "fn", "func", "let", "mut", "pub", "struct", "impl", "class", "package", "import", "include", "true", "false")
+                "functional" -> setOf("module", "import", "data", "def", "defmodule", "end", "do", "fn", "case", "of", "where", "let", "in", "if", "else", "then")
                 else -> setOf("if", "else", "for", "while", "return", "class", "function", "const", "let", "true", "false", "null")
             }
             collect(Regex("\\b(${words.joinToString("|")})\\b"), keyword)
@@ -505,6 +509,10 @@ private class CodeSyntaxTransformation(private val language: String, palette: co
 
 private fun languageFor(path: String): String = when (path.substringAfterLast('.', "").lowercase()) {
     "kt", "kts" -> "kotlin"
+    "clj", "cljs", "edn", "cljc" -> "clojure"
+    "py", "pyi" -> "python"
+    "asm", "c", "cpp", "h", "hpp", "m", "rs", "swift", "go", "cs", "java" -> "systems"
+    "hs", "erl", "ex", "exs", "jl", "scala" -> "functional"
     "json" -> "json"
     "md", "markdown" -> "markdown"
     "csv" -> "csv"

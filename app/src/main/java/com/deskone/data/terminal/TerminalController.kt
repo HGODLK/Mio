@@ -29,6 +29,7 @@ class TerminalController(
 ) {
     private val _state = MutableStateFlow(TerminalUiState())
     val state: StateFlow<TerminalUiState> = _state.asStateFlow()
+    private var selected: Project? = null
     private var root: File = File(".")
     private var rootLabel: String = "工作区"
     private var cwd: File = root
@@ -38,9 +39,14 @@ class TerminalController(
 
     fun setProject(project: Project) {
         val previous = _state.value
-        if (previous.projectId == project.id) return
+        if (previous.projectId == project.id && selected?.guestPath == project.guestPath && selected != null) return
+        selected = null
         if (previous.projectId.isNotBlank()) parked[previous.projectId] = Console(cwd, previous)
-        root = workspaceRepository.root(project).canonicalFile
+        root = runCatching { workspaceRepository.root(project).canonicalFile }.getOrElse {
+            _state.value = TerminalUiState(projectId = project.id, output = "设备目录不可用，请检查存储设备和权限")
+            return
+        }
+        selected = project
         rootLabel = project.name.ifBlank { "工作区" }
         val saved = parked.remove(project.id)
         cwd = saved?.cwd?.let { resolveInsideRoot(it.path) }?.takeIf { it.isDirectory } ?: root
@@ -52,6 +58,11 @@ class TerminalController(
     }
 
     fun run(command: String) {
+        val project = selected ?: return
+        if (runCatching { workspaceRepository.root(project).canonicalFile }.getOrNull() != root) {
+            _state.update { it.copy(output = "工作区目录不可用，请重新选择工作区") }
+            return
+        }
         val trimmed = command.trim()
         if (trimmed.isEmpty() || _state.value.running) return
         if (trimmed == "clear") {

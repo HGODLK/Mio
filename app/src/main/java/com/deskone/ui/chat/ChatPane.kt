@@ -143,64 +143,68 @@ fun ChatPane(
     }
 
     Box(modifier.fillMaxSize().background(palette.base)) {
-        // 底层真实聊天内容：录进 backdrop 图层，供悬浮顶栏与悬浮输入框实时模糊采样。
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .onGloballyPositioned { backdropBounds = it.boundsInRoot() }
-                .drawWithContent {
-                    backdrop.record { this@drawWithContent.drawContent() }
-                    drawLayer(backdrop)
+        val chatBottom = remember { { backdropBounds.bottom - composerHeightPx } }
+        androidx.compose.runtime.CompositionLocalProvider(LocalChatBottom provides chatBottom) {
+            // 底层真实聊天内容：录进 backdrop 图层，供悬浮顶栏与悬浮输入框实时模糊采样。
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onGloballyPositioned { backdropBounds = it.boundsInRoot() }
+                    .drawWithContent {
+                        backdrop.record { this@drawWithContent.drawContent() }
+                        drawLayer(backdrop)
+                    }
+                    .conversationMotion(projectId, selectedThreadId, selectedSubagent?.agentId,
+                        revision = epoch, ready = !rewinding && thread != null &&
+                            (selectedSubagent != null || thread.messages.isEmpty() || positioned) && (selectedSubagent == null || subagentState.detail?.let {
+                            it.liveMessages.isNotEmpty() || it.historyLoaded || it.historyError != null
+                        } == true),
+                    ),
+            ) {
+                if (thread == null) {
+                    Text("正在准备对话线程…", color = palette.textMuted, fontSize = DeskType.detail, modifier = Modifier.align(Alignment.Center))
+                } else if (selectedSubagent != null) {
+                    SubagentConversation(
+                        graph = graph,
+                        thread = thread,
+                        state = subagentState,
+                        topPadding = topOverlayPadding,
+                        bottomPadding = bottomOverlayPadding,
+                    )
+                } else if (thread.messages.isEmpty()) {
+                    WelcomePane(projectName = project.name)
+                } else {
+                    val context = LocalContext.current
+                    val scope = rememberCoroutineScope()
+                    ChatMessageList(
+                        onPositioned = { positioned = true },
+                        graph = graph,
+                        thread = thread,
+                        projectName = project.name,
+                        topPadding = topOverlayPadding,
+                        bottomPadding = bottomOverlayPadding,
+                        onOpenFile = { path ->
+                            if (PhoneDownload.relative(path) != null) {
+                                scope.launch { PhoneDownload.open(context, graph, path) }
+                            } else openWorkspaceFile(graph, path)
+                        },
+                        onRevealFile = { path ->
+                            graph.shell.selectTab(WorkbenchTab.CODE)
+                            graph.workspace.openFile(path)
+                        },
+                        onEditUser = { content ->
+                            val target = thread.messages.lastOrNull {
+                                it.role == MessageRole.USER && it.content == content &&
+                                    (it.sendState == SendState.FAILED || it.sendState == SendState.UNKNOWN)
+                            }
+                            if (target != null) graph.threads.removeMessage(thread.id, target.id)
+                            draft = content
+                            ChatDraftMemory.put(thread.id, content)
+                        },
+                    )
                 }
-                .conversationMotion(projectId, selectedThreadId, selectedSubagent?.agentId,
-                    revision = epoch, ready = !rewinding && thread != null &&
-                        (selectedSubagent != null || thread.messages.isEmpty() || positioned) && (selectedSubagent == null || subagentState.detail?.let {
-                        it.liveMessages.isNotEmpty() || it.historyLoaded || it.historyError != null
-                    } == true),
-                ),
-        ) {
-            if (thread == null) {
-                Text("正在准备对话线程…", color = palette.textMuted, fontSize = DeskType.detail, modifier = Modifier.align(Alignment.Center))
-            } else if (selectedSubagent != null) {
-                SubagentConversation(
-                    graph = graph,
-                    thread = thread,
-                    state = subagentState,
-                    topPadding = topOverlayPadding,
-                    bottomPadding = bottomOverlayPadding,
-                )
-            } else if (thread.messages.isEmpty()) {
-                WelcomePane(projectName = project.name)
-            } else {
-                val context = LocalContext.current
-                val scope = rememberCoroutineScope()
-                ChatMessageList(
-                    onPositioned = { positioned = true },
-                    graph = graph,
-                    thread = thread,
-                    projectName = project.name,
-                    topPadding = topOverlayPadding,
-                    bottomPadding = bottomOverlayPadding,
-                    onOpenFile = { path ->
-                        if (PhoneDownload.relative(path) != null) {
-                            scope.launch { PhoneDownload.open(context, graph, path) }
-                        } else openWorkspaceFile(graph, path)
-                    },
-                    onRevealFile = { path ->
-                        graph.shell.selectTab(WorkbenchTab.CODE)
-                        graph.workspace.openFile(path)
-                    },
-                    onEditUser = { content ->
-                        val target = thread.messages.lastOrNull {
-                            it.role == MessageRole.USER && it.content == content &&
-                                (it.sendState == SendState.FAILED || it.sendState == SendState.UNKNOWN)
-                        }
-                        if (target != null) graph.threads.removeMessage(thread.id, target.id)
-                        draft = content
-                        ChatDraftMemory.put(thread.id, content)
-                    },
-                )
             }
+
         }
 
         // 悬浮毛玻璃顶栏：向上滚动的消息从下方柔和透出。

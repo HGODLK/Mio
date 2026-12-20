@@ -16,13 +16,10 @@ import kotlinx.coroutines.flow.asStateFlow
 internal enum class SidebarPageKind(val title: String, val depth: Int) {
     HOME("工作区", 0),
     SEARCH("搜索会话", 1),
-    WORKSPACES("工作区管理", 1),
-    DEVICE_PICKER("打开设备文件夹", 2),
     TASKS("Agent 任务", 1),
-    BIND("绑定工作区", 1),
 }
 
-/** 侧栏内部页面；[arg] 用于绑定工作区等依赖稳定 ID 的页面。 */
+/** 侧栏只保留会话、搜索和任务。 */
 internal data class SidebarPage(
     val kind: SidebarPageKind,
     val arg: String? = null,
@@ -32,10 +29,7 @@ internal data class SidebarPage(
     companion object {
         val Home = SidebarPage(SidebarPageKind.HOME)
         val Search = SidebarPage(SidebarPageKind.SEARCH)
-        val Workspaces = SidebarPage(SidebarPageKind.WORKSPACES)
-        val DevicePicker = SidebarPage(SidebarPageKind.DEVICE_PICKER)
         val Tasks = SidebarPage(SidebarPageKind.TASKS)
-        fun bind(threadId: String) = SidebarPage(SidebarPageKind.BIND, threadId)
     }
 }
 
@@ -132,7 +126,6 @@ internal object SidebarNavigation {
 
     fun openSearch() = open(SidebarPage.Search)
 
-    fun openWorkspaces() = open(SidebarPage.Workspaces)
 
     fun openTasks() = open(SidebarPage.Tasks)
 

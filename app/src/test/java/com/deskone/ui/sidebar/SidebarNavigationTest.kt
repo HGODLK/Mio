@@ -22,22 +22,12 @@ class SidebarNavigationTest {
         // 同一固定页面重复打开不会堆叠；返回后栈回到主页。
         val again = sidebarPush(search, SidebarPage.Search)
         assertEquals(search, again)
-        val workspaces = sidebarPush(search, SidebarPage.Workspaces)
-        val device = sidebarPush(workspaces, SidebarPage.DevicePicker)
-        assertEquals(
-            listOf(SidebarPage.Home, SidebarPage.Search, SidebarPage.Workspaces, SidebarPage.DevicePicker),
-            device,
-        )
-        assertEquals(workspaces, sidebarPop(device))
+        val tasks = sidebarPush(search, SidebarPage.Tasks)
+        assertEquals(search, sidebarPop(tasks))
     }
 
-    @Test fun bindPageKeepsStableThreadArgumentWithoutDuplicatePush() {
-        val first = sidebarPush(listOf(SidebarPage.Home), SidebarPage.bind("t1"))
-        val again = sidebarPush(first, SidebarPage.bind("t1"))
-        assertEquals(first, again)
-        val second = sidebarPush(first, SidebarPage.bind("t2"))
-        assertEquals(2, second.size - 1)
-        assertEquals("t2", second.last().arg)
+    @Test fun managementIsOnlyInSettings() {
+        assertEquals(listOf("HOME", "SEARCH", "TASKS"), SidebarPageKind.entries.map { it.name })
     }
 
     @Test fun transitionsReuseSettingsHorizontalMotion() {
@@ -53,9 +43,9 @@ class SidebarNavigationTest {
         assertEquals(SettingsMotion.DetailDistance.value, back.exitingOffsetDp, 0f)
         assertTrue(back.horizontal)
 
-        val deeper = sidebarPageTransition(SidebarPage.Workspaces, SidebarPage.DevicePicker)!!
+        val deeper = sidebarPageTransition(SidebarPage.Search, SidebarPage.Tasks)!!
         assertTrue(deeper.enteringOffsetDp > 0f)
-        val pop = sidebarPageTransition(SidebarPage.DevicePicker, SidebarPage.Workspaces)!!
+        val pop = sidebarPageTransition(SidebarPage.Tasks, SidebarPage.Search)!!
         assertTrue(pop.enteringOffsetDp < 0f)
         assertNull(sidebarPageTransition(SidebarPage.Search, SidebarPage.Search))
     }
@@ -74,10 +64,6 @@ class SidebarNavigationTest {
         assertEquals(48, memory.snapshot()[SidebarPage.Search.key])
         assertEquals(0, memory.stateFor(SidebarPage.Tasks).value)
 
-        // 绑定页按会话 ID 区分记忆，不会串到别的会话。
-        memory.stateFor(SidebarPage.bind("t1")).dispatchRawDelta(36f)
-        assertEquals(36, memory.stateFor(SidebarPage.bind("t1")).value)
-        assertEquals(0, memory.stateFor(SidebarPage.bind("t2")).value)
     }
 
     @Test fun uiStateTracksStackAndBackFlag() {
@@ -91,21 +77,19 @@ class SidebarNavigationTest {
         assertEquals(SidebarPage.Home, state.page)
         assertFalse(state.back())
 
-        state.open(SidebarPage.Workspaces)
-        state.open(SidebarPage.DevicePicker)
+        state.open(SidebarPage.Search)
+        state.open(SidebarPage.Tasks)
         state.goHome()
         assertEquals(SidebarPage.Home, state.page)
         assertFalse(state.canGoBack)
     }
 
-    @Test fun dropTargetResolvesWorkspaceBoundsAndIgnoresEmptySpace() {
-        val bounds = mapOf(
-            "a" to Rect(0f, 0f, 100f, 100f),
-            "b" to Rect(0f, 120f, 100f, 220f),
-        )
-        assertEquals("a", findWorkspaceDropTarget(Offset(10f, 20f), bounds))
-        assertEquals("b", findWorkspaceDropTarget(Offset(99f, 200f), bounds))
-        assertNull(findWorkspaceDropTarget(Offset(10f, 110f), bounds))
-        assertNull(findWorkspaceDropTarget(Offset(300f, 300f), mapOf()))
+    @Test fun reorderRequiresSameWorkspaceAndPinGroup() {
+        val source = com.deskone.core.model.ChatThread("a", "music", "对话")
+        val target = source.copy(id = "b")
+        assertTrue(canReorder(source, target, emptySet()))
+        assertFalse(canReorder(source, target.copy(projectId = "other"), emptySet()))
+        assertFalse(canReorder(source, target, setOf("a")))
+        assertFalse(canReorder(source, source, emptySet()))
     }
 }

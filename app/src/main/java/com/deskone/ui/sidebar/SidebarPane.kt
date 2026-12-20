@@ -23,7 +23,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.EditNote
-import androidx.compose.material.icons.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
@@ -58,7 +57,6 @@ import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.ui.components.DeskGlassDefaults
 import com.deskone.ui.components.DeskGlassPriority
-import com.deskone.ui.components.DeskIconButton
 import com.deskone.ui.components.WindowGlass
 import kotlin.math.roundToInt
 
@@ -205,8 +203,6 @@ private fun SidebarContent(
                 when (page.kind) {
                     SidebarPageKind.HOME -> SidebarHomePage(graph, uiState, onCollapse, onNavigate)
                     SidebarPageKind.SEARCH -> SidebarSearchPage(graph, uiState, onCollapse, onNavigate)
-                    SidebarPageKind.WORKSPACES -> SidebarWorkspacesPage(graph, uiState, onCollapse)
-                    SidebarPageKind.DEVICE_PICKER -> SidebarDevicePickerPage(graph, uiState, onCollapse)
                     SidebarPageKind.TASKS -> SidebarTasksPage(
                         graph = graph,
                         uiState = uiState,
@@ -216,13 +212,6 @@ private fun SidebarContent(
                             graph.shell.revealChat()
                             onNavigate()
                         },
-                    )
-                    SidebarPageKind.BIND -> SidebarBindPage(
-                        graph = graph,
-                        uiState = uiState,
-                        threadId = page.arg.orEmpty(),
-                        onCollapse = onCollapse,
-                        onNavigate = onNavigate,
                     )
                 }
             }

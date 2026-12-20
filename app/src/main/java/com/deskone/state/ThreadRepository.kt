@@ -188,7 +188,7 @@ class ThreadRepository(
         val liveByKey = live.associateBy { it.key }
         var titleChanged = false
         val synced = current.map { thread ->
-            val hostTitle = thread.remoteSessionId?.let { liveByKey[it]?.title }?.takeIf { it.isNotBlank() }
+            val hostTitle = nativeTitle(thread.remoteSessionId?.let { liveByKey[it]?.title })
             if (hostTitle != null && hostTitle != thread.title) {
                 titleChanged = true
                 thread.copy(title = hostTitle)

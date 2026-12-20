@@ -13,7 +13,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.layout.positionInRoot
 import kotlin.math.roundToInt
 
 /*
@@ -103,7 +103,7 @@ internal fun ChatReveal(
                 },
             ) { content() }
         },
-        modifier = modifier.clipToBounds(),
+        modifier = if (visible && !animateInitially) modifier else modifier.clipToBounds(),
     ) { measurables, constraints ->
         val placeable = measurables.first().measure(constraints.copy(minHeight = 0))
         val height = (placeable.height * progress.value.coerceIn(0f, 1f)).roundToInt()
@@ -113,19 +113,35 @@ internal fun ChatReveal(
     }
 }
 
+internal val LocalChatBottom = androidx.compose.runtime.staticCompositionLocalOf<() -> Float> { { 0f } }
+
 @Composable
 internal fun Modifier.messageRise(progress: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>): Modifier {
+    val bottom = LocalChatBottom.current
     val view = androidx.compose.ui.platform.LocalView.current
     val distance = remember(progress) { androidx.compose.runtime.mutableFloatStateOf(-1f) }
+    if (com.deskone.motion.DeskMotionDurationScale.reduceMotion) return this
     return onGloballyPositioned { coordinates ->
+        // 列表追底前可能先在屏外排版，等实际进入聊天视口再锁定距离。
         if (distance.floatValue < 0f && progress.value < 1f) {
-            distance.floatValue = (view.rootView.height - coordinates.positionInWindow().y).coerceAtLeast(0f)
+            val edge = bottom().takeIf { it > 0f } ?: view.height.toFloat()
+            val delta = edge - coordinates.positionInRoot().y
+            if (delta > 0f) distance.floatValue = delta
         }
     }.graphicsLayer {
         val p = progress.value.coerceIn(0f, 1f)
         alpha = p
         translationY = chatEntranceOffsetPx(distance.floatValue, 0f, p)
     }
+}
+
+@Composable
+internal fun ToolEntrance(added: Boolean, content: @Composable () -> Unit) {
+    val progress = remember { Animatable(if (added && !com.deskone.motion.DeskMotionDurationScale.reduceMotion) 0f else 1f) }
+    LaunchedEffect(progress) {
+        if (progress.value < 1f) progress.animateTo(1f, com.deskone.motion.deskTween(300))
+    }
+    Box(Modifier.messageRise(progress), propagateMinConstraints = true) { content() }
 }
 
 /** 手动折叠时保留同一列表项直到退场结束，流式追加仍走原有入场。 */

@@ -1344,7 +1344,7 @@ export class AgentHub {
       this.#querying.add(querying);
       const rows = (await query).map(row => ({
         id: row.id,
-        title: row.title?.text ?? '',
+        title: backendId === 'acp:dsh' && row.title?.source === 'fallback' ? '' : (typeof row.title === 'string' ? row.title : row.title?.text ?? ''),
         cwd: row.cwd,
         createdAt: row.createdAt,
         updatedAt: row.updatedAt,

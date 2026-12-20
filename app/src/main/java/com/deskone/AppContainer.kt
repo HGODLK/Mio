@@ -136,6 +136,13 @@ class AppContainer(private val app: Application) {
                 val toolchainController = ToolchainController(app, engineHost, scope)
                 val providerController = ProviderController(app, scope, agentController, engineHost, secrets)
                 val workspaceManager = WorkspaceManagerController(app, workspaceRepository, threadRepository, scope, workbench)
+                scope.launch {
+                    kotlinx.coroutines.flow.combine(featureSettings.fileAccessMode, featureSettings.fullAccessGranted) { _, _ ->
+                        featureSettings.fullAccessActive()
+                    }.collect { enabled ->
+                        if (enabled) threadRepository.setProjects(workspaceRepository.enableDirectAccess())
+                    }
+                }
                 val initializationController = AgentInitializationController(
                     scope = scope,
                     engineHost = engineHost,

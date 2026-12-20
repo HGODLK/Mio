@@ -389,7 +389,7 @@ private fun UserMessageRow(
     val palette = LocalDeskPalette.current
     val progress = remember(message.id) { Animatable(if (isNew) 0f else 1f) }
     LaunchedEffect(isNew, message.id) {
-        if (isNew) progress.animateTo(1f, deskTween(360))
+        if (isNew) progress.animateTo(1f, deskTween(300))
     }
     val pending = userMessageShowsPending(message.sendState)
     Column(

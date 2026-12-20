@@ -5,7 +5,7 @@ import com.deskone.data.storage.DevicePathPolicy
 /**
  * 设备目录工作区的源路径编码。
  * 复用 Project.sourceTreeUri 存储 `device:///storage/...`，与 SAF 的 `content://` 树 URI 区分并随工作区记录持久化；
- * 运行时仍使用 rootfs 内的真实工作副本，Agent 不会直接拿到设备原目录。
+ * 工作区根据文件权限选择直连或同步。
  */
 object DeviceWorkspaceSource {
     const val PREFIX = "device://"

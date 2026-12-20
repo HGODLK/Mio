@@ -28,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.animation.animateContentSize
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -480,14 +481,16 @@ internal fun ThreadBlock(indented: Boolean = false, content: @Composable () -> U
 @Composable
 internal fun ThreadChildren(indented: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     val palette = LocalDeskPalette.current
+    val height = androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val line = androidx.compose.animation.core.animateFloatAsState(height.intValue.toFloat(), deskTween(225), label = "过程引导线")
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .onSizeChanged { height.intValue = it.height }
             .drawBehind {
                 val x = processIconCenterX(indented).toPx()
-                drawLine(palette.strong, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1.dp.toPx())
-            }
-            .animateContentSize(deskTween(225)),
+                drawLine(palette.strong, Offset(x, 0f), Offset(x, line.value.coerceIn(0f, size.height)), strokeWidth = 1.dp.toPx())
+            },
         content = content,
     )
 }

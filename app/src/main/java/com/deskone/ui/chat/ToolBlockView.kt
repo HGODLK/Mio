@@ -167,7 +167,7 @@ fun ToolGroupRow(
     if (tools.size > 1 && tools.any { it.name == "subagent" }) {
         Column(Modifier.fillMaxWidth()) {
             tools.forEachIndexed { index, tool ->
-                key(tool.id) { ChatReveal(true, animateInitially = tool.id in added) {
+                key(tool.id) { ToolEntrance(tool.id in added) {
                     ToolRow(
                         tool = tool,
                         gate = gate?.takeIf { it.toolCallId == tool.id || (index == 0 && it.toolCallId.isBlank()) },
@@ -225,12 +225,12 @@ fun ToolGroupRow(
             expandDescription = "展开本组工具调用",
             collapseDescription = "收起本组工具调用",
         )
-        SpringReveal(visible = expanded) {
+        ChatReveal(visible = expanded) {
             // 子行只缩进左侧内容；容器只画父级引导线，不整体内缩，右侧箭头才能继续对齐。
             ThreadChildren {
                 tools.forEach { tool ->
                     key(tool.id) {
-                        ChatReveal(true, animateInitially = tool.id in added) {
+                        ToolEntrance(tool.id in added) {
                             ToolRow(
                                 tool = tool,
                                 gate = gate?.takeIf { it.toolCallId == tool.id || it.toolCallId.isBlank() },

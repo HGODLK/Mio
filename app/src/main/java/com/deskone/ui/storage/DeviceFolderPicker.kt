@@ -219,7 +219,7 @@ private fun InlineDeviceAccessCard(
 /**
  * 设备文件夹选择器：入口列表、层级浏览、面包屑、返回上一级、新建文件夹、隐藏文件开关与“当前目录作为工作区”。
  * 所有目录 IO 通过 WorkspaceManagerController 在 IO 调度器执行，LaunchedEffect 切换目录时自动取消旧请求；
- * 组合期不访问文件系统。选定目录后由控制器创建/复用工作副本，Agent 不会直接获得设备目录权限。
+ * 组合期不访问文件系统。选定目录后由控制器按访问权限选择直连或工作副本。
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -448,7 +448,7 @@ internal fun DeviceFolderPicker(
                 }
             }
             Text(
-                "选择设备上的文件夹作为工作区。仅所选文件夹会同步到工作副本，Agent 只能操作工作副本，不会获得整个设备的文件权限。",
+                "开启全盘访问后，可直连的目录会直接修改原文件。其他目录使用同步副本。",
                 color = palette.textSecondary, fontSize = DeskType.detail, lineHeight = 20.sp,
             )
 

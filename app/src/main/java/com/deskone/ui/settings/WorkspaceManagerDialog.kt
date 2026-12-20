@@ -42,12 +42,19 @@ import com.deskone.theme.MonoFamily
 internal fun WorkspaceManagerPanel(
     graph: AppGraph,
     modifier: Modifier = Modifier,
+    onBind: (() -> Unit)? = null,
     onOpenDevicePicker: (() -> Unit)? = null,
     onSystemPick: (() -> Unit)? = null,
     onWorkspaceSelected: (() -> Unit)? = null,
 ) {
     val palette = LocalDeskPalette.current
     val projects by graph.threads.projects.collectAsState()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val memory = remember(context) { com.deskone.ui.sidebar.WorkspaceSidebarMemoryStore.get(context) }
+    val pins by memory.pinnedIds.collectAsState()
+    val manual by memory.manualOrder.collectAsState()
+    val recent by memory.recentIds.collectAsState()
+    val ordered = com.deskone.ui.sidebar.orderSidebarWorkspaces(projects, pins, manual + recent)
     val threads by graph.threads.threads.collectAsState()
     val selectedId by graph.threads.selectedProjectId.collectAsState()
     val syncStates by graph.workspaceManager.syncStates.collectAsState()
@@ -92,7 +99,8 @@ internal fun WorkspaceManagerPanel(
             }
             createError?.let { Text(it, color = palette.approval, fontSize = DeskType.caption) }
         }
-        projects.forEach { project ->
+        onBind?.let { bind -> item("binding") { SettingsRow("当前会话的工作区", onClick = bind) } }
+        ordered.forEach { project ->
             val expanded = details == project.id || renameId == project.id
             item(project.id) {
                 WorkspaceManagerCard(
@@ -124,6 +132,16 @@ internal fun WorkspaceManagerPanel(
                         onWorkspaceSelected?.invoke()
                     },
                 )
+            }
+            if (expanded) item("sort:" + project.id) {
+                val pinned = project.id in pins
+                val group = ordered.filter { (it.id in pins) == pinned }.map { it.id }
+                val index = group.indexOf(project.id)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SettingsChoice(if (pinned) "取消置顶" else "置顶", pinned, { memory.togglePinned(project.id) }, Modifier.weight(1f))
+                    SettingsChoice("上移", false, { memory.move(group, index, -1, pinned) }, Modifier.weight(1f), index > 0)
+                    SettingsChoice("下移", false, { memory.move(group, index, 1, pinned) }, Modifier.weight(1f), index < group.lastIndex)
+                }
             }
             if (expanded) items(syncStates[project.id]?.conflicts.orEmpty(), key = { project.id + ":" + it }) { path ->
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -177,6 +195,7 @@ private fun WorkspaceManagerCard(
             ).padding(4.dp)) {
                 Text(project.name, color = palette.textPrimary, fontWeight = FontWeight.Medium,
                     fontSize = DeskType.detail, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(project.locationLabel, color = palette.textMuted, fontSize = DeskType.micro, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val note = when (sync?.status) {
                     SyncStatus.ERROR -> " · 同步失败"
                     SyncStatus.CONFLICT -> " · 有冲突"
@@ -191,7 +210,7 @@ private fun WorkspaceManagerCard(
         }
         androidx.compose.animation.AnimatedVisibility(expanded) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(project.locationLabel, color = palette.textSecondary, fontSize = DeskType.caption)
+                if (project.storageKind == WorkspaceStorageKind.DEVICE_DIRECT) SettingsCaption("直连设备目录，修改直接写入原文件。")
                 if (project.storageKind == WorkspaceStorageKind.SAF_WORKING_COPY) {
                     Text("工作副本 " + project.guestPath.orEmpty(), color = palette.textMuted, fontSize = DeskType.micro)
                 }
