@@ -31,7 +31,7 @@ import com.deskone.core.model.PromptInjectionSettings
 import com.deskone.theme.LocalDeskPalette
 
 /**
- * “个性化”分类页：逐轮前置注入（所有后端通用）与原生系统提示词（Claude Code、Codex）。
+ * “个性化”分类页：逐轮前置注入（所有后端通用）与原生指令与全局规则。
  * 每次开关或文字变化都直接写入控制器，没有额外的保存按钮；原生系统提示词的防抖重启由控制器负责。
  */
 @Composable
@@ -62,7 +62,7 @@ internal fun PersonalizationSettingsSection(graph: AppGraph, scrollState: Scroll
             )
             PromptInjectionCard(
                 title = "原生系统提示词",
-                description = "作为后端原生系统/开发者指令下发；当前支持 Claude Code、Codex（新会话生效；已有 Codex 会话如仍沿用旧提示词，请新建对话），其他后端请用逐轮前置；修改后需重启 Agent 主机，空闲时自动重启，内容为空时不注入。",
+                description = "Claude Code 和 Codex 使用原生指令，Antigravity 使用全局规则。主机空闲时自动重启，新会话生效。",
                 enabled = draft.nativeEnabled,
                 text = draft.nativeText,
                 placeholder = "例如：你是 DeskOne 的编程助手，修改代码前先了解现有实现。",

@@ -53,6 +53,10 @@ class AgentHostProcess(
         // `/root/手机存储` 快捷方式与本次挂载条件保持一致：仅全盘读取且已授权时存在，否则移除。
         PhoneStorage.syncShortcut(rootfs, bindPhoneStorage)
         val nativePrompt = prefs.promptInjection.effectiveNative
+        // 规则目录异常不能阻断其他后端启动，也不记录规则正文。
+        runCatching { syncAgyRule(rootfs, nativePrompt) }.onFailure {
+            android.util.Log.w("DeskOne", "Antigravity 全局规则同步失败")
+        }
         val tmp = File(context.cacheDir, "proot-tmp").apply { mkdirs() }
         val nativeLibDir = context.applicationInfo.nativeLibraryDir
         val hostJson = AgentHostLaunch.hostJsonPath(rootfs)
