@@ -134,7 +134,7 @@ fun ReasoningBlockRow(block: ReasoningBlock, modifier: Modifier = Modifier) {
             expandDescription = "展开思考",
             collapseDescription = "收起思考",
         )
-        ChatReveal(visible = expanded) {
+        ChatReveal(visible = expanded, animateInitially = !running && expandedOverride == true) {
             ThreadBlock {
                 Column(
                     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))

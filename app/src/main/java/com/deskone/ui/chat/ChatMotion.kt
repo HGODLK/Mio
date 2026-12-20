@@ -75,9 +75,10 @@ internal fun StageEntrance(
 internal fun ChatReveal(
     visible: Boolean,
     modifier: Modifier = Modifier,
+    animateInitially: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    val progress = remember { Animatable(if (visible) 1f else 0f) }
+    val progress = remember { Animatable(if (visible && !animateInitially) 1f else 0f) }
     LaunchedEffect(visible) {
         val target = if (visible) 1f else 0f
         if (progress.value != target) {
@@ -125,4 +126,12 @@ internal fun Modifier.messageRise(progress: Animatable<Float, androidx.compose.a
         alpha = p
         translationY = chatEntranceOffsetPx(distance.floatValue, 0f, p)
     }
+}
+
+/** 手动折叠时保留同一列表项直到退场结束，流式追加仍走原有入场。 */
+@Composable
+internal fun FoldedUnit(item: ChatItem, modifier: Modifier, content: @Composable () -> Unit) {
+    if (item is ChatStageReasoningItem || item is ChatStageToolGroupItem) {
+        ChatReveal(item.foldMotion != false, modifier, animateInitially = item.foldMotion == true, content = content)
+    } else Box(modifier) { content() }
 }

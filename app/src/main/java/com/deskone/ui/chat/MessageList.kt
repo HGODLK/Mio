@@ -128,6 +128,7 @@ fun ChatMessageList(
             captures = captures,
             historyBar = historyBar,
             threadRunning = threadRunning,
+            motionOf = { message, stage -> ChatStageFoldMemory.motion(threadId, message, stage) },
             overrideOf = { messageId, stageId -> ChatStageFoldMemory.override(threadId, messageId, stageId) },
             everLiveOf = { messageId, stageId -> ChatStageFoldMemory.everLive(threadId, messageId, stageId) },
             deliveryLookup = deliveryLookup,
@@ -511,7 +512,13 @@ fun ChatMessageList(
                 )
                 if (item is ChatUserItem) {
                     val waiting = threadRunning && item.messageId == lastThreadMessageId
-                    if (waiting) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = waiting,
+                        enter = androidx.compose.animation.EnterTransition.None,
+                        exit = androidx.compose.animation.slideOutVertically(com.deskone.motion.deskTween(190)) { -it } +
+                            androidx.compose.animation.fadeOut(com.deskone.motion.deskTween(160)) +
+                            androidx.compose.animation.shrinkVertically(com.deskone.motion.deskTween(200)),
+                    ) {
                         StageEntrance(threadId, item.messageId, "waiting") {
                             Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {

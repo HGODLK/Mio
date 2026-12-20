@@ -324,31 +324,35 @@ internal fun ProcessHeaderRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (shownSummary.isNotEmpty()) {
-                Text(
-                    text = ProcessSummarySeparator,
-                    color = palette.textMuted,
-                    fontSize = ProcessMetrics.SummarySize,
-                    lineHeight = 18.sp,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-                Text(
-                    text = shownSummary,
-                    color = resolvedSummaryColor,
-                    fontSize = ProcessMetrics.SummarySize,
-                    lineHeight = 18.sp,
-                    fontFamily = if (summaryMono) MonoFamily else null,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .then(
-                            if (summaryClick != null) {
-                                Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClick = summaryClick)
-                            } else Modifier,
-                        ),
-                )
+            val lastSummary = remember { androidx.compose.runtime.mutableStateOf(shownSummary) }
+            androidx.compose.runtime.SideEffect { if (shownSummary.isNotEmpty()) lastSummary.value = shownSummary }
+            ChatReveal(visible = shownSummary.isNotEmpty(), modifier = Modifier.weight(1f, fill = false)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = ProcessSummarySeparator,
+                        color = palette.textMuted,
+                        fontSize = ProcessMetrics.SummarySize,
+                        lineHeight = 18.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    Text(
+                        text = shownSummary.ifEmpty { lastSummary.value },
+                        color = resolvedSummaryColor,
+                        fontSize = ProcessMetrics.SummarySize,
+                        lineHeight = 18.sp,
+                        fontFamily = if (summaryMono) MonoFamily else null,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .then(
+                                if (summaryClick != null) {
+                                    Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClick = summaryClick)
+                                } else Modifier,
+                            ),
+                    )
+                }
             }
         }
 

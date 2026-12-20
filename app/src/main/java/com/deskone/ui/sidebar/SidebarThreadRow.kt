@@ -138,47 +138,6 @@ internal fun SidebarThreadRow(
             )
             .hoverable(interaction)
             .pointerHoverIcon(PointerIcon.Hand)
-            .pointerInput(thread.id, touchDrag) {
-                if (!touchDrag) return@pointerInput
-                var origin = Offset.Zero
-                var delta = Offset.Zero
-                var moving = false
-                detectDragGesturesAfterLongPress(
-                    onDragStart = {
-                        origin = bounds.topLeft + it
-                        delta = Offset.Zero
-                        dragVisualX = 0f
-                        dragVisualY = 0f
-                        moving = false
-                    },
-                    onDrag = { change, amount ->
-                        delta += amount
-                        if (!moving && delta.getDistance() > viewConfiguration.touchSlop) {
-                            moving = true
-                            dragStartRef.value?.invoke(origin)
-                        }
-                        if (moving) {
-                            change.consume()
-                            dragVisualX = delta.x
-                            dragVisualY = delta.y
-                            dragRef.value?.invoke(origin + delta)
-                        }
-                    },
-                    onDragEnd = {
-                        dragVisualX = 0f
-                        dragVisualY = 0f
-                        if (moving) dragEndRef.value?.invoke() else menu.value(bounds)
-                    },
-                    onDragCancel = {
-                        dragVisualX = 0f
-                        dragVisualY = 0f
-                        if (moving) {
-                            dragRef.value?.invoke(Offset(-1f, -1f))
-                            dragEndRef.value?.invoke()
-                        }
-                    },
-                )
-            }
             .pointerInput(thread.id) {
                 awaitPointerEventScope {
                     while (true) {
@@ -192,7 +151,7 @@ internal fun SidebarThreadRow(
             }
             .combinedClickable(
                 onClick = onOpen,
-                onLongClick = if (touchDrag) null else ({ onMenu(bounds) }),
+                onLongClick = { menu.value(bounds) },
             )
             .draggable(
                 state = dragState,
@@ -238,7 +197,48 @@ internal fun SidebarThreadRow(
             }
         }
         Spacer(Modifier.width(6.dp))
-        Box(Modifier.width(78.dp), contentAlignment = Alignment.CenterEnd) {
+        Box(Modifier.width(78.dp)
+            .pointerInput(thread.id, touchDrag) {
+                if (!touchDrag) return@pointerInput
+                var origin = Offset.Zero
+                var delta = Offset.Zero
+                var moving = false
+                detectDragGesturesAfterLongPress(
+                    onDragStart = {
+                        origin = bounds.center
+                        delta = Offset.Zero
+                        dragVisualX = 0f
+                        dragVisualY = 0f
+                        moving = false
+                    },
+                    onDrag = { change, amount ->
+                        delta += amount
+                        if (!moving && delta.getDistance() > viewConfiguration.touchSlop) {
+                            moving = true
+                            dragStartRef.value?.invoke(origin)
+                        }
+                        if (moving) {
+                            change.consume()
+                            dragVisualX = delta.x
+                            dragVisualY = delta.y
+                            dragRef.value?.invoke(origin + delta)
+                        }
+                    },
+                    onDragEnd = {
+                        dragVisualX = 0f
+                        dragVisualY = 0f
+                        if (moving) dragEndRef.value?.invoke() else menu.value(bounds)
+                    },
+                    onDragCancel = {
+                        dragVisualX = 0f
+                        dragVisualY = 0f
+                        if (moving) {
+                            dragRef.value?.invoke(Offset(-1f, -1f))
+                            dragEndRef.value?.invoke()
+                        }
+                    },
+                )
+            }, contentAlignment = Alignment.CenterEnd) {
             if (hovered) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(

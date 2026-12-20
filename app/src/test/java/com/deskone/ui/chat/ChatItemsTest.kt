@@ -130,6 +130,17 @@ class ChatItemsTest {
 
     // ---------- 用户消息与基础 item ----------
 
+    @Test fun foldingRetainsProcessRowsOnlyUntilExitCompletes() {
+        val messages = listOf(assistant("a1", twoStageBlocks()))
+        val closing = buildChatListItems(messages, overrideOf = { _, _ -> false }, motionOf = { _, _ -> false })
+        val closed = buildChatListItems(messages, overrideOf = { _, _ -> false })
+        val opening = buildChatListItems(messages, overrideOf = { _, _ -> true }, motionOf = { _, _ -> true })
+        assertTrue(closing.items.any { it is ChatStageReasoningItem && it.foldMotion == false })
+        assertTrue(closing.items.any { it is ChatStageToolGroupItem && it.foldMotion == false })
+        assertTrue(closed.items.none { it is ChatStageReasoningItem || it is ChatStageToolGroupItem })
+        assertEquals(keysOf(opening), keysOf(closing))
+    }
+
     @Test fun userMessageBecomesSingleItemWithMessageGap() {
         val result = buildChatListItems(listOf(user("u1", "你好")))
         val item = result.items.single() as ChatUserItem

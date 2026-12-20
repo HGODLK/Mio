@@ -1,5 +1,13 @@
 package com.deskone.ui.components
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.WrapText
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.size
+
 import android.graphics.BitmapFactory
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.Crossfade
@@ -46,6 +54,7 @@ import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -129,7 +138,7 @@ private fun MarkdownBlocks(
     onOpenLink: (String) -> Unit,
     imageLoader: (suspend (String) -> ByteArray?)?,
 ) {
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp)) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 14.dp)) {
         blocks.forEach { block ->
             MarkdownBlockView(block, baseColor, fontSize, compact, onOpenLink, imageLoader)
         }
@@ -167,7 +176,7 @@ private fun MarkdownBlockView(
                     inlines = block.inlines,
                     color = baseColor,
                     fontSize = fontSize,
-                    lineHeight = (fontSize * 1.62f).sp,
+                    lineHeight = (fontSize * 1.72f).sp,
                     onOpenLink = onOpenLink,
                 )
             }
@@ -191,7 +200,7 @@ private fun MarkdownBlockView(
                 imageLoader = imageLoader,
             )
         }
-        is MdBlock.ListBlock -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        is MdBlock.ListBlock -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp)) {
             block.items.forEachIndexed { index, item ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                     val marker = when {
@@ -208,8 +217,8 @@ private fun MarkdownBlockView(
                             else -> palette.textMuted
                         },
                         fontSize = fontSize.sp,
-                        lineHeight = (fontSize * 1.62f).sp,
-                        modifier = Modifier.width(if (block.ordered) 30.dp else 22.dp),
+                        lineHeight = (fontSize * 1.72f).sp,
+                        modifier = Modifier.padding(start = 5.dp).width(if (block.ordered) 30.dp else 24.dp),
                     )
                     MarkdownBlocks(
                         blocks = item.blocks,
@@ -278,7 +287,7 @@ private fun InlineRichText(
     val codeLayout = remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
     Text(
         text = annotated,
-        modifier = Modifier.inlineCodeBackground(codeLayout, palette.high),
+        modifier = Modifier.inlineCodeBackground(codeLayout, palette.textPrimary.copy(alpha = 0.065f)),
         onTextLayout = { codeLayout.value = it },
         color = color,
         fontSize = fontSize.sp,
@@ -316,7 +325,7 @@ private fun AnnotatedString.Builder.appendInlines(
             is MdInline.Strike -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough, color = palette.textMuted)) {
                 appendInlines(inline.children, palette, linkStyles, listener)
             }
-            is MdInline.Code -> withStyle(SpanStyle(fontFamily = MonoFamily, color = palette.textEmph)) {
+            is MdInline.Code -> withStyle(SpanStyle(fontFamily = MonoFamily, color = palette.textPrimary, fontSize = 0.91f.em)) {
                 pushStringAnnotation("desk-code", "")
                 append(inline.text)
                 pop()
@@ -362,28 +371,27 @@ private fun MarkdownCodeBlock(language: String, text: String, fontSize: Int) {
             .border(1.dp, palette.subtle, RoundedCornerShape(12.dp)),
     ) {
         Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 5.dp, bottom = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Code, null, tint = palette.textSecondary, modifier = Modifier.size(17.dp))
             Text(
-                text = language.ifBlank { "代码" }.lowercase(),
-                color = palette.textMuted,
-                fontSize = DeskType.caption,
-                fontFamily = MonoFamily,
-                modifier = Modifier.weight(1f),
+                text = when (language.lowercase()) {
+                    "md", "markdown" -> "Markdown"
+                    "json", "html", "css", "sql", "xml" -> language.uppercase()
+                    "js", "javascript" -> "JavaScript"
+                    "ts", "typescript" -> "TypeScript"
+                    else -> language.ifBlank { "代码" }.replaceFirstChar { it.uppercase() }
+                },
+                color = palette.textPrimary, fontWeight = FontWeight.Medium,
+                fontSize = DeskType.detail,
+                modifier = Modifier.weight(1f).padding(start = 8.dp),
             )
-            Text(
-                if (wrap) "横向滚动" else "自动换行",
-                color = palette.textSecondary, fontSize = DeskType.caption,
-                modifier = Modifier.clip(RoundedCornerShape(7.dp)).clickable { wrap = !wrap }.padding(7.dp),
-            )
+            DeskIconButton(Icons.AutoMirrored.Rounded.WrapText, if (wrap) "禁用自动换行" else "启用自动换行",
+                { wrap = !wrap }, selected = wrap, size = 34.dp, iconSize = 17.dp)
             Crossfade(copied, animationSpec = deskTween(150), label = "复制代码") { done ->
-                Text(
-                    if (done) "已复制" else "复制",
-                    color = if (done) palette.cdp else palette.textSecondary,
-                    fontSize = DeskType.caption,
-                    modifier = Modifier.clip(RoundedCornerShape(7.dp)).clickable {
+                DeskIconButton(if (done) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                    if (done) "已复制" else "复制代码", {
                         clipboard.setText(AnnotatedString(text))
                         copied = true
-                    }.padding(horizontal = 7.dp, vertical = 3.dp),
-                )
+                    }, size = 34.dp, iconSize = 16.dp)
             }
         }
         Box(Modifier.fillMaxWidth()
@@ -395,11 +403,11 @@ private fun MarkdownCodeBlock(language: String, text: String, fontSize: Int) {
                     color = palette.textPrimary,
                     fontFamily = MonoFamily,
                     fontSize = (fontSize - 2).coerceAtLeast(13).sp,
-                    lineHeight = (fontSize + 4).sp,
+                    lineHeight = (fontSize + 7).sp,
                     softWrap = wrap,
                     maxLines = if (expanded) Int.MAX_VALUE else 80,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp, top = 2.dp),
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp, top = 8.dp),
                 )
             }
         }

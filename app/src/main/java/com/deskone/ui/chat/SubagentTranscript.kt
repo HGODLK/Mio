@@ -108,6 +108,7 @@ internal fun SubagentConversation(
             captures = emptyList(),
             historyBar = null,
             threadRunning = item.running,
+            motionOf = { message, stage -> ChatStageFoldMemory.motion(foldKey, message, stage) },
             overrideOf = { messageId, stageId -> ChatStageFoldMemory.override(foldKey, messageId, stageId) },
             everLiveOf = { messageId, stageId -> ChatStageFoldMemory.everLive(foldKey, messageId, stageId) },
             deliveryLookup = { false },
@@ -280,38 +281,42 @@ private fun SubagentChatItemView(
         is ChatStageCardItem -> item.block.id
         else -> item.key
     }
-    StageEntrance(foldKey, messageId, stableKey, modifier = modifier) {
-        when (item) {
-            is ChatUserItem -> SubagentUserBubble(item.message)
-            is ChatAssistantGalleryItem -> SentGallery(graph, threadId, item.imageIds, true)
-            is ChatStageHeaderItem -> TurnProcessToggleRow(
-                reasoningCount = item.reasoningCount,
-                toolCount = item.toolCount,
-                running = item.running,
-                expanded = item.expanded,
-                onToggle = { ChatStageFoldMemory.setOverride(foldKey, item.messageId, item.stageId, !item.expanded) },
-            )
-            is ChatStageReasoningItem -> ReasoningBlockRow(item.block)
-            is ChatStageToolGroupItem -> ToolGroupRow(
-                groupId = item.groupId,
-                tools = item.tools,
-                gate = item.gate,
-                projectName = "",
-                onOpenFile = null,
-                onApprove = { gateId -> graph.agent.approveGate(threadId, gateId) },
-                onDeny = { gateId -> graph.agent.denyGate(threadId, gateId) },
-            )
-            is ChatStageReportItem -> SelectionContainer {
-                MarkdownText(
-                    source = item.block.text,
-                    modifier = Modifier.fillMaxWidth(),
-                    streaming = item.streaming,
-                    onOpenLink = {},
-                    imageLoader = { path -> graph.workspace.readBytes(path) },
+    val foldScope = androidx.compose.runtime.rememberCoroutineScope()
+    FoldedUnit(item, modifier) {
+        StageEntrance(foldKey, messageId, stableKey) {
+            when (item) {
+                is ChatUserItem -> SubagentUserBubble(item.message)
+                is ChatAssistantGalleryItem -> SentGallery(graph, threadId, item.imageIds, true)
+                is ChatStageHeaderItem -> TurnProcessToggleRow(
+                    reasoningCount = item.reasoningCount,
+                    toolCount = item.toolCount,
+                    running = item.running,
+                    expanded = item.expanded,
+                    onToggle = { ChatStageFoldMemory.toggle(foldScope, foldKey, item) },
                 )
+                is ChatStageReasoningItem -> ReasoningBlockRow(item.block)
+                is ChatStageToolGroupItem -> ToolGroupRow(
+                    groupId = item.groupId,
+                    tools = item.tools,
+                    gate = item.gate,
+                    projectName = "",
+                    onOpenFile = null,
+                    onApprove = { gateId -> graph.agent.approveGate(threadId, gateId) },
+                    onDeny = { gateId -> graph.agent.denyGate(threadId, gateId) },
+                )
+                is ChatStageReportItem -> SelectionContainer {
+                    MarkdownText(
+                        source = item.block.text,
+                        fontSize = 17,
+                        modifier = Modifier.fillMaxWidth(),
+                        streaming = item.streaming,
+                        onOpenLink = {},
+                        imageLoader = { path -> graph.workspace.readBytes(path) },
+                    )
+                }
+                is ChatStageCardItem -> SubagentStageCard(graph, threadId, item.block)
+                else -> Unit
             }
-            is ChatStageCardItem -> SubagentStageCard(graph, threadId, item.block)
-            else -> Unit
         }
     }
 }

@@ -78,11 +78,6 @@ internal class ChatItemActions(
     fun revealFile(path: String) = revealFileLatest(path)
     fun editFailedUserMessage(content: String) = editUserLatest(content)
 
-    /** 切换本阶段折叠：按会话 + 消息 + 稳定阶段 id 写入记忆，item 回收或切换会话后不丢、不串阶段。 */
-    fun toggleStage(messageId: String, stageId: String, currentExpanded: Boolean) {
-        ChatStageFoldMemory.setOverride(threadId, messageId, stageId, !currentExpanded)
-    }
-
     fun approve(gateId: String) { graph.agent.approveGate(threadId, gateId) }
     fun deny(gateId: String) { graph.agent.denyGate(threadId, gateId) }
     fun answerQuestion(eventId: String, selected: List<String>, custom: String?) {
@@ -154,7 +149,7 @@ internal fun ChatItemView(
     modifier: Modifier = Modifier,
     highlight: ChatItemHighlight? = null,
 ) {
-    Box(modifier) {
+    FoldedUnit(item, modifier) {
         // 目录 / 搜索定位后只对目标消息画一次浅底高亮，不改变任何布局与滚动。
         val highlightTarget = highlight?.messageId
         ChatLocateHighlight(
@@ -179,12 +174,13 @@ private fun ItemContent(item: ChatItem, actions: ChatItemActions, onLoadOlder: (
                 SentGallery(actions.graph, actions.threadId, item.imageIds, true)
             }
             is ChatStageHeaderItem -> StageEntrance(actions.threadId, item.messageId, item.headerKey) {
+                val foldScope = androidx.compose.runtime.rememberCoroutineScope()
                 TurnProcessToggleRow(
                     reasoningCount = item.reasoningCount,
                     toolCount = item.toolCount,
                     running = item.running,
                     expanded = item.expanded,
-                    onToggle = { actions.toggleStage(item.messageId, item.stageId, item.expanded) },
+                    onToggle = { ChatStageFoldMemory.toggle(foldScope, actions.threadId, item) },
                 )
             }
             is ChatStageReasoningItem -> StageEntrance(actions.threadId, item.messageId, item.block.id) {
@@ -209,6 +205,7 @@ private fun ItemContent(item: ChatItem, actions: ChatItemActions, onLoadOlder: (
                 SelectionContainer {
                     MarkdownText(
                         source = item.block.text,
+                        fontSize = 17,
                         modifier = Modifier.fillMaxWidth(),
                         streaming = item.streaming,
                         onOpenLink = { link -> actions.openFile(link) },

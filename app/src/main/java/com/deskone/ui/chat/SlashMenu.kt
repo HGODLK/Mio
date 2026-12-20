@@ -1,6 +1,11 @@
 package com.deskone.ui.chat
 
 import androidx.compose.animation.*
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -40,18 +45,37 @@ private val defaults=listOf(
     val query=draft.drop(1)
     return (defaults+entries.filter { it.active && it.applies(t) && it.kind in listOf(Kind.SKILL,Kind.COMMAND) }.map {
         Shortcut(it.kind.label,it.title,it.title,it.body.take(100),"✧",it)
-    }).filter { it.name.startsWith(query,true) || it.title.contains(query) }
+    }).filter { it.name.startsWith(query,true) || it.title.contains(query) }.groupBy { it.group }.values.flatten()
 }
 
-@Composable internal fun SlashMenu(rows:List<Shortcut>,pick:(Shortcut)->Unit){
+@Composable internal fun SlashMenu(rows:List<Shortcut>,selected:Int,pick:(Shortcut)->Unit){
     val palette=LocalDeskPalette.current
-    AnimatedVisibility(rows.isNotEmpty()){
-        Box(Modifier.heightIn(max=250.dp)){
+    var retained by remember { mutableStateOf(rows) }
+    SideEffect { if (rows.isNotEmpty()) retained = rows }
+    val display = rows.ifEmpty { retained }
+    val view = androidx.compose.ui.platform.LocalView.current
+    AnimatedVisibility(rows.isNotEmpty(), enter = EnterTransition.None, exit = ExitTransition.None) {
+        val progress by transition.animateFloat(
+            transitionSpec = { com.deskone.motion.deskTween(if (targetState == EnterExitState.Visible) 260 else 190) },
+            label = "指令候选",
+        ) { if (it == EnterExitState.Visible) 1f else 0f }
+        var distance by remember { mutableFloatStateOf(0f) }
+        Box(Modifier.heightIn(max = 250.dp).onGloballyPositioned {
+            distance = view.rootView.height - it.positionInWindow().y
+        }.graphicsLayer {
+            translationY = distance.coerceAtLeast(0f) * (1f - progress)
+            alpha = progress
+        }) {
             PopupCard {
-                rows.groupBy { it.group }.forEach { (group,list) ->
+                display.groupBy { it.group }.forEach { (group,list) ->
                     PopupHeading(group)
                     list.forEach { row ->
-                        Row(Modifier.fillMaxWidth().clickable {pick(row)}.padding(9.dp),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
+                        val active = row == display.getOrNull(selected)
+                        val requester = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+                        LaunchedEffect(active, row) { if (active) requester.bringIntoView() }
+                        Row(Modifier.fillMaxWidth().bringIntoViewRequester(requester)
+                            .background(if (active) palette.low else androidx.compose.ui.graphics.Color.Transparent,
+                                androidx.compose.foundation.shape.RoundedCornerShape(8.dp)).clickable(enabled = rows.isNotEmpty()) {pick(row)}.padding(9.dp),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
                             Text(row.icon+"  "+row.title,color=palette.textPrimary,modifier=Modifier.widthIn(max=148.dp),maxLines=1)
                             if(row.entry==null)Text("  "+row.name,color=palette.textMuted,style=MaterialTheme.typography.bodySmall)
                             Text(row.hint,color=palette.textMuted,modifier=Modifier.weight(1f).padding(start=10.dp),maxLines=1,

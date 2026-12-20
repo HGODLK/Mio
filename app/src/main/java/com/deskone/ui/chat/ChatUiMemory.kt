@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.launch
 
 /**
  * 只存会话切换要恢复的滚动位置，不承载消息业务状态。
@@ -119,6 +120,27 @@ internal object ChatStageFoldMemory {
     /** 用户手动选择：null 表示没选过，由默认规则决定。 */
     fun override(threadId: String, messageId: String, stageId: String): Boolean? =
         overrides[key(threadId, messageId, stageId)]
+
+    private val transitions = ConcurrentHashMap<String, Pair<Boolean, Any>>()
+
+    fun motion(thread: String, message: String, stage: String): Boolean? =
+        transitions[key(thread, message, stage)]?.first
+
+    fun toggle(scope: kotlinx.coroutines.CoroutineScope, thread: String, item: ChatStageHeaderItem) {
+        val id = key(thread, item.messageId, item.stageId)
+        val token = !item.expanded to Any()
+        if (!com.deskone.motion.DeskMotionDurationScale.reduceMotion) {
+            transitions[id] = token
+            scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                try {
+                    kotlinx.coroutines.delay(if (token.first) 270L else 210L)
+                } finally {
+                    if (transitions.remove(id, token)) _revision.update { it + 1 }
+                }
+            }
+        }
+        setOverride(thread, item.messageId, item.stageId, token.first)
+    }
 
     fun setOverride(threadId: String, messageId: String, stageId: String, expanded: Boolean) {
         val previous = overrides.put(key(threadId, messageId, stageId), expanded)

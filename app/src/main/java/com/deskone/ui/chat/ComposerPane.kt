@@ -264,7 +264,9 @@ fun ComposerPane(
     val canSend = if (child != null) draft.isNotBlank() && !childSending && !busyOptions else setupHint == null && caps != null && !busyOptions && !imageBusy &&
         (draft.isNotBlank() || pendingImages.isNotEmpty() || editingThis?.imageIds?.isNotEmpty() == true) && supportsOrNoImages(pendingImages.size, supportsImages)
     val actions = remember(thread.id) { ComposerActions(graph) }
-    val commands = shortcuts(graph, thread, if (child == null) draft else "")
+    var dismissed by remember(thread.id, draft) { mutableStateOf(false) }
+    var commandIndex by remember(thread.id, draft) { mutableStateOf(0) }
+    val commands = if (dismissed) emptyList() else shortcuts(graph, thread, if (child == null) draft else "")
     actions.panel?.let { p ->
         com.deskone.tools.Toolkit(graph, thread, p, { onDraftChange(draft + it) }) { actions.panel = null }
     }
@@ -272,7 +274,7 @@ fun ComposerPane(
         mention = androidx.compose.ui.text.TextRange(0)
     }
     fun submit() {
-        if (commands.isNotEmpty()) { choose(commands.first()); return }
+        if (commands.isNotEmpty()) { choose(commands.getOrNull(commandIndex) ?: commands.first()); return }
         if (!canSend) return
         val images = pendingImages.map { AgentInputImage(it.image.mediaType, it.image.base64, it.image.name) }
         if (onSend(images)) {
@@ -288,7 +290,22 @@ fun ComposerPane(
             .fillMaxWidth()
             .padding(horizontal = 14.dp)
             .onPreviewKeyEvent { event ->
-                if ((event.key == Key.Enter || event.key == Key.NumPadEnter) && !event.isShiftPressed && !event.isAltPressed && field.composition == null) {
+                if (commands.isNotEmpty() && field.composition == null &&
+                    event.key in listOf(Key.Tab, Key.DirectionUp, Key.DirectionDown, Key.Escape)) {
+                    if (event.type == KeyEventType.KeyDown) {
+                        when (event.key) {
+                            Key.Escape -> dismissed = true
+                            Key.DirectionUp -> commandIndex = (commandIndex - 1 + commands.size) % commands.size
+                            Key.DirectionDown -> commandIndex = (commandIndex + 1) % commands.size
+                            Key.Tab -> {
+                                val name = "/" + (commands.getOrNull(commandIndex) ?: commands.first()).name
+                                field = TextFieldValue(name, androidx.compose.ui.text.TextRange(name.length))
+                                onDraftChange(name)
+                            }
+                        }
+                    }
+                    true
+                } else if ((event.key == Key.Enter || event.key == Key.NumPadEnter) && !event.isShiftPressed && !event.isAltPressed && field.composition == null) {
                     if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) submit()
                     true
                 } else if (event.type == KeyEventType.KeyDown && event.isCtrlPressed && event.key == Key.V) {
@@ -301,7 +318,7 @@ fun ComposerPane(
                 target = dropTarget,
             ),
     ) {
-        SlashMenu(commands, ::choose)
+        SlashMenu(commands, commandIndex, ::choose)
         // 模型切换：输入框上方 2dp 细进度条；完成或失败后底部控制区用 160ms 淡入恢复。
         AnimatedVisibility(visible = switching, enter = fadeIn(deskTween(100)), exit = fadeOut(deskTween(160))) {
             Box(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 4.dp)) {

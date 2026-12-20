@@ -95,6 +95,7 @@ internal sealed interface ChatItem {
     val key: String
     val contentType: String
     val topGap: Dp
+    val foldMotion: Boolean? get() = null
 
     /** 所属消息 id；历史分页条没有所属消息。 */
     val messageId: String?
@@ -164,6 +165,7 @@ internal data class ChatStageReasoningItem(
     override val messageId: String,
     val block: ReasoningBlock,
     override val topGap: Dp,
+    override val foldMotion: Boolean? = null,
 ) : ChatItem {
     override val key: String get() = ChatItemKeys.stage(messageId, block.id)
     override val contentType: String get() = "stage-reasoning"
@@ -179,6 +181,7 @@ internal data class ChatStageToolGroupItem(
     val viewedImages: Boolean,
     val gate: SafetyGateState?,
     override val topGap: Dp,
+    override val foldMotion: Boolean? = null,
 ) : ChatItem {
     // 新工具到达或审批首次出现才更新入场标识，输出与耗时更新不重播。
     val motionKey: String get() = gate?.let { "approval:" + it.id }
@@ -308,6 +311,7 @@ internal fun buildChatListItems(
     threadRunning: Boolean = false,
     overrideOf: (messageId: String, stageId: String) -> Boolean? = { _, _ -> null },
     everLiveOf: (messageId: String, stageId: String) -> Boolean = { _, _ -> false },
+    motionOf: (String, String) -> Boolean? = { _, _ -> null },
     deliveryLookup: ((ChatMessage) -> Boolean)? = null,
 ): ChatListBuildResult {
     val items = ArrayList<ChatItem>()
@@ -360,17 +364,19 @@ internal fun buildChatListItems(
                 emitted = true
                 gap = if (expanded) ChatItemSpacing.AfterStageHeaderExpanded else ChatItemSpacing.AfterStageHeaderCollapsed
             }
+            val motion = motionOf(messageId, stage.id)
             stage.units.forEachIndexed { unitIndex, unit ->
                 when (unit) {
-                    is ChatStageUnit.Reasoning -> if (expanded) {
-                        items += ChatStageReasoningItem(messageId = messageId, block = unit.block, topGap = gap)
+                    is ChatStageUnit.Reasoning -> if (expanded || motion == false) {
+                        items += ChatStageReasoningItem(messageId = messageId, block = unit.block, topGap = gap, foldMotion = motion)
                         emitted = true
                         gap = ChatItemSpacing.AfterReasoning
                     }
-                    is ChatStageUnit.ToolGroup -> if (expanded) {
+                    is ChatStageUnit.ToolGroup -> if (expanded || motion == false) {
                         items += ChatStageToolGroupItem(
                             messageId = messageId,
                             groupId = unit.groupId,
+                            foldMotion = motion,
                             tools = unit.tools,
                             viewedImages = unit.viewedImages,
                             gate = inlineGate?.takeIf { gate -> unit.tools.any { it.id == gate.toolCallId } || gate.toolCallId.isBlank() },
