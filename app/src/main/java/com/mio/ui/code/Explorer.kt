@@ -1,5 +1,6 @@
 package com.mio.ui.code
 
+import com.mio.ui.fileDrag
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.*
@@ -263,7 +264,9 @@ internal fun ExplorerItem(row: ExplorerRow, selected: Boolean, expanded: Boolean
                     }
                 }
             }
-        }.combinedClickable(interactionSource = source, indication = null, onClick = activate, onLongClick = { menu(bounds) })
+        }.then(if (row.folder) Modifier.combinedClickable(interactionSource = source, indication = null,
+            onClick = activate, onLongClick = { menu(bounds) }) else Modifier.fileDrag(row.path, indent + 12) { latest(bounds) }
+            .combinedClickable(interactionSource = source, indication = null, onClick = activate))
         .padding(start = (4 + indent).dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         if (row.folder) {
             Icon(Icons.Rounded.KeyboardArrowRight, if (expanded) "折叠" else "展开",

@@ -77,7 +77,12 @@ internal fun AgentModelPicker(
     val source = thread.modelSource ?: ModelSourceRef.fromThread(thread)?.source
     val sourceAware = thread.backend != AgentBackend.NONE && ModelSourceCatalog.supportsSource(thread.backend)
     val providerMode = sourceAware && source == ModelSource.PROVIDER
-    val legacy = sourceAware && !thread.isDraft && source == null
+    val auth by graph.agent.officialAuth.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(expanded, thread.backend, source) {
+        if (expanded && !providerMode && (source != null || thread.backend == AgentBackend.ANTIGRAVITY))
+            graph.agent.refreshOfficialAuth(thread.backend.wire)
+    }
+    val legacy = sourceAware && thread.backend != AgentBackend.DSH && !thread.isDraft && source == null
     val channelModels = remember(thread.id, thread.modelChannelId, channels, providers) {
         graph.agent.channelModelsFor(thread)
     }
@@ -88,26 +93,20 @@ internal fun AgentModelPicker(
         providerSource = providerMode,
         channelModels = channelModels,
     )
-    val currentRequest = remember(caps?.model, caps?.models, displayModel, providerMode) {
-        val model = caps?.model.orEmpty()
-        caps?.models?.firstOrNull { option ->
-            option.id == model || option.label == model || ModelLabels.extractModelId(option.label) == displayModel
-        }?.id ?: model
-    }
-
+    val currentRequest = caps?.model.orEmpty()
     // 当前服务商的模型以主机按来源裁剪后的能力为准；其他服务商用于原子切换，槽位映射与主机一致。
     val baseChoices = remember(thread.backend, channels.channels, providers, providerMode, thread.id, thread.modelChannelId) {
         if (providerMode) ModelSourceCatalog.candidatesFor(thread.backend, channels.channels, providers) else emptyList()
     }
-    val scopedCurrent = remember(caps?.models, caps?.model, providerMode) {
+    val scopedCurrent = remember(caps?.models, caps?.model, providerMode, baseChoices, thread.modelChannelId) {
         val options = caps?.models.orEmpty()
         if (!providerMode) emptyList() else options.mapNotNull { option ->
             val actual = ModelSourceCatalog.actualModelOf(options, option.id) ?: return@mapNotNull null
-            ProviderModelChoice(modelId = actual, requestModelId = option.id, displayName = actual)
+            ProviderModelChoice(modelId = actual, requestModelId = option.id, displayName = baseChoices.find { it.id == thread.modelChannelId }?.models?.find { it.modelId == actual }?.displayName ?: actual)
         }
     }
     val currentProviderId = thread.modelChannelId
-        ?: baseChoices.firstOrNull { it.models.any { model -> model.requestModelId == currentRequest || model.displayName == displayModel } }?.id
+        ?: baseChoices.firstOrNull { it.models.any { model -> model.requestModelId == currentRequest || model.modelId == displayModel } }?.id
         ?: baseChoices.firstOrNull()?.id
     val providerChoices = if (!providerMode) emptyList() else buildList {
         baseChoices.forEach { choice ->
@@ -118,12 +117,15 @@ internal fun AgentModelPicker(
         }
     }
 
+    val currentName = if (providerMode) providerChoices.find { it.id == currentProviderId }?.models
+        ?.find { it.requestModelId == currentRequest || it.modelId == displayModel }?.displayName ?: displayModel
+        else caps?.models?.find { it.id == currentRequest }?.let(::officialOptionDisplay) ?: displayModel
     val effort = caps?.effort?.let(::effortTitle)
     val summary = when {
         legacy -> "旧会话"
         caps == null && setupHint == null && !busy -> "模型未加载"
         else -> listOfNotNull(
-            displayModel.takeIf { it.isNotBlank() },
+            currentName.takeIf { it.isNotBlank() },
             effort?.takeIf { displayModel.isNotBlank() && !legacy },
         ).joinToString("  ")
     }
@@ -174,7 +176,8 @@ internal fun AgentModelPicker(
                             graph.threads.newThread(thread.backend)
                         }
                     } else {
-                        ChoiceRow("模型", displayModel.ifBlank { "—" }) { page = 1 }
+                        if (!providerMode) com.mio.ui.components.QuotaView(auth[thread.backend.wire], "$currentName $currentRequest")
+                        ChoiceRow("模型", currentName.ifBlank { "—" }) { page = 1 }
                         if (!caps?.efforts.isNullOrEmpty()) ChoiceRow("推理等级", effort ?: caps.effort.orEmpty()) { page = 2 }
                         // 最近一次已完成回复的用量只读展示：只出现在根页且非旧会话，用分隔线与下一轮可选设置区分；
                         // 不用带“›”的 ChoiceRow 或可点 PopupOption，避免被当成可切换的模型/推理选项。长模型名允许换行。
@@ -182,7 +185,11 @@ internal fun AgentModelPicker(
                             PopupDivider()
                             PopupHeading("最近回复")
                             Text(
-                                text = usage.text,
+                                text = usage.copy(model = when (usage.model) {
+                                    displayModel, currentRequest -> currentName
+                                    else -> providerChoices.find { it.id == currentProviderId }?.models
+                                        ?.find { it.modelId == usage.model }?.displayName ?: usage.model
+                                }).text,
                                 color = palette.textMuted,
                                 fontSize = DeskType.caption,
                                 lineHeight = 18.sp,
@@ -235,7 +242,7 @@ internal fun AgentModelPicker(
                                 if (items.isNotEmpty()) PopupHeading(if (provider.id == currentProviderId) "${provider.name} · 当前" else provider.name)
                                 items.forEach { model ->
                                     count++
-                                    val selected = provider.id == currentProviderId && (model.requestModelId == currentRequest || model.displayName == displayModel)
+                                    val selected = provider.id == currentProviderId && (model.requestModelId == currentRequest || model.modelId == displayModel)
                                     PopupOption(model.displayName, null, selected) {
                                         expanded = false
                                         if (provider.id != currentProviderId) {
@@ -278,7 +285,7 @@ internal fun AgentModelPicker(
                             options.forEach { option ->
                                 count++
                                 val shown = officialOptionDisplay(option)
-                                val selected = option.id == currentRequest || option.id == caps.model || shown == displayModel
+                                val selected = option.id == currentRequest || option.id == caps.model
                                 PopupOption(shown, null, selected) {
                                     expanded = false
                                     graph.agent.setModel(thread.id, option.id, graph.shell::showToast)
@@ -315,15 +322,8 @@ internal fun AgentModelPicker(
     }
 }
 
-/** 官方能力选项显示真实模型 ID；Claude 槽位若带真实模型 label，优先显示 label。 */
-private fun officialOptionDisplay(option: AgentOption): String {
-    val id = ModelLabels.extractModelId(option.id)
-    if (id in NativeModelRouting.claudeSlots) {
-        val label = ModelLabels.extractModelId(option.label)
-        if (label.isNotBlank()) return label
-    }
-    return id
-}
+private fun officialOptionDisplay(option: AgentOption): String =
+    option.label.takeIf { it.isNotBlank() && it != option.id && !it.startsWith("[") } ?: ModelLabels.display(option.id)
 
 @Composable
 private fun ChoiceRow(title: String, value: String, onClick: () -> Unit) {

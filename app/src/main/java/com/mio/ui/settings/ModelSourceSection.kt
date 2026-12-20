@@ -356,6 +356,7 @@ private fun OfficialAccountBlock(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                if (state == OfficialLoginState.LOGGED_IN) com.mio.ui.components.QuotaView(auth)
                 SettingsReveal(visible = account != null, durationMillis = 190) {
                     account?.let {
                         Text("账号：$it", color = palette.textSecondary, fontSize = SettingsType.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)

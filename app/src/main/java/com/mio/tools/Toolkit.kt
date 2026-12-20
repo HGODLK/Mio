@@ -1,5 +1,6 @@
 package com.mio.tools
 
+import com.mio.ui.components.menuTransition
 import androidx.compose.animation.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -34,7 +35,7 @@ internal enum class Page(val title:String){
 
 @Composable internal fun Toolkit(graph:AppGraph,t:ChatThread,start:Page,use:(String)->Unit,close:()->Unit) {
     var page by remember { mutableStateOf(start) }
-    DeskModalDialog(close,Modifier.widthIn(max=680.dp).fillMaxWidth(.94f)) { dismiss ->
+    DeskModalDialog(close,Modifier.widthIn(max=680.dp).fillMaxWidth(.94f), animateSize = false) { dismiss ->
         Row(Modifier.fillMaxWidth(),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
             if(page!=Page.HOME) Action("返回"){page=Page.HOME}
             Text(page.title,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
@@ -42,7 +43,7 @@ internal enum class Page(val title:String){
         }
         AnimatedContent(page,Modifier.weight(1f,false),transitionSpec={
             val sign=if(targetState==Page.HOME) -1 else 1
-            (slideInVertically { sign*it/6 }+fadeIn()) togetherWith (slideOutVertically { -sign*it/6 }+fadeOut())
+            menuTransition(sign)
         },label="资料库导航") { p ->
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
                 when(p){

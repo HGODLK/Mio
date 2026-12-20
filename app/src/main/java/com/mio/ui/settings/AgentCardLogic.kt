@@ -11,12 +11,10 @@ import java.util.Locale
  * Compose 只负责渲染，方便 JVM 单测直接覆盖入口唯一性与状态文案。
  */
 
-/** 卡内来源子区的三种形态：DSH 只有服务商；Claude Code / Codex 可切换来源；Antigravity 只有官方账号。 */
 internal enum class AgentSourceKind { DSH_PROVIDER, SWITCHABLE, OFFICIAL_ONLY }
 
 internal fun agentSourceKind(backend: AgentBackend): AgentSourceKind? = when {
     backend == AgentBackend.NONE -> null
-    backend == AgentBackend.DSH -> AgentSourceKind.DSH_PROVIDER
     ModelSourceCatalog.supportsSource(backend) -> AgentSourceKind.SWITCHABLE
     else -> AgentSourceKind.OFFICIAL_ONLY
 }
@@ -48,7 +46,7 @@ internal fun agentCardActionState(
         primaryLabel = if (inUse) "使用中" else "使用",
         primaryStatic = inUse,
         primaryEnabled = !inUse,
-        maintenanceLabel = if (installed) "重装/更新" else "下载",
+        maintenanceLabel = if (installed) "更新" else "下载",
         maintenanceEnabled = engineReady && !working,
     )
 }
@@ -116,9 +114,8 @@ internal fun officialAuthActions(state: OfficialLoginState, allowLogout: Boolean
     else -> if (allowLogout) listOf(OfficialAuthAction.RELOGIN, OfficialAuthAction.LOGOUT) else listOf(OfficialAuthAction.RELOGIN)
 }
 
-/** 主机当前只支持 Claude Code / Codex 退出官方登录；DSH 无账号登录，Antigravity 只能在自身 CLI 退出。 */
 internal fun officialLogoutSupported(backend: AgentBackend): Boolean =
-    backend == AgentBackend.CLAUDE_CODE || backend == AgentBackend.CODEX
+    ModelSourceCatalog.supportsSource(backend)
 
 internal fun officialAuthActionLabel(action: OfficialAuthAction): String = when (action) {
     OfficialAuthAction.LOGIN -> "登录"

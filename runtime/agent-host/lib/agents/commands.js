@@ -326,7 +326,7 @@ export function createAgentCommands(hub, {
         if (!['status', 'login', 'cancel', 'submit', 'logout'].includes(message.action)) throw bad('action must be status, login, cancel, submit or logout');
         if (message.type !== undefined && message.type !== 'oauth' && message.type !== 'api_key') throw bad('type must be oauth or api_key');
         return hub.authBackend(str(message.backend, 128) ?? '', message.action, str(message.loginId, 128), message.force === true, message.code,
-          str(message.provider, 128), message.type);
+          str(message.provider, 128), message.type, message.includeUsage === true);
       }
       if (message.action !== 'status' && message.action !== 'login') throw bad('action must be status or login');
       return hub.auth(str(message.key, 1024) ?? '', message.action);

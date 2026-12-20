@@ -1,5 +1,6 @@
 package com.mio.ui.code
 
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
@@ -477,11 +478,15 @@ private fun CodeTextField(
 private data class StyleInterval(val start: Int, val end: Int, val style: SpanStyle)
 
 private class CodeSyntaxTransformation(private val language: String, palette: com.mio.theme.DeskPalette) : VisualTransformation {
-    private val comment = SpanStyle(color = palette.textMuted)
-    private val stringStyle = SpanStyle(color = palette.cdp)
-    private val keyword = SpanStyle(color = palette.dshAccent, fontWeight = FontWeight.SemiBold)
-    private val number = SpanStyle(color = palette.claudeAccent)
-    private val heading = SpanStyle(color = palette.dshAccent, fontWeight = FontWeight.SemiBold)
+    private val dark = palette.base.luminance() < .45f
+    private fun tone(night: Long, day: Long) = SpanStyle(color = Color(if (dark) night else day))
+    private val comment = tone(0xFF83AD69, 0xFF48743C)
+    private val stringStyle = tone(0xFFCE9178, 0xFFA03519)
+    private val keyword = tone(0xFF69B4EE, 0xFF1755AC)
+    private val number = tone(0xFFB5CEA8, 0xFF197455)
+    private val type = tone(0xFF4EC9B0, 0xFF007673)
+    private val call = tone(0xFFDCDCAA, 0xFF795511)
+    private val heading = keyword.copy(fontWeight = FontWeight.Bold)
 
     override fun filter(text: AnnotatedString): TransformedText {
         val raw = text.text
@@ -492,6 +497,11 @@ private class CodeSyntaxTransformation(private val language: String, palette: co
             }
         }
         if (language == "markdown") {
+            collect(Regex("""\[[^]\n]+]\([^)\n]+\)"""), keyword.copy(textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline))
+            collect(Regex("""\*\*[^*\n]+\*\*"""), SpanStyle(fontWeight = FontWeight.Bold))
+            collect(Regex("""(?m)^\s*(?:>|[*+-] |\d+\. )"""), comment)
+            collect(Regex("""</?[\w-]+|/?>"""), type)
+            collect(Regex(""""[^"\n]*""""), stringStyle)
             raw.lineSequence().fold(0) { offset, line ->
                 if (line.startsWith("#")) intervals += StyleInterval(offset, offset + line.length, heading)
                 Regex("`[^`]+`").findAll(line).forEach { intervals += StyleInterval(offset + it.range.first, offset + it.range.last + 1, stringStyle) }
@@ -500,7 +510,12 @@ private class CodeSyntaxTransformation(private val language: String, palette: co
         } else if (language != "csv") {
             collect(Regex("//[^\\n]*|/\\*.*?\\*/", RegexOption.DOT_MATCHES_ALL), comment)
             collect(Regex("\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'"), stringStyle)
+            if (language in setOf("python", "shell", "ruby", "yaml")) collect(Regex("#[^\\n]*"), comment)
+            if (language == "sql") collect(Regex("--[^\\n]*"), comment)
             val words = when (language) {
+                "sql" -> setOf("select","from","where","join","on","group","by","order","as","insert","into","update","set","and","or","limit","create","table","null")
+                "shell", "ruby" -> setOf("def","do","done","end","in","then","if","fi","else","for","export","function","return")
+
                 "kotlin" -> setOf("fun", "val", "var", "if", "else", "when", "for", "while", "return", "class", "data", "object", "package", "import", "private", "internal", "suspend", "true", "false", "null")
                 "json" -> setOf("true", "false", "null")
                 "clojure" -> setOf("ns", "def", "defn", "let", "fn", "if", "do", "when", "loop", "recur", "true", "false", "nil")
@@ -509,16 +524,21 @@ private class CodeSyntaxTransformation(private val language: String, palette: co
                 "functional" -> setOf("module", "import", "data", "def", "defmodule", "end", "do", "fn", "case", "of", "where", "let", "in", "if", "else", "then")
                 else -> setOf("if", "else", "for", "while", "return", "class", "function", "const", "let", "true", "false", "null")
             }
-            collect(Regex("\\b(${words.joinToString("|")})\\b"), keyword)
+            collect(Regex((if (language == "sql") "(?i)" else "") + "\\b(${words.joinToString("|")})\\b"), keyword)
             collect(Regex("\\b\\d+(?:\\.\\d+)?\\b"), number)
         }
+        if (language !in setOf("csv", "markdown")) {
+            collect(Regex("""\b[A-Z][A-Za-z0-9_]*\b"""), type)
+            collect(Regex("""\b[A-Za-z_]\w*(?=\s*\()"""), call)
+            collect(Regex("""@\w+"""), number)
+        }
         val builder = AnnotatedString.Builder().apply { append(raw) }
-        val accepted = mutableListOf<IntRange>()
+        val covered = java.util.BitSet(raw.length)
         intervals.forEach { interval ->
-            val range = interval.start until interval.end
-            if (accepted.none { it.first < interval.end && interval.start <= it.last }) {
+            val next = covered.nextSetBit(interval.start)
+            if (next < 0 || next >= interval.end) {
                 builder.addStyle(interval.style, interval.start, interval.end)
-                accepted += range
+                covered.set(interval.start, interval.end)
             }
         }
         return TransformedText(builder.toAnnotatedString(), OffsetMapping.Identity)
@@ -534,6 +554,10 @@ private fun languageFor(path: String): String = when (path.substringAfterLast('.
     "json" -> "json"
     "md", "markdown" -> "markdown"
     "csv" -> "csv"
+    "sql" -> "sql"
+    "sh", "ps1", "bash" -> "shell"
+    "rb" -> "ruby"
+    "yaml", "yml" -> "yaml"
     "xml", "html", "htm" -> "xml"
     else -> "text"
 }

@@ -47,7 +47,7 @@ class AgentCardLogicTest {
     @Test
     fun maintenanceButtonFollowsInstallAndRuntimeState() {
         val installed = agentCardActionState(AgentBackend.CODEX, AgentBackend.DSH, installed = true, engineReady = true, working = false)
-        assertEquals("重装/更新", installed.maintenanceLabel)
+        assertEquals("更新", installed.maintenanceLabel)
         assertTrue(installed.maintenanceEnabled)
 
         val missing = agentCardActionState(AgentBackend.CODEX, AgentBackend.DSH, installed = false, engineReady = true, working = false)
@@ -88,7 +88,7 @@ class AgentCardLogicTest {
 
     @Test
     fun sourceKindDecidesWhereEachEntryLives() {
-        assertEquals(AgentSourceKind.DSH_PROVIDER, agentSourceKind(AgentBackend.DSH))
+        assertEquals(AgentSourceKind.SWITCHABLE, agentSourceKind(AgentBackend.DSH))
         assertEquals(AgentSourceKind.SWITCHABLE, agentSourceKind(AgentBackend.CLAUDE_CODE))
         assertEquals(AgentSourceKind.SWITCHABLE, agentSourceKind(AgentBackend.CODEX))
         assertEquals(AgentSourceKind.OFFICIAL_ONLY, agentSourceKind(AgentBackend.ANTIGRAVITY))
@@ -96,7 +96,7 @@ class AgentCardLogicTest {
 
         // 模型来源分段只在可切换来源的 Claude Code / Codex 卡出现；DSH 与 Antigravity 不显示分段。
         val segmented = backends.filter { agentSourceKind(it) == AgentSourceKind.SWITCHABLE }
-        assertEquals(listOf(AgentBackend.CLAUDE_CODE, AgentBackend.CODEX), segmented)
+        assertEquals(listOf(AgentBackend.DSH, AgentBackend.CLAUDE_CODE, AgentBackend.CODEX), segmented)
         // “管理服务商 ›”只在 DSH（服务商）与 Claude Code / Codex（可切换来源）卡内各出现一次。
         val manageEntry = backends.filter {
             agentSourceKind(it) == AgentSourceKind.DSH_PROVIDER || agentSourceKind(it) == AgentSourceKind.SWITCHABLE
@@ -154,7 +154,7 @@ class AgentCardLogicTest {
         assertTrue(officialLogoutSupported(AgentBackend.CLAUDE_CODE))
         assertTrue(officialLogoutSupported(AgentBackend.CODEX))
         assertFalse(officialLogoutSupported(AgentBackend.ANTIGRAVITY))
-        assertFalse(officialLogoutSupported(AgentBackend.DSH))
+        assertTrue(officialLogoutSupported(AgentBackend.DSH))
     }
 
     @Test

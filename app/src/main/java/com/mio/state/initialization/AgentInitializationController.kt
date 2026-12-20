@@ -314,7 +314,10 @@ class AgentInitializationController(
             backendId = thread.backend.wire,
             providerId = sourceRef?.takeIf { it.source == ModelSource.PROVIDER }?.channelId,
             modelId = modelDisplay,
-            modelDisplayName = modelDisplay,
+            modelDisplayName = providers.providers.value.find { it.id == sourceRef?.channelId }?.models
+                ?.find { it.id == modelDisplay }?.displayName?.takeIf { it.isNotBlank() }
+                ?: caps.models.find { it.id == caps.model }?.label?.takeIf { it.isNotBlank() && it != caps.model }
+                ?: ModelLabels.display(modelDisplay),
             availableModels = caps.models,
             permissionModes = modes,
             selectedPermission = caps.mode,

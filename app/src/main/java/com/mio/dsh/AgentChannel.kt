@@ -198,8 +198,8 @@ class AgentChannel(private val client: DshClient, private val scope: CoroutineSc
     suspend fun install(backend: String, version: String? = null): AgentInstallResult =
         AgentInstallResult.fromJson(request("install", JSONObject().put("backend", backend).put("version", version), 10 * 60_000L) ?: JSONObject())
 
-    suspend fun authStatus(backend: String, loginId: String? = null): AgentBackendAuthView {
-        val args = JSONObject().put("backend", backend).put("action", "status")
+    suspend fun authStatus(backend: String, loginId: String? = null, includeUsage: Boolean = false): AgentBackendAuthView {
+        val args = JSONObject().put("backend", backend).put("action", "status").put("includeUsage", includeUsage)
         if (loginId != null) args.put("loginId", loginId)
         return AgentBackendAuthView.fromJson(request("auth", args) ?: JSONObject())
     }

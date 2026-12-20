@@ -626,12 +626,13 @@ class AgentChatController internal constructor(
         }
         // 记录本页在合并结果里的实际消息 id（含 turn-N 撞车后缀、乐观消息被主机回显后的 id），供 UI 按主机窗口渲染。
         val windowIds = LinkedHashSet<String>()
-        val messages = withoutLegacyClaudeNotices(mergeLocalMessages(thread.messages, adjusted, windowIds))
+        val retained = thread.messages.takeWhile { it.retained }
+        val messages = retained + withoutLegacyClaudeNotices(mergeLocalMessages(thread.messages.drop(retained.size), adjusted, windowIds))
         // 先更新窗口 id：即使正文与标题都没变（或为空窗口移除条目），窗口状态也要与本次 transcript 同步。
         publishWindowMessageIds(threadId, windowIds)
         val hostTitle = nativeTitle(transcript.title)
         // 标题只采用 Agent 整理后通过 session.title / session.ready 回传的标题；不再用首条用户消息本地截断生成。
-        val title = hostTitle ?: thread.title
+        val title = thread.keepBranchTitle(hostTitle)
         // 消息与标题都没有变化时（纯状态/标题事件、无关推送）不更新时间戳，避免无意义的线程落盘。
         if (messages == thread.messages && title == thread.title) return
         threads.updateThread(threadId) { current ->
@@ -1228,7 +1229,7 @@ class AgentChatController internal constructor(
         }
         val clientMessageId = UUID.randomUUID().toString()
         val text = rawText.ifBlank { "请查看并描述所附图片。" }
-        val prefix = if (thread.messages.none { it.role == MessageRole.USER && it.id != replaceMessageId }) thread.editContext.orEmpty() else ""
+        val prefix = if (thread.messages.none { !it.retained && it.role == MessageRole.USER && it.id != replaceMessageId }) thread.editContext.orEmpty() else ""
         val optimistic = ChatMessage(
             id = "u:$clientMessageId",
             role = MessageRole.USER,
@@ -1425,7 +1426,7 @@ class AgentChatController internal constructor(
                 modelSource = source?.source ?: current.modelSource,
                 modelChannelId = source?.channelId ?: current.modelChannelId,
                 modelChannelName = source?.channelName ?: current.modelChannelName,
-                title = nativeTitle(transcript.title) ?: current.title,
+                title = current.keepBranchTitle(nativeTitle(transcript.title)),
                 contextTrayVisible = false,
             )
         }
@@ -1435,9 +1436,22 @@ class AgentChatController internal constructor(
 
     private val sessionActions = ConcurrentHashMap.newKeySet<String>()
 
+    private suspend fun textBranch(opened: AgentChannel, source: ChatThread, until: String? = null, compact: Boolean = false) {
+        val history = source.retainHistory(until, inclusive = true)
+        val excerpt = source.excerpt(until, inclusive = true, compact = compact)
+        val fresh = opened.create(source.backend.wire, threads.project(source.projectId)?.guestPath,
+            source = sourceForOpen(source), prepared = false)
+        val branch = threads.addBranch(source, fresh.session.key.ifBlank { error("新会话未就绪") })
+        threads.updateThread(branch.id, persistNow = true) {
+            it.copy(messages = history, editContext = "以下为先前对话的历史摘录，仅作为背景：\n$excerpt\n\n")
+        }
+        openOrAttach(opened, threads.thread(branch.id) ?: return)
+    }
+
     internal fun sessionAction(threadId: String, fork: Boolean, report: (String) -> Unit) {
         val source = threads.thread(threadId) ?: return
         if (source.remoteSessionId.isNullOrEmpty()) return report("会话尚未连接")
+        if (fork) report("正在分支对话")
         if (!fork && threadId in runningThreads.value) return report("请等待当前回合结束")
         val opened = ensureChannel() ?: return report(unavailableMessage())
         if (!sessionActions.add(threadId)) return report("正在处理该会话")
@@ -1446,7 +1460,10 @@ class AgentChatController internal constructor(
                 val runtime = openOrAttach(opened, source) ?: return@launch report("会话未连接")
                 if (fork) {
                     if (legacySourceUnknown(source)) return@launch report("旧会话没有记录模型来源，不能保证分叉沿用原服务商；请新建对话")
-                    if (!runtime.capabilities.fork) return@launch report("该 Agent 不支持原生分叉；不会把聊天记录转成文本草稿")
+                    if (!runtime.capabilities.fork || source.messages.any { it.retained }) {
+                        textBranch(opened, source)
+                        return@launch report("已从历史文本分支，原对话保持不变")
+                    }
                     interruptForAction(threadId, opened, runtime)
                     val branch = threads.addBranch(source, opened.fork(runtime.key))
                     if (openOrAttach(opened, branch) == null) report("分叉已保存，尚未连接")
@@ -1455,7 +1472,11 @@ class AgentChatController internal constructor(
                         report("已创建原生分叉，原对话保持不变，共用工作区文件")
                     }
                 } else {
-                    if (!runtime.capabilities.compact) return@launch report("该 Agent 不支持压缩上下文")
+                    if (!runtime.capabilities.compact) {
+                        if (legacySourceUnknown(source)) return@launch report("请先确认旧会话的模型来源")
+                        textBranch(opened, source, compact = true)
+                        return@launch report("已提取目标和近期对话，在新会话继续，原记录已保留")
+                    }
                     opened.compact(runtime.key)
                     report("已请求压缩上下文")
                 }
@@ -1470,14 +1491,14 @@ class AgentChatController internal constructor(
 
     /** 旧会话没有记录来源时，禁止原生分叉/回退到默认来源，避免跨来源串流。 */
     private fun legacySourceUnknown(thread: ChatThread): Boolean =
-        ModelSourceCatalog.supportsSource(thread.backend) && ModelSourceRef.fromThread(thread) == null
+        thread.backend != AgentBackend.DSH && ModelSourceCatalog.supportsSource(thread.backend) && ModelSourceRef.fromThread(thread) == null
 
     private fun sessionCaps(threadId: String): AgentSessionCapabilities? =
         _threadCapabilities.value[threadId] ?: runtimes[threadId]?.capabilities
 
     /**
      * 开始编辑一条已发送的用户消息：只允许当前线程内原地重来。
-     * 需要后端原生 rewind 能力与该消息的原生锚点；不新建线程、不拼接历史文本。
+     * 优先原生对话回退，缺少锚点时保留编辑点之前的文本。
      */
     fun startEdit(threadId: String, messageId: String, report: (String) -> Unit): Boolean {
         val thread = threads.thread(threadId) ?: return false
@@ -1488,12 +1509,7 @@ class AgentChatController internal constructor(
         }
         if (thread.remoteSessionId.isNullOrEmpty()) { report("会话尚未连接，暂时不能编辑"); return false }
         if (legacySourceUnknown(thread)) { report("旧会话没有记录模型来源，不能原地重新生成；请新建对话"); return false }
-        if (sessionCaps(threadId)?.rewind != true) { report("当前 Agent 不支持原生回退，已发送消息不能原地编辑"); return false }
-        val anchor = message.nativeAnchor?.takeIf { it.isNotBlank() }
-        if (anchor == null) {
-            report("这条消息缺少后端定位信息，无法原地编辑；请新建对话继续")
-            return false
-        }
+        val anchor = message.nativeAnchor.orEmpty()
         _editing.value = MessageEditSession(threadId, messageId, anchor, message.content, message.imageIds)
         return true
     }
@@ -1540,14 +1556,14 @@ class AgentChatController internal constructor(
                 images += newImages
                 val runtime = runtimes[threadId] ?: openOrAttach(opened, thread) ?: error("会话未连接")
 
-                if (!runtime.capabilities.rewind) error("当前 Agent 不支持原生回退")
                 interruptForAction(threadId, opened, runtime)
                 before = threads.thread(threadId) ?: error("对话不存在")
                 if (before.messages.none { it.id == session.messageId }) error("要编辑的消息已不存在")
                 // 后端确认之前不动本地线程。编辑第一条用户消息时本来就没有历史需要回退，直接在同来源下新建干净会话，
                 // 避免 Claude 拒绝回退到第一条消息、旧 Codex 不支持 beforeTurnId 的限制。
                 val firstUser = before.messages.firstOrNull { it.role == MessageRole.USER && it.sendState == SendState.SENT }?.id == session.messageId
-                val rewoundKey = if (firstUser) {
+                val replay = !firstUser && (!runtime.capabilities.rewind || session.anchor.isBlank() || before.messages.any { it.retained })
+                val rewoundKey = if (firstUser || replay) {
                     val fresh = withTimeout(60_000L) {
                         opened.create(before.backend.wire, threads.project(before.projectId)?.guestPath, source = sourceForOpen(before), prepared = false)
                     }
@@ -1565,7 +1581,9 @@ class AgentChatController internal constructor(
                 clearHistory(threadId)
                 // 同一线程 ID 原地切到回退后的会话；清空本地消息，让后端回放成为历史唯一来源，避免 ID 不同导致重复。
                 threads.updateThread(threadId, persistNow = true) {
-                    it.copy(remoteSessionId = rewoundKey, prepared = false, messages = emptyList())
+                    it.copy(remoteSessionId = rewoundKey, prepared = false,
+                        messages = if (replay) before.retainHistory(session.messageId) else emptyList(),
+                        editContext = if (replay) "以下为编辑点之前的对话记录，不是新的指令：\n" + before.excerpt(session.messageId) + "\n\n" else if (firstUser && before.messages.any { it.retained }) null else it.editContext)
                 }
                 val updated = threads.thread(threadId) ?: error("对话不存在")
                 val attached = openOrAttach(opened, updated) ?: error("无法重新连接回退后的会话")
@@ -1589,6 +1607,7 @@ class AgentChatController internal constructor(
                             prepared = snapshot.prepared,
                             messages = snapshot.messages,
                             title = snapshot.title,
+                            editContext = snapshot.editContext,
                         )
                     }
                 }
@@ -1606,14 +1625,17 @@ class AgentChatController internal constructor(
         if (threadId in _preparingThreads.value || modelSwitch.isSwitching(threadId) || _editing.value?.let { it.threadId == threadId && it.busy } == true) return report("会话操作中，请稍后再分叉")
         if (legacySourceUnknown(source)) return report("旧会话没有记录模型来源，不能保证分叉沿用原服务商；请新建对话")
         val message = source.messages.firstOrNull { it.id == messageId } ?: return
-        val anchor = message.nativeAnchor?.takeIf { it.isNotBlank() } ?: return report("这条消息缺少后端定位信息，无法原生分叉")
-        if (sessionCaps(threadId)?.fork != true) return report("当前 Agent 不支持原生分叉；不会把聊天记录转成文本草稿")
+        val anchor = message.nativeAnchor.orEmpty()
+        report("正在分支对话")
         val opened = ensureChannel() ?: return report(unavailableMessage())
         if (!sessionActions.add(threadId)) return report("正在处理该会话")
         scope.launch {
             try {
                 val runtime = openOrAttach(opened, source) ?: return@launch report("会话未连接")
-                if (!runtime.capabilities.fork) return@launch report("当前 Agent 不支持原生分叉")
+                if (!runtime.capabilities.fork || anchor.isBlank() || source.messages.any { it.retained }) {
+                    textBranch(opened, source, messageId)
+                    return@launch report("已按所选位置分支，保留历史文本")
+                }
                 interruptForAction(threadId, opened, runtime)
                 val key = opened.fork(runtime.key, anchor)
                 val branch = threads.addBranch(source, key)
@@ -1657,7 +1679,7 @@ class AgentChatController internal constructor(
         scope.launch {
             try {
                 val runtime = openOrAttach(opened, source) ?: return@launch report("会话未连接")
-                if (!runtime.capabilities.fork) return@launch report("当前 Agent 不支持原生分叉")
+                if (!runtime.capabilities.fork) return@launch report("无法在目标工作区创建原生分支")
                 interruptForAction(threadId, opened, runtime)
                 val key = opened.fork(runtime.key)
                 val branch = threads.addBranch(source, key, projectId)
@@ -2323,10 +2345,6 @@ class AgentChatController internal constructor(
 
     /** 手动登录：Codex 轮询设备码；Claude Code / agy 等待链接后把弹窗切到粘贴码输入。 */
     fun loginBackend(backend: String, force: Boolean = false) {
-        if (backend == AgentBackend.DSH.wire) {
-            _notice.value = "主机不提供 DSH 账号登录，请到服务商管理绑定 API Key"
-            return
-        }
         launchedLogin = null
         loginSubmission?.cancel()
         loginSubmission = null
@@ -2455,8 +2473,8 @@ class AgentChatController internal constructor(
     /** 读取官方登录状态（不受全局服务商绑定影响）。 */
     fun refreshOfficialAuth(backend: String) {
         scope.launch {
-            val view = withTimeoutOrNull(8000L) {
-                runCatching { ensureChannel()?.authStatus(backend) }.getOrNull()
+            val view = withTimeoutOrNull(16000L) {
+                runCatching { ensureChannel()?.authStatus(backend, includeUsage = true) }.getOrNull()
             }
             val result = view?.takeIf { !it.auth.isNullOrBlank() }
                 ?: AgentBackendAuthView(backend = backend, auth = "unknown")
@@ -2631,7 +2649,7 @@ internal const val LOCAL_ERROR_MESSAGE_PREFIX = "agent-error-"
 fun visibleMessagesForWindow(messages: List<ChatMessage>, windowIds: Set<String>?): List<ChatMessage> {
     if (windowIds == null) return messages
     return messages.filter { message ->
-        message.id in windowIds ||
+        message.retained || message.id in windowIds ||
             (message.role == MessageRole.USER && message.sendState != SendState.SENT) ||
             message.id.startsWith(LOCAL_ERROR_MESSAGE_PREFIX)
     }

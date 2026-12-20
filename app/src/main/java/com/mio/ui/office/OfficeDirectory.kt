@@ -1,6 +1,5 @@
 package com.mio.ui.office
 
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -28,22 +27,25 @@ internal fun officeFolders(paths: List<String>): List<String> = paths.flatMap { 
     path.indices.filter { path[it] == '/' }.map { path.substring(0, it) }
 }.distinct().sorted()
 
+internal fun inDirectory(path: String, folder: String?): Boolean =
+    folder == null || path.substringBeforeLast('/', "") == folder
+
 @Composable
 internal fun OfficeDirectory(controller: com.mio.state.OfficeController, project: String, files: List<WorkspaceFile>, selected: String?, open: (String) -> Unit) {
     var query by remember(project) { mutableStateOf("") }
-    var folder by remember(project) { mutableStateOf("") }
+    var folder by remember(project) { mutableStateOf<String?>(null) }
     var choosing by remember(project) { mutableStateOf(false) }
     var anchor by remember { mutableStateOf(Rect.Zero) }
-    AnchoredPopup(choosing, { choosing = false }, anchor, Modifier.width(254.dp), alignEnd = false, dropDown = true) {
+    AnchoredPopup(choosing, { choosing = false }, anchor, Modifier.width(300.dp), alignEnd = false) {
         val tree by controller.folderTree.collectAsState()
-        FolderTree(tree, folder) {
+        FolderTree(tree, folder.orEmpty()) {
             folder = it
             query = ""
             choosing = false
         }
     }
     val visible = remember(files, query, folder) {
-        files.filter { (folder.isEmpty() || it.relativePath.startsWith("$folder/")) && it.relativePath.contains(query.trim(), true) }
+        files.filter { inDirectory(it.relativePath, folder) && it.relativePath.contains(query.trim(), true) }
     }
     val palette = LocalDeskPalette.current
     val list = key(project, folder, query) { androidx.compose.foundation.lazy.rememberLazyListState() }
@@ -56,7 +58,7 @@ internal fun OfficeDirectory(controller: com.mio.state.OfficeController, project
         if (progress == 0f) return@Box
         Column(Modifier.fillMaxSize().wrapContentWidth(Alignment.Start, unbounded = true).width(188.dp)
             .graphicsLayer { alpha = progress; translationX = -18.dp.toPx() * (1f - progress) }.padding(6.dp)) {
-            Text("‹  ${folder.ifEmpty { "工作区" }}  ·  ${visible.size}", color = palette.accent,
+            Text("‹  ${folder?.ifEmpty { "根目录" } ?: "整个工作区"}  ·  ${visible.size}", color = palette.accent,
                 maxLines = 2, modifier = Modifier.fillMaxWidth().clickable { compact = !compact }.padding(8.dp))
             Text("选择文件夹", color = palette.textSecondary, fontSize = DeskType.detail,
                 modifier = BoundsReporter { anchor = it }.fillMaxWidth().clickable { choosing = true }.padding(8.dp))
@@ -78,24 +80,25 @@ internal fun OfficeDirectory(controller: com.mio.state.OfficeController, project
 }
 
 @Composable
-private fun FolderTree(tree: com.mio.state.OfficeController.Tree?, current: String, choose: (String) -> Unit) {
+private fun FolderTree(tree: com.mio.state.OfficeController.Tree?, current: String, choose: (String?) -> Unit) {
     var expanded by remember { mutableStateOf(officeFolders(listOf(current)).toSet() + current) }
     var selected by remember { mutableStateOf(current) }
     var query by remember { mutableStateOf("") }
     val files = tree?.files
     val groups = tree?.groups.orEmpty()
     val rows = remember(groups, expanded, query) {
-        if (query.isBlank()) explorerRows(groups, expanded)
+        if (query.isBlank()) explorerRows(groups, expanded).filterNot { it.path.substringAfterLast("/").startsWith("~$") }
         else files.orEmpty().filter { it.isDirectory && it.relativePath.contains(query.trim(), true) }
             .map { ExplorerRow(it.relativePath, it.relativePath, 0, true, "") }
     }
     val palette = LocalDeskPalette.current
-    WindowGlass(shape = androidx.compose.foundation.shape.RoundedCornerShape(DeskGlassDefaults.MenuCornerRadius)) {
-        Column(Modifier.fillMaxWidth().animateContentSize(com.mio.motion.deskTween(210)).padding(6.dp)) {
+    WindowGlass(animateSize = false, shape = androidx.compose.foundation.shape.RoundedCornerShape(DeskGlassDefaults.MenuCornerRadius)) {
+        Column(Modifier.fillMaxWidth().padding(6.dp)) {
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Text("工作区", fontSize = DeskType.caption, color = palette.textPrimary,
-                    modifier = Modifier.weight(1f).clickable { selected = ""; query = "" }.padding(8.dp))
-                Text("选择此目录", fontSize = DeskType.caption, color = palette.accent,
+                Text("整个工作区", fontSize = DeskType.caption, color = palette.accent, modifier = Modifier.clickable { choose(null) }.padding(8.dp))
+                Text("根目录", fontSize = DeskType.caption, color = palette.textPrimary,
+                    modifier = Modifier.weight(1f).clickable { choose("") }.padding(8.dp))
+                Text("选中目录", fontSize = DeskType.caption, color = palette.accent,
                     modifier = Modifier.clickable { choose(selected) }.padding(8.dp))
             }
             androidx.compose.foundation.text.BasicTextField(
@@ -119,7 +122,7 @@ private fun FolderTree(tree: com.mio.state.OfficeController.Tree?, current: Stri
                         if (row.path in expanded) expanded = expanded - row.path
                         else {
                             expanded = expanded + row.path
-                            val chain = explorerRows(groups, expanded).firstOrNull { it.path.startsWith(row.path + "/") && it.parent == row.parent }
+                            val chain = explorerRows(groups, expanded).filterNot { it.path.substringAfterLast("/").startsWith("~$") }.firstOrNull { it.path.startsWith(row.path + "/") && it.parent == row.parent }
                             if (chain != null) {
                                 selected = chain.path
                                 expanded = expanded + chain.path

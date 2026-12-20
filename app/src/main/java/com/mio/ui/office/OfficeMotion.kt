@@ -44,7 +44,7 @@ internal fun OfficeFullscreenGate(
     val progress = remember { Animatable(0f) }
     var closing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) { progress.animateTo(1f, deskTween(220)) }
+    LaunchedEffect(Unit) { progress.animateTo(1f, deskTween(240)) }
     val close: () -> Unit = {
         if (!closing) {
             closing = true
@@ -73,9 +73,7 @@ internal fun OfficeFullscreenGate(
                     Modifier.fillMaxSize().graphicsLayer {
                         val p = progress.value
                         alpha = p
-                        val scale = 0.94f + 0.06f * p
-                        scaleX = scale
-                        scaleY = scale
+                        translationY = -10.dp.toPx() * (1f - p)
                     },
                 ) {
                     content(close)

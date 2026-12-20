@@ -77,6 +77,7 @@ internal fun PilotBar(graph: AppGraph, recoveryTick: Int = 0) {
                 if (current.pending) SettingsChoice("允许本轮", true, requests::allow)
             }
             if (current.pending) {
+                SettingsChoice("允许本次对话", false, requests::allowConversation)
                 Text(
                     current.title + " · " + current.action + " " + current.url,
                     maxLines = 2,

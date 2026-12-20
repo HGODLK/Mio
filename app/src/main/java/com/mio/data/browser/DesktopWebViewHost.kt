@@ -97,6 +97,12 @@ class DesktopWebViewHost(context: Context) : FrameLayout(context) {
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         val layout = appliedLayout
         val action = event.actionMasked
+        if (event.isFromSource(android.view.InputDevice.SOURCE_TOUCHSCREEN)) {
+            when (action) {
+                MotionEvent.ACTION_DOWN -> parent?.requestDisallowInterceptTouchEvent(true)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> parent?.requestDisallowInterceptTouchEvent(false)
+            }
+        }
         if (action == MotionEvent.ACTION_DOWN) {
             onUserInteraction?.invoke()
             // 仅实际尺寸模式且存在溢出时，鼠标中键拖动平移窗口；其余事件原样交给原生分发。

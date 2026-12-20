@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { HarnessLogin, readUsage, accountModel } from './mio-login.mjs';
 // Live external-agent sessions on this host (Claude Code, Codex, ACP agents).
 //
 // A session belongs to the host, not to an App connection: it keeps running
@@ -269,6 +271,9 @@ export class AgentHub {
   #installing = new Map();
   #installTimeoutMs;
   #stopInstall = new AbortController();
+  #harness = new HarnessLogin();
+  #officialDsh = new AsyncLocalStorage();
+  #quota = new Map();
   #login = new AgentLogin({
     onComplete: id => {
       if (id === 'acp:agy') this.#agyOauthStatus = undefined;
@@ -472,8 +477,8 @@ export class AgentHub {
       const customSpecs = await this.#custom.list();
       const dshSpec = this.#dshAgent
         ? this.#applyCommandOverride(attachPresetAcpChannel(DSH_AGENT, {
-            resolveEnv: () => ({ ...this.#cliEnvDelta(), ...this.#resolveAcpEnv(module, 'acp:dsh'), ...(process.env.DESKONE_ACP === '1' ? { NODE_OPTIONS: '--import=' + new URL('./deskone-acp.mjs', import.meta.url).href } : {}) }),
-            resolveArgs: base => resolveDshArgs(base, this.#dataRoot,
+            resolveEnv: () => ({ ...this.#cliEnvDelta(), ...(this.#officialDsh.getStore() ? {} : this.#resolveAcpEnv(module, 'acp:dsh')), ...(process.env.DESKONE_ACP === '1' ? { NODE_OPTIONS: '--import=' + new URL('./deskone-acp.mjs', import.meta.url).href } : {}) }),
+            resolveArgs: base => this.#officialDsh.getStore() ? [...base, '--patch', join(this.#dataRoot,'official.patch.yml')] : resolveDshArgs(base, this.#dataRoot,
               this.#getChannels(module).resolveForBackend('acp:dsh')?.channel, this.#gateway?.endpointFor('acp:dsh')),
           }), 'acp:dsh', true)
         : undefined;
@@ -1017,6 +1022,17 @@ export class AgentHub {
    */
   async #prepareSource(backendId, source) {
     if (source === undefined || source === null) return { source: undefined, home: undefined, gateway: false };
+    if (backendId === 'acp:dsh') {
+      if (source.kind === 'official') {
+        const config = {provider:'deepseek-account',model:'deepseek-v4-flash'};
+        writeJson(join(this.#dataRoot,'official.patch.yml'), [{id:'agent-default-model',config},{id:'acp',config}]);
+        return {source:{kind:'official'},home:this.#dataDir(backendId),gateway:false};
+      }
+      const { module } = await this.#backends();
+      const channel = this.#getChannels(module).resolveForBackend(backendId)?.channel;
+      if (source.kind !== 'provider' || !channel || channel.id !== source.channelId) throw new AgentError('bad-request','请先绑定 DSH 服务商');
+      return {source,home:undefined,gateway:true};
+    }
     if (backendId !== 'claude' && backendId !== 'codex') {
       throw new AgentError('source-unsupported', 'only Claude Code and Codex support a per-session model source');
     }
@@ -1470,13 +1486,13 @@ export class AgentHub {
     const subagentSettings = await this.#subagents.read();
     let session;
     try {
-      session = await backend.open(target, this.#host(backendId, cwd, locale, servers, {
+      session = await this.#officialDsh.run(backendId === 'acp:dsh' && sourceInfo.source?.kind === 'official', () => backend.open(target, this.#host(backendId, cwd, locale, servers, {
         envSnapshot,
         dataDir: sourceInfo.home,
         mioCatalog: backendId === 'codex' && sourceInfo.source?.kind === 'provider' ? join(sourceInfo.home, 'mio-models.json') : undefined,
         isolateSource: sourceInfo.home !== undefined,
         subagentSettings,
-      }));
+      })));
     }
     catch (error) { lent?.end(); throw error; }
     const key = `${backendId}/${session.ref.sessionId}`;
@@ -1487,6 +1503,11 @@ export class AgentHub {
       await this.#disposeSession(key, session);
       if (mode) await this.#applyStartMode(key, mode, true);
       return key;
+    }
+    if (backendId === 'acp:dsh' && sourceInfo.source?.kind === 'official' && !accountModel(session.capabilities.models?.current().model)) {
+      lent?.end();
+      await this.#disposeSession(key, session);
+      throw new AgentError('source-model-unconfirmed','DeepSeek 账号模型未就绪');
     }
     const dshChannel = backendId === 'acp:dsh' && viaGateway
       ? this.#getChannels(this.#vendor).resolveForBackend(backendId)?.channel : null;
@@ -1668,7 +1689,7 @@ export class AgentHub {
       modes = { current: live.desiredMode, options: [DEFAULT_MODE_OPTION] };
     }
     let models;
-    if (live.source?.kind === 'provider') {
+    if (!live.dshChannel && live.source?.kind === 'provider') {
       models = this.#sourceModels(live, capabilities);
     } else {
       models = capabilities.models === undefined ? null : {
@@ -1676,6 +1697,8 @@ export class AgentHub {
         options: live.dshChannel ? live.dshChannel.models.map(id => ({ id, label: id })) : await capabilities.models.list().catch(() => []),
       };
     }
+    if (models && live.backendId === 'acp:dsh' && live.source?.kind === 'official')
+      models.options = models.options.filter(option=>accountModel(option.id));
     return {
       ...(live.source === undefined ? {} : { source: live.source }),
       ...(process.env.DESKONE_BROWSER === '1' ? { browserKey: this.#mcpKeys.get(key) } : {}),
@@ -1960,11 +1983,13 @@ export class AgentHub {
 
   async setModel(key, model) {
     const live = this.#require(key), channel = live.dshChannel;
+    if (live.backendId === 'acp:dsh' && live.source?.kind === 'official' && !accountModel(model))
+      throw new AgentError('model-not-in-source','请选择 DeepSeek 账号模型');
     if (channel) {
       if (!channel.models.includes(model)) return { kind: 'refused', reason: '当前会话没有该模型，请新建会话' };
       model = dshModelKey(model);
     }
-    if (live.source?.kind === 'provider') {
+    if (!live.dshChannel && live.source?.kind === 'provider') {
       const plan = live.sourcePlan;
       const allowedIds = plan?.allowed.map(option => option.id) ?? [];
       if (!allowedIds.includes(model)) throw new AgentError('model-not-in-source', '该模型不属于当前会话的模型来源');
@@ -2233,14 +2258,23 @@ export class AgentHub {
   }
 
   /** Signs a backend's CLI in on this host, before any session (login.js). */
-  async authBackend(backend, action, loginId, force = false, code = undefined, provider = undefined, type = undefined) {
+  async authBackend(backend, action, loginId, force = false, code = undefined, provider = undefined, type = undefined, includeUsage = false) {
     if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+    if (backend === 'acp:dsh') return this.#harness.auth(this.#dataRoot, this.#cliPaths.getSync(backend) ?? 'dsh', this.#cliEnvDelta(), action, loginId, includeUsage);
+    if (action === 'logout' || action === 'login') this.#quota.delete(backend);
     const result = await this.#login.auth(backend, action, loginId, force, code, provider, type);
     if (backend === 'acp:agy' && action === 'status' && loginId === undefined
       && (result?.auth === 'ok' || result?.auth === 'missing')) {
       this.#agyOauthStatus = result.auth;
     }
-    return result;
+    if (includeUsage && action === 'status' && !loginId && !result.loginId && ['claude','codex','acp:agy'].includes(backend)
+        && (result.auth === 'ok' || (backend === 'acp:agy' && result.auth !== 'missing'))) {
+      try {
+        const windows = await readUsage(backend,this.#login.quotaCommand(backend));
+        if (windows.length) return {...result,auth:'ok',windows};
+      } catch { /* 旧版本可使用会话内上报的额度窗口。 */ }
+    }
+    return result?.auth === "ok" ? {...result, windows:this.#quota.get(backend)} : result;
   }
 
   async close(key, { park = false } = {}) {
@@ -2288,6 +2322,7 @@ export class AgentHub {
     clearInterval(this.#reaper);
     this.#neighbours?.dispose();
     this.#stopInstall.abort();
+    this.#harness.dispose();
     await Promise.all([this.#opening, this.#channelOps, this.#settings.pending, this.#cliPaths.pending, this.#sessionModes.pending, this.#peerDefaults?.pending, ...this.#detecting, ...this.#querying, ...[...this.#installing.values()].map(job => job.promise.catch(() => {})), this.#login.dispose(), ...[...this.#live.keys()].map(key => this.close(key))]);
     await Promise.all(this.#closing);
     await this.#gateway?.close().catch(() => {});
@@ -2794,6 +2829,8 @@ export class AgentHub {
   /** What the session waits for the person to decide, from its requests and when they end. */
   #updateAsks(live, batch) {
     for (const event of batch) {
+      if (event.type === 'rate-limit' && !live.viaGateway && live.source?.kind !== 'provider' && Array.isArray(event.info?.windows))
+        this.#quota.set(live.backendId,event.info.windows);
       if (event.type === 'permission.request') live.asks.permission(permissionOf(event.request));
       else if (event.type === 'question.request') live.asks.question(event.request);
       else if (event.type === 'permission.settled' || event.type === 'question.settled') live.asks.settle(event.requestId);

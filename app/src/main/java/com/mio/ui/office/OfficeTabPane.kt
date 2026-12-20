@@ -1,5 +1,6 @@
 package com.mio.ui.office
 
+import com.mio.ui.fileDrag
 import android.graphics.BitmapFactory
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.selection.selectable
@@ -187,7 +188,7 @@ internal fun OfficeFileRow(file: WorkspaceFile, selected: Boolean, onClick: () -
     val palette = LocalDeskPalette.current
     val nameColor = if (selected) palette.textPrimary else palette.textSecondary
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
-        .selectable(selected = selected, interactionSource = null, indication = null, onClick = onClick)) {
+        .fileDrag(file.relativePath, 21).selectable(selected = selected, interactionSource = null, indication = null, onClick = onClick)) {
         Column(Modifier.padding(horizontal = 10.dp, vertical = 9.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 com.mio.ui.components.FileSymbol(file.relativePath, 22.dp)

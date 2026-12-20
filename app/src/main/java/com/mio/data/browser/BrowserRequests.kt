@@ -14,7 +14,7 @@ import java.nio.file.StandardOpenOption
 internal data class PilotStatus(val thread: String, val title: String, val action: String, val url: String,
                                 val pending: Boolean, val tab: String)
 
-/** 授权仅绑定一个主机会话、一个标签页和当前轮次。退出前台、关闭面板或切换标签立即撤销。 */
+/** 授权绑定当前主机会话和标签页，默认只允许本轮。退出前台、关闭面板或切换标签立即撤销。 */
 class BrowserRequests(
     /** 成功截图写入的 App 侧进程内存储；与 AppGraph.browserCaptures 共用同一实例。 */
     private val captureStore: BrowserCaptureStore = BrowserCaptureStore(),
@@ -26,9 +26,17 @@ class BrowserRequests(
     private var blocked: String? = null
     private var operation: Job? = null
 
+    private var grant: Pair<String, String?>? = null
+    fun allowConversation() {
+        val current = state.value?.takeIf { it.pending } ?: return
+        grant = current.thread to current.tab
+        allow()
+    }
+
     fun allow() { decision?.complete(true) }
 
     fun stop() {
+        grant = null
         state.value?.let { blocked = it.thread }
         state.value = null
         decision?.complete(false)
@@ -46,10 +54,19 @@ class BrowserRequests(
         known += graph.threads.selectedThreadId.value
         captureStore.retainThreads(known)
         if (blocked !in active) blocked = null
+        grant?.let { (id, tab) ->
+            if (id != graph.threads.selectedThreadId.value || tab != graph.browser.state.value.activeTabId ||
+                !ui.workbenchOpen || WorkbenchTab.BROWSER !in ui.panes) grant = null
+        }
         val current = state.value ?: return
         if (!ui.workbenchOpen || WorkbenchTab.BROWSER !in ui.panes ||
-            current.tab != graph.browser.state.value.activeTabId || current.thread !in active ||
+            current.tab != graph.browser.state.value.activeTabId ||
             current.thread != graph.threads.selectedThreadId.value) stop()
+        else if (current.thread !in active) {
+            val approved = grant
+            stop()
+            grant = approved
+        }
     }
 
     internal suspend fun listen(graph: AppGraph, rootfs: File) {
@@ -120,7 +137,8 @@ class BrowserRequests(
             graph.shell.selectTab(WorkbenchTab.BROWSER)
             val title = graph.threads.thread(id)?.title.orEmpty()
             val tab = graph.browser.state.value.activeTabId
-            state.value = PilotStatus(id, title, label, args.optString("url").take(240), true, tab)
+            if (grant == (id to tab)) gate.complete(true)
+            state.value = PilotStatus(id, title, label, args.optString("url").take(240), !gate.isCompleted, tab)
             try {
                 while (!gate.isCompleted && System.currentTimeMillis() < expires && withContext(Dispatchers.IO) { file.isFile }) {
                     delay(120)

@@ -621,10 +621,10 @@ class ChatItemsTest {
             threadRunning = false,
         ).items.last() as ChatFooterItem
         assertEquals(ReplyBranchState.READY, afterTurn.branchState)
-        // 已完成正文但没有后端锚点：尾栏仍可复制，分叉明确不可用而不是点了才报错。
+        // 无原生锚点时也能从已完成的正文创建文本分支。
         val noAnchor = buildChatListItems(listOf(user("u1"), assistant("a1", gapBlocks))).items.last() as ChatFooterItem
         assertEquals("中间汇报", noAnchor.copyText)
-        assertEquals(ReplyBranchState.UNAVAILABLE, noAnchor.branchState)
+        assertEquals(ReplyBranchState.READY, noAnchor.branchState)
     }
 
     @Test fun pseudoAssistantMessagesNeverGetReplyActionFooter() {

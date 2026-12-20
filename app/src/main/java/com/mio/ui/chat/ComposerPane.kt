@@ -1,5 +1,6 @@
 package com.mio.ui.chat
 
+import com.mio.ui.fileDrop
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.graphics.BitmapFactory
@@ -346,7 +347,15 @@ fun ComposerPane(
         DeskBackdropGlass(
             backdropLayer = backdropLayer,
             backdropBounds = backdropBounds,
-            modifier = Modifier.fillMaxWidth().animateContentSize(deskTween(240), alignment = Alignment.BottomCenter),
+            modifier = Modifier.fileDrop(!locked) { path ->
+                val range = displayField.selection
+                val spacer = if (range.min > 0 && !draft[range.min - 1].isWhitespace()) " " else ""
+                val ref = spacer + if (path.any { it.isWhitespace() }) "@\"$path\" " else "@$path "
+                val updated = draft.replaceRange(range.min, range.max, ref)
+                field = TextFieldValue(updated, androidx.compose.ui.text.TextRange(range.min + ref.length))
+                onDraftChange(updated)
+                inputFocus.requestFocus()
+            }.fillMaxWidth().animateContentSize(deskTween(240), alignment = Alignment.BottomCenter),
             shape = RoundedCornerShape(DeskGlassDefaults.ComposerCornerRadius),
             blurRadius = DeskGlassDefaults.BlurRadius,
             containerColor = if (lightSurface) DeskGlassDefaults.LightBase.copy(alpha = DeskGlassDefaults.ComposerLightAlpha)
@@ -417,7 +426,9 @@ fun ComposerPane(
                 BasicTextField(
                     enabled = !locked,
                     value = displayField,
-                    onValueChange = { next ->
+                    visualTransformation = remember(palette.accent) { FileReferences(palette.accent) },
+                    onValueChange = { incoming ->
+                        val next = atomicReferenceEdit(displayField, incoming)
                         field = next
                         if (next.text != draft) {
                             val cursor = next.selection.end

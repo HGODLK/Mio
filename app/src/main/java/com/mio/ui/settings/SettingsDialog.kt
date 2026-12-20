@@ -58,7 +58,7 @@ import kotlinx.coroutines.launch
  * 服务商编辑作为“模型服务”内的内嵌二级页，不叠加额外弹窗。
  */
 @Composable
-fun SettingsDialog(graph: AppGraph, fromLaunch: Boolean = false, onDismiss: () -> Unit) {
+fun SettingsDialog(graph: AppGraph, onDismiss: () -> Unit) {
     val palette = LocalDeskPalette.current
     val shell by graph.shell.state.collectAsState()
     val progress = remember { Animatable(0f) }
@@ -79,7 +79,7 @@ fun SettingsDialog(graph: AppGraph, fromLaunch: Boolean = false, onDismiss: () -
         if (closing) return
         closing = true
         scope.launch {
-            progress.animateTo(0f, deskTween(160))
+            progress.animateTo(0f, deskTween(180))
             onDismiss()
         }
     }
@@ -128,8 +128,6 @@ fun SettingsDialog(graph: AppGraph, fromLaunch: Boolean = false, onDismiss: () -
                     SideEffect { wideLayout.value = wide }
                     val cardWidth = if (wide) minOf(1040.dp, maxWidth * 0.92f) else maxWidth * 0.96f
                     val cardHeight = if (realHeight < 600.dp) maxHeight * 0.94f else maxHeight * 0.9f
-                    val launchOffset = com.mio.ui.startup.setupButtonTop(maxHeight.value,
-                        minOf(maxWidth.value / 245, maxHeight.value / 232, 2.12f)) + 23 - maxHeight.value / 2
                     val page = route.effectivePage(wide)
                     val selectedSection = page.section ?: SettingsCatalog.firstVisible()
 
@@ -180,25 +178,7 @@ fun SettingsDialog(graph: AppGraph, fromLaunch: Boolean = false, onDismiss: () -
                                 .graphicsLayer {
                                     val p = progress.value.coerceIn(0f, 1f)
                                     alpha = p
-                                    if (fromLaunch) {
-                                        val startX = (228.dp.toPx() / size.width).coerceAtMost(1f)
-                                        val startY = (46.dp.toPx() / size.height).coerceAtMost(1f)
-                                        scaleX = startX + (1 - startX) * p
-                                        scaleY = startY + (1 - startY) * p
-                                        translationY = launchOffset.dp.toPx() * (1 - p)
-                                    } else if (wide) {
-                                        // 平板侧栏底部的“设置”入口在左下角：从入口方向展开，关闭时原路收回去。
-                                        transformOrigin = TransformOrigin(0f, 1f)
-                                        val s = 0.74f + 0.26f * p
-                                        scaleX = s
-                                        scaleY = s
-                                        translationX = -(1f - p) * size.width * 0.32f
-                                        translationY = (1f - p) * size.height * 0.24f
-                                    } else {
-                                        transformOrigin = TransformOrigin(0.5f, 0.5f)
-                                        scaleX = 0.975f + 0.025f * p
-                                        scaleY = scaleX
-                                    }
+                                    translationY = -10.dp.toPx() * (1f - p)
                                 }
                                 .clickable { },
                             shape = RoundedCornerShape(DeskGlassDefaults.SettingsCornerRadius),

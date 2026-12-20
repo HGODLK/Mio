@@ -132,7 +132,7 @@ class ThreadRepository(
         val branch = ChatThread(
             id = "draft-" + UUID.randomUUID().toString(),
             projectId = projectId,
-            title = source.title,
+            title = branchTitle(source),
             contextTrayVisible = true,
             createdAt = now,
             updatedAt = now,
@@ -146,6 +146,12 @@ class ThreadRepository(
         _threads.update { listOf(branch) + it }
         if (_selectedThreadId.value == source.id) selectThread(branch.id)
         return checkNotNull(thread(branch.id))
+    }
+
+    private fun branchTitle(source: ChatThread): String {
+        val base = source.title.replace(Regex("""\(\d+\)$"""), "")
+        val taken = _threads.value.filter { it.projectId == source.projectId }.map { it.title }.toSet()
+        return generateSequence(1) { it + 1 }.map { "$base($it)" }.first { it !in taken }
     }
 
     internal fun cleanContext(source: ChatThread, history: String): ChatThread {
@@ -192,7 +198,7 @@ class ThreadRepository(
         var titleChanged = false
         val synced = current.map { thread ->
             val hostTitle = nativeTitle(thread.remoteSessionId?.let { liveByKey[it]?.title })
-            if (hostTitle != null && hostTitle != thread.title) {
+            if (thread.keepBranchTitle(hostTitle) != thread.title && hostTitle != null) {
                 titleChanged = true
                 thread.copy(title = hostTitle)
             } else thread

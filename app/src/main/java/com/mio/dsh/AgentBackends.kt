@@ -395,6 +395,8 @@ data class AgentAuthProvider(
 }
 
 /** auth 操作的回复：某后端在 Host 上的登录状态或正在进行的一次登录。 */
+data class QuotaWindow(val group: String, val name: String, val remaining: Int, val reset: Long)
+
 data class AgentBackendAuthView(
     val backend: String = "",
     val method: String = "",
@@ -413,12 +415,23 @@ data class AgentBackendAuthView(
     val provider: String? = null,
     val message: String? = null,
     val prompt: AgentAuthPrompt? = null,
+    val balance: String? = null,
+    val windows: List<QuotaWindow> = emptyList(),
 ) {
     companion object {
         fun fromJson(json: JSONObject): AgentBackendAuthView = AgentBackendAuthView(
             backend = json.str("backend").orEmpty(),
             method = json.str("method").orEmpty(),
             command = json.str("command").orEmpty(),
+            balance = json.str("balance"),
+            windows = (json.optJSONArray("windows") ?: JSONArray()).objects().mapNotNull { row ->
+                val used = row.optDouble("utilization")
+                if (!used.isFinite()) return@mapNotNull null
+                val reset = row.optLong("resetsAt")
+                QuotaWindow(row.optString("group"), row.optString("name"),
+                    Math.round((1 - used.coerceIn(0.0, 1.0)) * 100).toInt(),
+                    if (reset in 1..9999999999L) reset * 1000 else reset)
+            },
             canLogin = json.optBoolean("login", false),
             requiresTerminal = json.optBoolean("requiresTerminal", false),
             auth = json.str("auth"),

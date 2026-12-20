@@ -216,29 +216,22 @@ fun AnchoredPopup(
     anchorBounds: Rect,
     modifier: Modifier = Modifier,
     alignEnd: Boolean = true,
-    dropDown: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val progress = remember { Animatable(0f) }
-    val scale = remember { Animatable(if (expanded) .84f else .92f) }
     LaunchedEffect(expanded) {
-        progress.animateTo(if (expanded) 1f else 0f, deskTween(if (expanded) 220 else 180))
-    }
-    LaunchedEffect(expanded) {
-        if (expanded || progress.value > 0f) scale.animateTo(if (expanded) 1f else .92f, deskTween(if (expanded) 280 else 220))
-        if (!expanded) scale.snapTo(.84f)
+        progress.animateTo(if (expanded) 1f else 0f, deskTween(if (expanded) 240 else 180))
     }
     val mounted by remember { androidx.compose.runtime.derivedStateOf { progress.value > 0f } }
     if (!expanded && !mounted) return
     val density = LocalDensity.current
     val gap = with(density) { 8.dp.roundToPx() }
-    var origin by remember { mutableStateOf(IntOffset.Zero) }
     // 退出阶段保留打开时的锚点，避免关闭菜单时跳回工具栏。
     val retainedAnchor = remember { mutableStateOf(anchorBounds) }
     if (expanded) androidx.compose.runtime.SideEffect { retainedAnchor.value = anchorBounds }
     val anchor = if (expanded) anchorBounds else retainedAnchor.value
     val provider = remember(anchor, gap, alignEnd) {
-        DeskPopupPositionProvider(anchor, gap, alignEnd) { origin = it }
+        DeskPopupPositionProvider(anchor, gap, alignEnd)
     }
     Popup(
         popupPositionProvider = provider,
@@ -250,15 +243,7 @@ fun AnchoredPopup(
             Box(modifier.graphicsLayer {
                 val p = progress.value
                 alpha = p
-                scaleX = if (dropDown) 1f else scale.value
-                scaleY = scaleX
-                if (dropDown) translationY = -10.dp.toPx() * (1f - p)
-                // 使用布局裁切后的真实弹层位置，窄窗和靠边菜单也从按钮处展开。
-                val x = (anchor.center.x - origin.x) / size.width.coerceAtLeast(1f)
-                val y = (anchor.center.y - origin.y) / size.height.coerceAtLeast(1f)
-                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(
-                    x.coerceIn(0f, 1f), y.coerceIn(0f, 1f),
-                )
+                translationY = -10.dp.toPx() * (1f - p)
             }) { content() }
         }
     }

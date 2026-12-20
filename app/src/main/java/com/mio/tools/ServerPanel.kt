@@ -18,12 +18,13 @@ import kotlinx.coroutines.*
 @Composable internal fun ToolApproval(graph:AppGraph){
     val pending by graph.library.mcp.gate.collectAsState()
     pending?.let { gate ->
-        DeskModalDialog({gate.answer.complete(false)},Modifier.widthIn(max=540.dp).fillMaxWidth(.92f)){
+        val allowed = remember(gate) { mutableStateOf(false) }
+        DeskModalDialog({gate.answer.complete(allowed.value)},Modifier.widthIn(max=540.dp).fillMaxWidth(.92f)){ close ->
             Text("允许调用 "+gate.server.name+" / "+gate.tool+"？")
             Text(gate.args,Modifier.weight(1f,false).verticalScroll(rememberScrollState()))
             Strip {
-                Action("拒绝"){gate.answer.complete(false)}
-                Action("仅允许这次"){gate.answer.complete(true)}
+                Action("拒绝"){allowed.value = false; close()}
+                Action("仅允许这次"){allowed.value = true; close()}
             }
         }
     }

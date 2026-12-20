@@ -1,5 +1,7 @@
 package com.mio.ui.components
 
+import androidx.compose.foundation.layout.*
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.WrapText
 import androidx.compose.material.icons.rounded.Check
@@ -159,7 +161,7 @@ private fun MarkdownBlocks(
     onOpenLink: (String) -> Unit,
     imageLoader: (suspend (String) -> ByteArray?)?,
 ) {
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 14.dp)) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 12.dp)) {
         blocks.forEach { block ->
             MarkdownBlockView(block, baseColor, fontSize, compact, onOpenLink, imageLoader)
         }
@@ -197,7 +199,7 @@ private fun MarkdownBlockView(
                     inlines = block.inlines,
                     color = baseColor,
                     fontSize = fontSize,
-                    lineHeight = (fontSize * when (com.mio.state.Preference.LineHeight.value) { 0 -> 1.5f; 2 -> 1.9f; else -> 1.72f }).sp,
+                    lineHeight = (fontSize * when (com.mio.state.Preference.LineHeight.value) { 0 -> 1.5f; 2 -> 1.9f; else -> 1.58f }).sp,
                     onOpenLink = onOpenLink,
                 )
             }
@@ -221,7 +223,7 @@ private fun MarkdownBlockView(
                 imageLoader = imageLoader,
             )
         }
-        is MdBlock.ListBlock -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp)) {
+        is MdBlock.ListBlock -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 5.dp)) {
             block.items.forEachIndexed { index, item ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                     val marker = when {
@@ -238,7 +240,7 @@ private fun MarkdownBlockView(
                             else -> palette.textMuted
                         },
                         fontSize = fontSize.sp,
-                        lineHeight = (fontSize * when (com.mio.state.Preference.LineHeight.value) { 0 -> 1.5f; 2 -> 1.9f; else -> 1.72f }).sp,
+                        lineHeight = (fontSize * when (com.mio.state.Preference.LineHeight.value) { 0 -> 1.5f; 2 -> 1.9f; else -> 1.58f }).sp,
                         modifier = Modifier.padding(start = 5.dp).width(if (block.ordered) 30.dp else 24.dp),
                     )
                     MarkdownBlocks(
@@ -453,15 +455,18 @@ private fun MarkdownTable(rows: List<MdTableRow>, fontSize: Int, onOpenLink: (St
     if (rows.isEmpty()) return
     val palette = LocalDeskPalette.current
     val columnCount = rows.maxOfOrNull { it.cells.size }?.coerceAtLeast(1) ?: 1
-    var visibleRows by remember { mutableIntStateOf(minOf(rows.size, 80)) }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Box(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).clip(RoundedCornerShape(8.dp))
-                .border(1.dp, palette.subtle, RoundedCornerShape(8.dp)),
-        ) {
-            Column {
-                rows.take(visibleRows).forEachIndexed { rowIndex, row ->
-                    Row {
+    val limit = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.height.coerceAtLeast(1) * 2
+    var expanded by remember(rows) { mutableStateOf(false) }
+    var fullHeight by remember(rows) { mutableIntStateOf(0) }
+    val cap = with(androidx.compose.ui.platform.LocalDensity.current) { limit.toDp() }
+    Column(Modifier.fillMaxWidth()) {
+        BoxWithConstraints(Modifier.fillMaxWidth().then(if (expanded) Modifier else Modifier.heightIn(max = cap))
+            .clip(RoundedCornerShape(8.dp)).border(1.dp, palette.subtle, RoundedCornerShape(8.dp))) {
+            val width = maxOf(maxWidth / columnCount, 124.dp)
+            Column(Modifier.horizontalScroll(rememberScrollState())
+                .wrapContentHeight(align = Alignment.Top, unbounded = true).onSizeChanged { fullHeight = it.height }) {
+                rows.forEachIndexed { rowIndex, row ->
+                    Row(Modifier.height(IntrinsicSize.Min)) {
                         for (column in 0 until columnCount) {
                             val cell = row.cells.getOrNull(column)
                             val align = when (cell?.align) {
@@ -470,7 +475,7 @@ private fun MarkdownTable(rows: List<MdTableRow>, fontSize: Int, onOpenLink: (St
                                 else -> TextAlign.Start
                             }
                             Box(
-                                Modifier.width(164.dp)
+                                Modifier.width(width).fillMaxHeight()
                                     .background(if (row.header) palette.high else if (rowIndex % 2 == 1) palette.low.copy(alpha = 0.45f) else Color.Transparent)
                                     .border(0.5.dp, palette.subtle)
                                     .padding(horizontal = 10.dp, vertical = 7.dp),
@@ -491,17 +496,8 @@ private fun MarkdownTable(rows: List<MdTableRow>, fontSize: Int, onOpenLink: (St
                 }
             }
         }
-        if (rows.size > visibleRows) {
-            Text(
-                "显示更多行（剩余 ${rows.size - visibleRows} 行）",
-                color = palette.accent,
-                fontSize = DeskType.caption,
-                modifier = Modifier.clip(RoundedCornerShape(7.dp)).clickable { visibleRows = minOf(rows.size, visibleRows + 80) }.padding(horizontal = 4.dp, vertical = 4.dp),
-            )
-        }
-        if (rows.any { it.cells.size > 1 }) {
-            Text("表格较宽时可左右滑动查看", color = palette.textMuted, fontSize = DeskType.micro)
-        }
+        if (fullHeight > limit) Text(if (expanded) "收起表格" else "展开完整表格", color = palette.accent,
+            fontSize = DeskType.caption, modifier = Modifier.clickable { expanded = !expanded }.padding(8.dp))
     }
 }
 

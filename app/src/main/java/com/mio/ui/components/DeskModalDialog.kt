@@ -29,7 +29,7 @@ import com.mio.ui.ProvideUiScaleDensity
 import kotlinx.coroutines.launch
 
 /**
- * 普通实色模态弹窗：进入 220ms、退出 150ms 的透明度/缩放，关闭请求先播放退出再真正卸载，
+ * 普通实色模态弹窗：进入 240ms、退出 180ms 的透明度/位移，关闭请求先播放退出再真正卸载，
  * 避免普通操作弹窗打开有动画、关闭直接消失。不使用实时背景模糊。
  */
 @Composable
@@ -37,18 +37,19 @@ fun DeskModalDialog(
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
     properties: DialogProperties = DialogProperties(usePlatformDefaultWidth = false),
+    animateSize: Boolean = true,
     content: @Composable ColumnScope.(requestClose: () -> Unit) -> Unit,
 ) {
     val palette = LocalDeskPalette.current
     val progress = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     var closing by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { progress.animateTo(1f, deskTween(280)) }
+    LaunchedEffect(Unit) { progress.animateTo(1f, deskTween(240)) }
     val requestClose: () -> Unit = {
         if (!closing) {
             closing = true
             scope.launch {
-                progress.animateTo(0f, deskTween(190))
+                progress.animateTo(0f, deskTween(180))
                 onDismissRequest()
             }
         }
@@ -58,11 +59,9 @@ fun DeskModalDialog(
         ProvideUiScaleDensity {
             com.mio.ui.components.FloatingWindowDim()
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) }.background(Color.Black.copy(alpha = 0.06f)).clickable(interactionSource = null, indication = null, onClick = requestClose), contentAlignment = Alignment.Center) {
-                com.mio.ui.components.WindowGlass(
+                com.mio.ui.components.WindowGlass(animateSize = animateSize,
                     modifier = modifier.graphicsLayer { val p = progress.value.coerceIn(0f, 1f)
-                        scaleX = 0.92f + 0.08f * p
-                        scaleY = scaleX
-                        translationY = 18.dp.toPx() * (1f - p) }.clickable { },
+                        translationY = -10.dp.toPx() * (1f - p) }.clickable { },
                 ) {
                     Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = { content(requestClose) })
                 }

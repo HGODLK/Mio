@@ -62,7 +62,7 @@ class ModelSourceStore(context: Context) {
     }
 
     companion object {
-        fun supportedBackends(): List<AgentBackend> = listOf(AgentBackend.CLAUDE_CODE, AgentBackend.CODEX)
+        fun supportedBackends(): List<AgentBackend> = listOf(AgentBackend.CLAUDE_CODE, AgentBackend.CODEX, AgentBackend.DSH)
         const val SOURCE_KEY_PREFIX = "model_source."
     }
 }
@@ -83,11 +83,12 @@ data class ProviderChoice(
 /** 后端兼容性、来源默认值与候选服务商的纯逻辑。 */
 object ModelSourceCatalog {
     fun supportsSource(backend: AgentBackend): Boolean =
-        backend == AgentBackend.CLAUDE_CODE || backend == AgentBackend.CODEX
+        backend in ModelSourceStore.supportedBackends()
 
     /** 主机给出 fits 时以它为准；旧主机没有 fits 时退回渠道地址与协议判断。 */
     fun isCompatible(backend: AgentBackend, channel: AgentModelChannel): Boolean {
         if (!supportsSource(backend)) return false
+        if (backend == AgentBackend.DSH) return channel.hasKey && backend.wire in channel.uses
         if (channel.fits.isNotEmpty()) return backend.wire in channel.fits
         if (!channel.hasKey) return false
         val transport = channel.transport
@@ -112,7 +113,7 @@ object ModelSourceCatalog {
             if (!channel.hasKey || !isCompatible(backend, channel)) continue
             val configured = records[channel.id]
             val ids = if (channel.models.isNotEmpty()) channel.models else configured?.models?.map { it.id.trim() }.orEmpty()
-            val models = modelChoices(backend, ids, channel.modelSlots["default"])
+            val models = modelChoices(backend, ids, channel.modelSlots["default"]).named(configured)
             if (models.isEmpty()) continue
             seen += channel.id
             result += ProviderChoice(channel.id, configured?.name?.takeIf { it.isNotBlank() } ?: channel.name, models)
@@ -122,10 +123,15 @@ object ModelSourceCatalog {
             if (record.id in seen || record.pending || !record.available || !record.hasKey) continue
             if (channels.isNotEmpty() && channels.none { it.id == record.id }) continue
             if (!record.bindings.contains(backend.wire)) continue
-            val models = modelChoices(backend, record.models.map { it.id.trim() })
+            val models = modelChoices(backend, record.models.map { it.id.trim() }).named(record)
             if (models.isNotEmpty()) result += ProviderChoice(record.id, record.name, models)
         }
         return result
+    }
+
+    private fun List<ProviderModelChoice>.named(record: ProviderRecord?) = map { choice ->
+        val name = record?.models?.firstOrNull { it.id.trim() == choice.modelId }?.displayName?.trim()
+        if (name.isNullOrBlank()) choice else choice.copy(displayName = name)
     }
 
     private fun modelChoices(backend: AgentBackend, rawIds: List<String>, defaultModel: String? = null): List<ProviderModelChoice> {

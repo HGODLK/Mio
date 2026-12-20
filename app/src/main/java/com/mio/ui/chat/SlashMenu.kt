@@ -63,7 +63,7 @@ private val defaults=listOf(
         Box(Modifier.heightIn(max = 250.dp).onGloballyPositioned {
             distance = view.rootView.height - it.positionInWindow().y
         }.graphicsLayer {
-            translationY = distance.coerceAtLeast(0f) * (1f - progress)
+            translationY = -10.dp.toPx() * (1f - progress)
             alpha = progress
         }) {
             PopupCard {

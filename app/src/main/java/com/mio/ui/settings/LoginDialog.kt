@@ -70,17 +70,17 @@ internal fun LoginDialog(graph: AppGraph) {
     val progress = remember(current.backend) { Animatable(0f) }
     val scope = rememberCoroutineScope()
     var closing by remember { mutableStateOf(false) }
-    LaunchedEffect(progress) { progress.animateTo(1f, com.mio.motion.deskTween(220)) }
+    LaunchedEffect(progress) { progress.animateTo(1f, com.mio.motion.deskTween(240)) }
     val requestClose: () -> Unit = {
         if (!closing && !busy) {
             closing = true
             scope.launch {
-                progress.animateTo(0f, com.mio.motion.deskTween(150))
+                progress.animateTo(0f, com.mio.motion.deskTween(180))
                 graph.agent.dismissAuth()
             }
         }
     }
-    val canSubmitCode = !isCodex && current.loginId != null && (current.input == "code" || state == "waiting") && current.url != null
+    val canSubmitCode = current.backend != "acp:dsh" && !isCodex && current.loginId != null && (current.input == "code" || state == "waiting") && current.url != null
     fun openBrowser() {
         val url = current.url?.takeIf { it.isNotBlank() } ?: return
         val uri = Uri.parse(url.trim())
@@ -108,7 +108,7 @@ internal fun LoginDialog(graph: AppGraph) {
         !current.error.isNullOrBlank() -> "登录失败"
         state == "verifying" -> "正在验证"
         state == "completed" -> "登录成功"
-        state == "waiting" -> if (isCodex) "等待网页授权" else "等待登录码"
+        state == "waiting" -> if (isCodex || current.backend == "acp:dsh") "等待网页授权" else "等待登录码"
         state == "starting" -> "正在启动登录流程"
         terminal -> "已结束"
         else -> "登录状态：${state ?: "准备中"}"
@@ -137,8 +137,8 @@ internal fun LoginDialog(graph: AppGraph) {
             com.mio.ui.components.FloatingWindowDim()
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.06f * progress.value.coerceIn(0f, 1f))).clickable(interactionSource = null, indication = null, onClick = requestClose), contentAlignment = Alignment.Center) {
         val p = progress.value.coerceIn(0f, 1f)
-        com.mio.ui.components.WindowGlass(
-            modifier = Modifier.widthIn(max = 480.dp).padding(20.dp).graphicsLayer { alpha = p; scaleX = 0.97f + 0.03f * p; scaleY = scaleX }.clickable { },
+        com.mio.ui.components.WindowGlass(animateSize = false,
+            modifier = Modifier.widthIn(max = 480.dp).padding(20.dp).graphicsLayer { alpha = p; translationY = -10.dp.toPx() * (1f - p) }.clickable { },
         ) {
             Column(
                 Modifier.fillMaxWidth().padding(22.dp),
@@ -182,7 +182,7 @@ internal fun LoginDialog(graph: AppGraph) {
                             )
                         }
                         else -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(if (state == "starting") "正在启动登录流程，请稍候…" else "登录状态：${state ?: "准备中"}", color = palette.textSecondary, fontSize = DeskType.body)
+                            Text(if (state == "starting") "正在启动登录流程，请稍候…" else if (state == "waiting") "请在浏览器完成授权，完成后自动返回登录结果。" else statusLabel, color = palette.textSecondary, fontSize = DeskType.body)
                             if (current.url != null) SettingsChoice("打开网页", true, { openBrowser() }, Modifier.fillMaxWidth())
                         }
                     }

@@ -39,6 +39,7 @@ import com.mio.ui.components.DeskIconButton
 @Composable
 internal fun EditorTabStrip(graph: AppGraph, state: WorkspaceUiState) {
     val palette = LocalDeskPalette.current
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val list = rememberLazyListState()
     var held by remember(state.projectId) { mutableStateOf<String?>(null) }
     var center by remember { mutableFloatStateOf(0f) }
@@ -90,6 +91,7 @@ internal fun EditorTabStrip(graph: AppGraph, state: WorkspaceUiState) {
                     .pointerInput(path, list) {
                         detectDragGesturesAfterLongPress(
                             onDragStart = {
+                                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                                 list.layoutInfo.visibleItemsInfo.find { it.key == path }?.let {
                                     center = it.offset + it.size / 2f
                                     held = path

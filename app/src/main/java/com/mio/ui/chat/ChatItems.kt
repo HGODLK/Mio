@@ -424,7 +424,7 @@ internal fun buildChatListItems(
         // 尾栏：真实助手回复一旦有可复制正文或原生分叉锚点就生成并保持，不再以整条消息非流式为前提。
         // 主机通知、本地错误条、提问占位等伪助手消息没有可执行动作，不生成尾栏；空白占位仍不产生任何 item。
         val copyText = replyCopyText(message, baseBlocks)
-        val branchable = !message.nativeAnchor.isNullOrBlank()
+        val branchable = !message.nativeAnchor.isNullOrBlank() || (!threadRunning && !message.streaming && copyText.isNotBlank())
         if (isAssistantReplyMessage(message) && (copyText.isNotBlank() || branchable)) {
             val branchState = when {
                 !branchable && (threadRunning || message.streaming) -> ReplyBranchState.WAITING_FOR_TURN_END

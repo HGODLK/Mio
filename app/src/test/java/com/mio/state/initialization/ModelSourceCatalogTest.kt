@@ -38,10 +38,23 @@ class ModelSourceCatalogTest {
     )
     private val noKey = relay.copy(id = "relay-nokey", name = "未配置密钥", hasKey = false)
 
-    @Test fun 只有ClaudeCode和Codex支持独立来源() {
+    @Test fun 显示名跟随服务商而提交仍使用槽位或模型编号() {
+        val rows = listOf("a", "b").map { id ->
+            ProviderRecord(id, id, com.mio.state.ProviderProtocol.OPENAI_CHAT, "https://example.org",
+                listOf(com.mio.state.ModelConfig("same", "显示$id")))
+        }
+        val channels = rows.map { relay.copy(id = it.id, models = listOf("same"), uses = listOf("acp:dsh")) }
+        for (backend in listOf(AgentBackend.DSH, AgentBackend.CODEX, AgentBackend.CLAUDE_CODE)) {
+            val choices = ModelSourceCatalog.providerChoices(backend, channels, rows)
+            assertEquals(listOf("显示a", "显示b"), choices.map { it.models.single().displayName })
+            assertEquals(if (backend == AgentBackend.CLAUDE_CODE) "default" else "same", choices.first().models.single().requestModelId)
+        }
+    }
+
+    @Test fun 三种后端支持独立来源() {
         assertTrue(ModelSourceCatalog.supportsSource(AgentBackend.CLAUDE_CODE))
         assertTrue(ModelSourceCatalog.supportsSource(AgentBackend.CODEX))
-        assertFalse(ModelSourceCatalog.supportsSource(AgentBackend.DSH))
+        assertTrue(ModelSourceCatalog.supportsSource(AgentBackend.DSH))
         assertFalse(ModelSourceCatalog.supportsSource(AgentBackend.ANTIGRAVITY))
         assertFalse(ModelSourceCatalog.supportsSource(AgentBackend.NONE))
     }

@@ -86,7 +86,7 @@ internal fun HoverHint(source: MutableInteractionSource, label: String) {
             val palette = LocalDeskPalette.current
             WindowGlass(modifier = Modifier.graphicsLayer {
                 alpha = opacity.value
-                translationY = (1f - opacity.value) * 5.dp.toPx()
+                translationY = (1f - opacity.value) * (-10).dp.toPx()
             }, shape = RoundedCornerShape(DeskGlassDefaults.MenuRowCornerRadius)) {
                 Text(label, Modifier.padding(horizontal = 10.dp, vertical = 6.dp), color = palette.textPrimary, fontSize = DeskType.caption)
             }

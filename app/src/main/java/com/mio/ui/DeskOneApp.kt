@@ -152,12 +152,12 @@ fun DeskOneApp(container: AppContainer) {
                             onCancel = { graph.initialization.cancel() },
                             onRevealed = { graph.initialization.markRevealed() },
                         ) {
-                            DeskOneReady(graph = graph, lightTheme = light, mode = mode)
+                            FileDragHost { DeskOneReady(graph = graph, lightTheme = light, mode = mode) }
                             com.mio.usb.DeviceWindows(graph.agent.usb)
                         }
                         // 初始化失败时工作台尚未挂载，设置仍要能盖在遮罩上打开；修复后关闭设置会自动重试。
                         if (startupSettingsOpen && !revealed) {
-                            SettingsDialog(graph = graph, fromLaunch = initState == AgentInitializationState.ConfigurationRequired, onDismiss = {
+                            SettingsDialog(graph = graph, onDismiss = {
                                 startupSettingsOpen = false
                                 graph.shell.closeSettings()
                                 graph.initialization.retry()

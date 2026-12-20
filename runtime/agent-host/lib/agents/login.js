@@ -390,6 +390,11 @@ export class AgentLogin {
     try { return Boolean(commandOf(backend, this.#bundledClaude, this.#options(backend))); } catch { return false; }
   }
 
+  quotaCommand(backend) {
+    const options = this.#options(backend);
+    return { argv:commandOf(backend, this.#bundledClaude, options), env:injectNodeDir(options.env ?? process.env) };
+  }
+
   async auth(backend, action, loginId, force = false, code = undefined, provider = undefined, type = undefined) {
     if (!VIEWS[backend]) throw new AgentError('unsupported', 'this backend has no host login');
     if (backend === 'acp:pi') return this.#pi(action, loginId, code, provider, type);

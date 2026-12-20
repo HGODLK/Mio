@@ -187,7 +187,7 @@ private fun TurnPeekPopup(anchor: Rect, opacity: () -> Float, content: @Composab
     ) {
         // Popup 是独立窗口，自带 AndroidComposeView 会重置 LocalDensity；在内容最外层补回整体界面缩放。
         ProvideUiScaleDensity {
-            com.mio.ui.components.WindowGlass(modifier = Modifier.graphicsLayer { alpha = opacity(); translationY = (1f - alpha) * 5.dp.toPx() }, shape = RoundedCornerShape(14.dp)) { content() }
+            com.mio.ui.components.WindowGlass(modifier = Modifier.graphicsLayer { alpha = opacity(); translationY = (1f - alpha) * (-10).dp.toPx() }, shape = RoundedCornerShape(14.dp)) { content() }
         }
     }
 }
