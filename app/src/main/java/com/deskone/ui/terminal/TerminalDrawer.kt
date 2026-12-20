@@ -2,7 +2,6 @@
 
 package com.deskone.ui.terminal
 
-import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
@@ -21,7 +20,6 @@ import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInWindow
@@ -52,9 +50,6 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.isImeVisible
-import androidx.core.view.doOnAttach
 import com.deskone.AppGraph
 import com.deskone.data.terminal.GuestPty
 import com.deskone.data.terminal.TerminalConfig
@@ -75,7 +70,6 @@ private val TerminalForeground = Color(TerminalConfig.TERMINAL_FOREGROUND)
 /**
  * 真正的交互式终端面板（工作台卡片与手机端共用）。
  *
- * 唯一标题行：`⠿ 终端 · Bash · 工作区名` + 键盘 + ＋（新建/重启）+ ⋯（结束会话/重启终端/字号）+ ×。
  * [dragModifier] 由工作台卡片传入，只贴在标题左侧文字区，正文触摸/键盘输入不受影响。
  * [onClose] 为 null 时不渲染关闭按钮（由外层负责关闭）。
  */
@@ -90,24 +84,19 @@ fun TerminalDrawer(
     // persistent 保留原有入口签名：工作台卡片/抽屉都直接填满可用高度，不再使用固定高度输出区。
     @Suppress("UNUSED_EXPRESSION")
     persistent
-    val keyboard = remember { TerminalKeyboardLink() }
     var menuOpen by remember { mutableStateOf(false) }
-    val imeVisible = WindowInsets.isImeVisible
     Column(Modifier.fillMaxSize()) {
         TerminalHeader(
             graph = graph,
             state = state,
             dragModifier = dragModifier,
             onClose = onClose,
-            keyboard = keyboard,
-            imeVisible = imeVisible,
             menuOpen = menuOpen,
             onMenuOpenChange = { menuOpen = it },
         )
         TerminalBody(
             graph = graph,
             state = state,
-            keyboard = keyboard,
             modifier = Modifier.fillMaxWidth().weight(1f).background(TerminalBackground),
         )
     }
@@ -119,26 +108,23 @@ private fun TerminalHeader(
     state: GuestPty.State,
     dragModifier: Modifier,
     onClose: (() -> Unit)?,
-    keyboard: TerminalKeyboardLink,
-    imeVisible: Boolean,
     menuOpen: Boolean,
     onMenuOpenChange: (Boolean) -> Unit,
 ) {
     val palette = LocalDeskPalette.current
-    LaunchedEffect(state.workspaceId) { onMenuOpenChange(false) }
-    val workspaceName = state.workspaceName.ifBlank { "工作区" }
-    val owner = state.workspaceId
+    LaunchedEffect(state.sessionId) { onMenuOpenChange(false) }
+    val owner = state.sessionId
     val alive = state.alive
     val scope = rememberCoroutineScope()
     // 新建/重启时加号轻转半圈，确认点击已受理；图标本身对称，退回 0° 不产生视觉跳变。
     val spin = remember { Animatable(0f) }
-    val restart: () -> Unit = {
+    val create: () -> Unit = {
         if (owner.isNotEmpty()) {
             scope.launch {
                 spin.snapTo(0f)
                 spin.animateTo(180f, deskTween(280))
             }
-            if (alive) graph.pty.restart(owner) else graph.pty.start(owner)
+            graph.pty.newTerminal()
         }
     }
 
@@ -158,27 +144,14 @@ private fun TerminalHeader(
                 .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = "⠿ 终端 · Bash · $workspaceName",
-                color = palette.textSecondary,
-                fontSize = DeskType.detail,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Text("⠿ ", color = palette.textMuted, fontSize = DeskType.detail)
+            TerminalPicker(graph.pty, state)
         }
-        DeskIconButton(
-            icon = Icons.Rounded.Keyboard,
-            contentDescription = if (imeVisible) "收起键盘" else "显示键盘",
-            onClick = { if (imeVisible) keyboard.hide() else keyboard.show() },
-            selected = imeVisible,
-            size = 26.dp,
-            iconSize = 15.dp,
-        )
         Box(Modifier.graphicsLayer { rotationZ = spin.value }) {
             DeskIconButton(
                 icon = Icons.Rounded.Add,
-                contentDescription = if (alive) "重启终端" else "新建终端",
-                onClick = restart,
+                contentDescription = "新建独立终端",
+                onClick = create,
                 size = 26.dp,
                 iconSize = 15.dp,
             )
@@ -217,10 +190,6 @@ private fun TerminalHeader(
                         onClick = {
                             onMenuOpenChange(false)
                             if (owner.isNotEmpty()) {
-                                scope.launch {
-                                    spin.snapTo(0f)
-                                    spin.animateTo(180f, deskTween(280))
-                                }
                                 graph.pty.restart(owner)
                             }
                         },
@@ -268,10 +237,9 @@ private fun TerminalHeader(
 private fun TerminalBody(
     graph: AppGraph,
     state: GuestPty.State,
-    keyboard: TerminalKeyboardLink,
     modifier: Modifier = Modifier,
 ) {
-    val owner = state.workspaceId
+    val owner = state.sessionId
     // 首次打开当前工作区的终端卡片时自动启动 Bash；已退出/结束/失败的会话不会自动重开。
     LaunchedEffect(owner) {
         if (owner.isNotEmpty()) graph.pty.ensureStarted(owner)
@@ -314,7 +282,6 @@ private fun TerminalBody(
                     generation = generation,
                     session = session,
                     textSizePx = textSizePx,
-                    keyboard = keyboard,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -462,7 +429,6 @@ private fun TerminalAndroidHost(
     generation: Long,
     session: TerminalSession,
     textSizePx: Int,
-    keyboard: TerminalKeyboardLink,
     modifier: Modifier = Modifier,
 ) {
     AndroidView<FrameLayout>(
@@ -476,10 +442,10 @@ private fun TerminalAndroidHost(
                 isFocusable = true
                 isFocusableInTouchMode = true
                 setTerminalViewClient(client)
+                enableHistoryScroll()
                 setTerminalCursorBlinkerRate(TerminalConfig.CURSOR_BLINK_MS)
             }
             client.view = view
-            keyboard.view = view
             graph.pty.bind(owner, generation, client)
             view.attachSession(session)
 
@@ -497,15 +463,6 @@ private fun TerminalAndroidHost(
             }
             container.tag = TerminalViewHolder(view, client, textSizePx)
 
-            // 自动获取键盘焦点；只在视图首次挂载时请求一次，之后不抢回用户主动移到别处的焦点。
-            view.doOnAttach {
-                view.post {
-                    if (!view.isAttachedToWindow) return@post
-                    view.requestFocus()
-                    view.context.getSystemService(InputMethodManager::class.java)
-                        ?.showSoftInput(view, 0)
-                }
-            }
             container
         },
         update = { container ->
@@ -514,7 +471,6 @@ private fun TerminalAndroidHost(
                 graph.pty.bind(owner, generation, holder.client)
                 holder.view.attachSession(session)
             }
-            if (keyboard.view !== holder.view && holder.view.isAttachedToWindow) keyboard.view = holder.view
             if (holder.appliedTextSizePx != textSizePx) {
                 holder.appliedTextSizePx = textSizePx
                 // setTextSize 会重建 TerminalRenderer 并触发 updateSize：列行重算、模拟器 resize、PTY 尺寸防抖通知。
@@ -526,7 +482,6 @@ private fun TerminalAndroidHost(
             holder.view.setTerminalCursorBlinkerState(false, false)
             graph.pty.unbind(owner, generation, holder.client)
             holder.client.view = null
-            if (keyboard.view === holder.view) keyboard.view = null
         },
     )
 }

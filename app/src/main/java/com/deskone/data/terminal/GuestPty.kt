@@ -46,7 +46,7 @@ interface TerminalViewBinding {
 /**
  * Guest 内真实 PTY 终端管理器。
  *
- * - 每个工作区（project.id）拥有独立会话与终端模拟器；切换窗口/隐藏卡片不会结束进程。
+ * - 每个工作区可保留多个独立会话与终端模拟器；切换窗口/隐藏卡片不会结束进程。
  * - PTY 由 PRoot Guest 内的 Python 桥通过 `pty.fork()` 创建并 exec 真实交互式 bash，本类只通过
  *   帧协议向桥的 stdin 写输入/resize，从 stdout 读取原始终端字节送入 Termux [TerminalSession]。
  * - `TerminalSession` 的持久 emulator（transcript 10000 行）保留屏幕与回滚内容，重新打开卡片时直接恢复。
@@ -61,6 +61,8 @@ class GuestPty(private val context: Context, private val scope: CoroutineScope) 
 
     data class State(
         val workspaceId: String = "",
+        val sessionId: String = workspaceId,
+        val number: Int = 1,
         val workspaceName: String = "",
         val guestPath: String = "",
         val status: Status = Status.IDLE,
@@ -79,12 +81,11 @@ class GuestPty(private val context: Context, private val scope: CoroutineScope) 
         val fontSizeSp: Int = TerminalConfig.DEFAULT_FONT_SP,
     )
 
-    private inner class WorkspaceTerminal(project: Project) {
-        val id: String = project.id
+    private inner class WorkspaceTerminal(project: Project, val id: String, number: Int) {
         var workspaceName: String = project.name.ifBlank { "工作区" }
         var guestPath: String = guestPathOf(project)
         val state = MutableStateFlow(
-            State(workspaceId = id, workspaceName = workspaceName, guestPath = guestPath),
+            State(workspaceId = project.id, sessionId = id, number = number, workspaceName = workspaceName, guestPath = guestPath),
         )
 
         @Volatile var run: Run? = null
@@ -101,21 +102,45 @@ class GuestPty(private val context: Context, private val scope: CoroutineScope) 
         .flatMapLatest { record -> record?.state ?: flowOf(State()) }
         .stateIn(scope, SharingStarted.Eagerly, State())
 
-    /** 当前选中的工作区 id；无工作区时为 null。 */
-    val selectedWorkspaceId: String? get() = selectedId
+    private val tabs = TerminalTabs()
+    private var project: Project? = null
+    val selectedWorkspaceId: String? get() = project?.id
+    private val _sessions = MutableStateFlow<List<StateFlow<State>>>(emptyList())
+    val sessions: StateFlow<List<StateFlow<State>>> = _sessions
 
-    /** 切换当前工作区：只切换“当前可见/可输入”的会话，其他工作区的进程与内容保持运行。 */
     fun select(project: Project) {
-        val record = records.getOrPut(project.id) { WorkspaceTerminal(project) }
+        this.project = project
+        val active = tabs.open(project.id)
         val name = project.name.ifBlank { "工作区" }
         val guest = guestPathOf(project)
-        if (record.workspaceName != name || record.guestPath != guest) {
+        _sessions.value = tabs.entries(project.id).map { tab ->
+            val record = records.getOrPut(tab.id) { WorkspaceTerminal(project, tab.id, tab.number) }
             record.workspaceName = name
             record.guestPath = guest
             record.state.update { it.copy(workspaceName = name, guestPath = guest) }
+            record.state
         }
-        selectedId = project.id
-        selectedRecord.value = record
+        selectedId = active.id
+        selectedRecord.value = records.getValue(active.id)
+    }
+
+    fun newTerminal() {
+        val current = project ?: return
+        tabs.create(current.id)
+        select(current)
+        ensureStarted()
+    }
+
+    fun switchTerminal(id: String) {
+        val current = project ?: return
+        if (tabs.pick(current.id, id)) select(current)
+    }
+
+    fun closeTerminal(id: String) {
+        val current = project ?: return
+        if (!tabs.remove(current.id, id)) return
+        records.remove(id)?.run?.requestStop()
+        select(current)
     }
 
     /** 首次打开终端卡片时自动启动；只有从未启动过的会话会自动启动，exit/手动结束/失败后等待用户显式重试。 */
@@ -208,7 +233,7 @@ class GuestPty(private val context: Context, private val scope: CoroutineScope) 
     fun isAlive(owner: String): Boolean = records[owner]?.state?.value?.alive == true
 
     private fun recordOf(projectId: String?): WorkspaceTerminal? =
-        projectId?.let { records[it] } ?: selectedId?.let { records[it] }
+        projectId?.let { records[it] }
 
     private fun guestPathOf(project: Project): String =
         project.guestPath?.takeIf { it.isNotBlank() } ?: TerminalConfig.DEFAULT_GUEST_PATH

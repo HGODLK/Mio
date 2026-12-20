@@ -34,7 +34,13 @@ internal class DeskTerminalViewClient(
     // ---- TerminalViewBinding：由 TerminalSession 的模拟器回调驱动 ----
 
     override fun onScreenUpdated() {
-        view?.onScreenUpdated()
+        val target = view ?: return
+        val emulator = target.mEmulator
+        val reading = target.topRow < 0 && emulator != null && !emulator.isAlternateBufferActive
+        if (reading && emulator != null && !target.isSelectingText && !emulator.isAutoScrollDisabled) {
+            target.topRow = terminalTopRow(target.topRow, emulator.scrollCounter, emulator.screen.activeTranscriptRows)
+        }
+        target.onScreenUpdated(reading)
     }
 
     override fun onCursorEnabledChanged(enabled: Boolean) {

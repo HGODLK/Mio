@@ -1,6 +1,5 @@
 package com.deskone.ui.terminal
 
-import android.view.inputmethod.InputMethodManager
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
@@ -21,7 +20,6 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.deskone.motion.deskTween
-import com.termux.view.TerminalView
 import kotlin.math.roundToInt
 
 /**
@@ -116,34 +114,5 @@ internal fun TerminalFadeCollapse(
         val placeable = measurables.first().measure(constraints.copy(minHeight = 0))
         val height = (placeable.height * progress.value.coerceIn(0f, 1f)).roundToInt()
         layout(placeable.width, height) { placeable.placeRelative(0, 0) }
-    }
-}
-
-/**
- * 终端画面与软键盘的联动：只持有当前挂载的 TerminalView 引用，
- * 由标题栏按钮/菜单关闭/输入法状态变化触发聚焦或收键盘，不改变 TerminalView 本身行为。
- */
-internal class TerminalKeyboardLink {
-    var view: TerminalView? = null
-
-    /** 聚焦终端并唤起输入法；视图已分离时忽略。 */
-    fun show() {
-        val target = view ?: return
-        if (!target.isAttachedToWindow) return
-        target.requestFocus()
-        target.post {
-            if (!target.isAttachedToWindow) return@post
-            target.requestFocus()
-            target.context.getSystemService(InputMethodManager::class.java)
-                ?.showSoftInput(target, 0)
-        }
-    }
-
-    /** 收起输入法但不放弃终端焦点，下一次点击终端可立即恢复输入。 */
-    fun hide() {
-        val target = view ?: return
-        if (!target.isAttachedToWindow) return
-        target.context.getSystemService(InputMethodManager::class.java)
-            ?.hideSoftInputFromWindow(target.windowToken, 0)
     }
 }
