@@ -161,7 +161,10 @@ internal fun ChatItemView(
             active = highlightTarget != null && highlightTarget == item.messageId,
             tick = highlight?.tick ?: 0,
         ) {
-            ItemContent(item, actions, onLoadOlder)
+            val id = item.messageId
+            if (id != null && !item.builtInEntrance) {
+                StageEntrance(actions.threadId, id, item.key) { ItemContent(item, actions, onLoadOlder) }
+            } else ItemContent(item, actions, onLoadOlder)
         }
     }
 }
@@ -187,7 +190,7 @@ private fun ItemContent(item: ChatItem, actions: ChatItemActions, onLoadOlder: (
             is ChatStageReasoningItem -> StageEntrance(actions.threadId, item.messageId, item.block.id) {
                 ReasoningBlockRow(item.block)
             }
-            is ChatStageToolGroupItem -> StageEntrance(actions.threadId, item.messageId, item.groupId) {
+            is ChatStageToolGroupItem -> StageEntrance(actions.threadId, item.messageId, item.motionKey) {
                 if (item.viewedImages) {
                     ViewedImages(actions.graph, actions.threadId, item.tools)
                 } else {

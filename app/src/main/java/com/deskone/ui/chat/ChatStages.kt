@@ -231,3 +231,19 @@ internal fun assistantPrimingKeys(message: ChatMessage): List<String> = buildLis
     add(AssistantGalleryUnitKey)
     buildChatStages(chatMessageBlocks(message)).forEach { stage -> addAll(stage.entranceKeys) }
 }
+
+internal fun restoredMotionKeys(message: ChatMessage): List<String> = buildList {
+    val id = message.id
+    add("u:$id")
+    add("waiting")
+    add(ChatItemKeys.footer(id))
+    add(ChatItemKeys.captures(id))
+    add(ChatItemKeys.delivery(id))
+    add(ChatItemKeys.interrupted(id))
+    if (message.role == com.deskone.core.model.MessageRole.ASSISTANT) {
+        addAll(assistantPrimingKeys(message))
+        message.toolCalls.forEach { add("tools:" + it.id) }
+        message.blocks.filterIsInstance<ToolCallBlock>().forEach { add("tools:" + it.tool.id) }
+        message.safetyGate?.let { add("approval:" + it.id) }
+    }
+}

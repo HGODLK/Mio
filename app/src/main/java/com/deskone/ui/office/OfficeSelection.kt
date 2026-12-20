@@ -46,4 +46,3 @@ internal fun Modifier.officeSelection(list: LazyListState, selected: Int): Modif
             Size(3.dp.toPx(), barHeight), CornerRadius(1.5.dp.toPx()))
     }
 }
-

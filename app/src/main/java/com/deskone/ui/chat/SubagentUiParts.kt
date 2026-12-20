@@ -90,36 +90,44 @@ internal fun SubagentPendingAuthorizationCards(
         pending.forEach { item ->
             item.pendingApprovals.forEach { gate ->
                 key("sub-approval:${gate.id}") {
-                    Text(
-                        text = "子代理 · ${item.displayName} · ${subagentStatusLabel(item)}",
-                        color = palette.approval,
-                        fontSize = DeskType.caption,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    SafetyGateCard(
-                        gate = gate,
-                        onApprove = { graph.agent.approveGate(threadId, gate.id) },
-                        onDeny = { graph.agent.denyGate(threadId, gate.id) },
-                    )
+                    StageEntrance(threadId, item.agentId, "sub-approval:${gate.id}") {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "子代理 · ${item.displayName} · ${subagentStatusLabel(item)}",
+                                color = palette.approval,
+                                fontSize = DeskType.caption,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            SafetyGateCard(
+                                gate = gate,
+                                onApprove = { graph.agent.approveGate(threadId, gate.id) },
+                                onDeny = { graph.agent.denyGate(threadId, gate.id) },
+                            )
+                        }
+                    }
                 }
             }
             item.pendingQuestions.forEach { gate ->
                 key("sub-question:${gate.eventId}") {
-                    Text(
-                        text = "子代理 · ${item.displayName} · ${subagentStatusLabel(item)}",
-                        color = palette.approval,
-                        fontSize = DeskType.caption,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    QuestionGateCard(
-                        gate = gate,
-                        onAnswer = { selected, custom -> graph.agent.answerQuestion(threadId, gate.eventId, selected, custom) },
-                        onReject = { graph.agent.rejectQuestion(threadId, gate.eventId) },
-                    )
+                    StageEntrance(threadId, item.agentId, "sub-question:${gate.eventId}") {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "子代理 · ${item.displayName} · ${subagentStatusLabel(item)}",
+                                color = palette.approval,
+                                fontSize = DeskType.caption,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            QuestionGateCard(
+                                gate = gate,
+                                onAnswer = { selected, custom -> graph.agent.answerQuestion(threadId, gate.eventId, selected, custom) },
+                                onReject = { graph.agent.rejectQuestion(threadId, gate.eventId) },
+                            )
+                        }
+                    }
                 }
             }
         }

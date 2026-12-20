@@ -121,9 +121,7 @@ internal fun SubagentConversation(
     // 首次打开某个子代理时把已有内容登记为已见，之后新到的消息/阶段才播入场。
     val animationPrimed = remember(foldKey) {
         messages.forEach { message ->
-            if (message.role == MessageRole.ASSISTANT) {
-                assistantPrimingKeys(message).forEach { key -> ChatAnimationMemory.primeUnits(foldKey, message.id, listOf(key)) }
-            }
+            ChatAnimationMemory.primeUnits(foldKey, message.id, restoredMotionKeys(message))
         }
         true
     }
@@ -277,7 +275,7 @@ private fun SubagentChatItemView(
         is ChatAssistantGalleryItem -> AssistantGalleryUnitKey
         is ChatStageHeaderItem -> item.headerKey
         is ChatStageReasoningItem -> item.block.id
-        is ChatStageToolGroupItem -> item.groupId
+        is ChatStageToolGroupItem -> item.motionKey
         is ChatStageReportItem -> item.block.id
         is ChatStageCardItem -> item.block.id
         else -> item.key

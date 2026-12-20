@@ -146,9 +146,7 @@ fun ChatMessageList(
     val animationMemoryReady = remember(threadId) {
         ChatAnimationMemory.prime(threadId, thread.messages.map { it.id })
         thread.messages.forEach { message ->
-            if (message.role == MessageRole.ASSISTANT) {
-                ChatAnimationMemory.primeUnits(threadId, message.id, assistantPrimingKeys(message))
-            }
+            ChatAnimationMemory.primeUnits(threadId, message.id, restoredMotionKeys(message))
         }
         true
     }
@@ -496,8 +494,8 @@ fun ChatMessageList(
                     .fillMaxWidth()
                     .padding(top = if (index == 0) 0.dp else item.topGap)
                     .animateItem(
-                        // 自带首入动效（StageEntrance / 用户气泡自身淡入）的 item 不重复淡入；其余（分页条、尾栏、截图、交付等）由 animateItem 淡入。
-                        fadeInSpec = if (item.builtInEntrance) null else itemFadeIn,
+                        // 所有消息单元自行从底部入场，只有历史分页栏单独淡入。
+                        fadeInSpec = if (item.messageId == null) itemFadeIn else null,
                         // 插入/删除（加载更早、尾栏出现）时其余 item 平滑让位。
                         placementSpec = itemPlacement,
                         // 不使用退出淡出：Compose 1.11.4 的消失项坐标固定在旧视口位置、不跟随列表内部回填或滚动，
@@ -512,11 +510,14 @@ fun ChatMessageList(
                     highlight = locateHighlight,
                 )
                 if (item is ChatUserItem) {
-                    ChatReveal(threadRunning && item.messageId == lastThreadMessageId) {
-                        Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SubagentStatusDot(com.deskone.state.SubagentTone.BUSY, 6.dp)
-                            Text("等待回复", color = palette.textMuted, fontSize = com.deskone.theme.DeskType.caption)
+                    val waiting = threadRunning && item.messageId == lastThreadMessageId
+                    if (waiting) {
+                        StageEntrance(threadId, item.messageId, "waiting") {
+                            Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                SubagentStatusDot(com.deskone.state.SubagentTone.BUSY, 6.dp)
+                                Text("等待回复", color = palette.textMuted, fontSize = com.deskone.theme.DeskType.caption)
+                            }
                         }
                     }
                 }

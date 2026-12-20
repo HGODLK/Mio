@@ -161,16 +161,18 @@ fun ToolGroupRow(
 ) {
     if (tools.isEmpty()) return
     if (tools.size > 1 && tools.any { it.name == "subagent" }) {
-        tools.forEachIndexed { index, tool ->
-            ToolRow(
-                tool = tool,
-                gate = gate?.takeIf { it.toolCallId == tool.id || (index == 0 && it.toolCallId.isBlank()) },
-                projectName = projectName,
-                onOpenFile = onOpenFile,
-                onApprove = onApprove,
-                onDeny = onDeny,
-                indented = false,
-            )
+        Column(Modifier.fillMaxWidth()) {
+            tools.forEachIndexed { index, tool ->
+                ToolRow(
+                    tool = tool,
+                    gate = gate?.takeIf { it.toolCallId == tool.id || (index == 0 && it.toolCallId.isBlank()) },
+                    projectName = projectName,
+                    onOpenFile = onOpenFile,
+                    onApprove = onApprove,
+                    onDeny = onDeny,
+                    indented = false,
+                )
+            }
         }
         return
     }
@@ -250,10 +252,12 @@ private fun ToolRow(
 ) {
     val palette = LocalDeskPalette.current
     if (tool.name == "subagent") {
-        DelegateCard(tool, indented = indented)
-        if (gate != null && gate.status == GateStatus.PENDING) {
-            Box(Modifier.fillMaxWidth().padding(start = processDetailIndent(indented), top = 2.dp, bottom = 6.dp)) {
-                SafetyGateCard(gate, onApprove = { onApprove(gate.id) }, onDeny = { onDeny(gate.id) })
+        Column(Modifier.fillMaxWidth()) {
+            DelegateCard(tool, indented = indented)
+            if (gate != null && gate.status == GateStatus.PENDING) {
+                Box(Modifier.fillMaxWidth().padding(start = processDetailIndent(indented), top = 2.dp, bottom = 6.dp)) {
+                    SafetyGateCard(gate, onApprove = { onApprove(gate.id) }, onDeny = { onDeny(gate.id) })
+                }
             }
         }
         return

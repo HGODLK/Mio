@@ -14,7 +14,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
-import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
 /*
@@ -37,48 +36,12 @@ internal const val ChatRevealEnterMillis: Int = 240
 /** 折叠内容收起 / 退出的淡出时长（毫秒），落在 160–200ms 区间。 */
 internal const val ChatRevealExitMillis: Int = 180
 
-/** 入场位移约占内容高度的比例（约 it / 5）。 */
-internal const val ChatEntranceRiseFraction: Float = 0.2f
-
-/** 单次入场位移上限：长内容块从过远处滑入会显得拖沓，封顶到 20dp。 */
-internal val ChatEntranceMaxRise = 20.dp
+/** 以窗口下沿为起点，与行高、内容类型无关。 */
+internal fun chatEntranceOffsetPx(bottom: Float, top: Float, progress: Float): Float =
+    (bottom - top).coerceAtLeast(0f) * (1f - progress.coerceIn(0f, 1f))
 
 /**
- * 计算新块入场时的纵向位移（像素）：内容高度的约 1/5，长块封顶到 [ChatEntranceMaxRise]；
- * progress 为入场进度（0 起始、1 到位），到位后位移归零。
- */
-internal fun chatEntranceOffsetPx(contentHeightPx: Float, progress: Float, maxRisePx: Float): Float {
-    val remaining = 1f - progress.coerceIn(0f, 1f)
-    if (remaining <= 0f || contentHeightPx <= 0f) return 0f
-    return minOf(contentHeightPx * ChatEntranceRiseFraction, maxRisePx.coerceAtLeast(0f)) * remaining
-}
-
-/**
- * 新阶段 / 新块首次入场的包装：淡入并自下方约 it/5 处轻移到最终位置。
- * animate 只在稳定 key 第一次出现时为 true；同一块后续的流式增量与重组复用已到位的进度，不会重播。
- * 位移与透明度都在 graphicsLayer 里读帧，不参与布局测量，不会推动列表滚动。
- */
-@Composable
-internal fun ChatEntrance(
-    animate: Boolean,
-    modifier: Modifier = Modifier,
-    content: @Composable () -> Unit,
-) {
-    val progress = remember { Animatable(if (animate) 0f else 1f) }
-    LaunchedEffect(progress) {
-        if (animate && progress.value < 1f) {
-            // 先按初始态完成一次测量，下一帧再起步，避免首帧直接闪出成品。
-            withFrameNanos { }
-            progress.animateTo(1f, tween(ChatEntranceMillis, easing = ChatMotionEase))
-        }
-    }
-    Box(
-        modifier = modifier.messageRise(progress),
-    ) { content() }
-}
-
-/**
- * 按稳定单元 key 只入场一次：key 首次出现时淡入 + 轻移；之后流式增量、重组、滑出屏幕再回来都不重播。
+ * 按稳定单元 key 只入场一次：key 首次出现时从窗口底部滑入；之后流式增量、重组、滑出屏幕再回来都不重播。
  * 历史消息的已有 key 由列表在首次组合时登记为已见，展开旧阶段只走高度展开，不重播入场。
  */
 @Composable
@@ -92,7 +55,16 @@ internal fun StageEntrance(
     val animate = remember(threadId, messageId, unitKey) {
         ChatAnimationMemory.claimUnit(threadId, messageId, unitKey)
     }
-    ChatEntrance(animate = animate, modifier = modifier, content = content)
+    val progress = remember(threadId, messageId, unitKey) {
+        Animatable(if (animate && !com.deskone.motion.DeskMotionDurationScale.reduceMotion) 0f else 1f)
+    }
+    LaunchedEffect(progress) {
+        if (progress.value < 1f) {
+            withFrameNanos { }
+            progress.animateTo(1f, com.deskone.motion.deskTween(300))
+        }
+    }
+    Box(modifier.messageRise(progress), propagateMinConstraints = true) { content() }
 }
 
 /**
@@ -151,6 +123,6 @@ internal fun Modifier.messageRise(progress: Animatable<Float, androidx.compose.a
     }.graphicsLayer {
         val p = progress.value.coerceIn(0f, 1f)
         alpha = p
-        translationY = (1f - p) * distance.floatValue.coerceAtLeast(0f)
+        translationY = chatEntranceOffsetPx(distance.floatValue, 0f, p)
     }
 }
