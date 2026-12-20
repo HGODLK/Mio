@@ -1,7 +1,7 @@
 <!doctype html><html lang="zh"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; media-src blob: data:; connect-src 'self'; worker-src 'self' blob:">
-<style>*{box-sizing:border-box}body{margin:0;background:#eee;color:#333;font:14px sans-serif;display:flex;flex-direction:column;height:100dvh}header{padding:5px;background:white;display:flex;align-items:center;gap:5px;overflow:auto;flex-shrink:0}button{border:0;border-radius:8px;padding:8px 12px;background:#e7edf4;white-space:nowrap}main{flex:1;min-height:0;overflow:hidden;position:relative}canvas{display:block}#status{margin:auto}</style>
+<style>*{box-sizing:border-box}body{margin:0;background:#eee;color:#333;font:14px sans-serif;display:flex;flex-direction:column;position:fixed;inset:0;height:100%}header{padding:5px;background:white;display:flex;align-items:center;gap:5px;overflow:auto;flex-shrink:0}button{border:0;border-radius:8px;padding:8px 12px;background:#e7edf4;color:#26374b;white-space:nowrap}main{flex:1;min-height:0;overflow:hidden;position:relative}canvas{display:block}#status{margin:auto}</style>
 <header id="tools"><span id="status">本地排版中…</span></header><main id="host"></main>
 <script type="module">
 const host=document.querySelector('main'), bar=document.querySelector('header'), status=document.querySelector('#status');
@@ -12,8 +12,8 @@ try{
  const file=await (await fetch('/source',{cache:'no-store'})).arrayBuffer();
  if(kind==='pptx'){
   const {createPptxViewer}=await import('./slides.js');
-  const view=createPptxViewer(host,{source:file,editable:false,readOnly:true,locale:'zh-CN',showToolbar:true,
-   onError:fail,onLoad:({slideCount})=>{status.textContent=slideCount+' 页';button('放映',()=>view.enterPresentation())}});
+  const view=createPptxViewer(host,{source:file,editable:false,readOnly:true,locale:'zh-CN',googleFonts:false,showToolbar:false,showFormatToolbar:false,showInspector:false,
+   onPresentationChange:active=>{bar.style.display=active?"none":"flex"},onError:fail,onLoad:({slideCount})=>{status.textContent=slideCount+' 页';button('放映',()=>view.enterPresentation())}});
  }else if(kind==='docx'){
   const {DocxViewer}=await import('./engine/docx.mjs');
   const canvas=document.createElement('canvas');host.append(canvas);

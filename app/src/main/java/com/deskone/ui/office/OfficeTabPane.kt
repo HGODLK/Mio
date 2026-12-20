@@ -115,9 +115,12 @@ fun OfficeTabPane(graph: AppGraph, modifier: Modifier = Modifier, documents: Boo
         }
         DeskDivider()
         Row(Modifier.weight(1f).fillMaxWidth()) {
-            OfficeDirectory(state.projectId, state.files, state.selectedPath, controller::selectFile)
+            OfficeDirectory(controller, state.projectId, state.files, state.selectedPath, controller::selectFile)
             Box(Modifier.width(1.dp).fillMaxHeight().background(palette.subtle))
-            Box(Modifier.weight(1f).fillMaxHeight().retainedSwitch(state.selectedPath, !state.loading)) {
+            val file = remember(source, state.projectId, state.loading) { source?.let { controller.absoluteFile(it) } }
+            if (original && file != null) {
+                LocalOfficeView(file, Modifier.weight(1f).fillMaxHeight())
+            } else Box(Modifier.weight(1f).fillMaxHeight().retainedSwitch(state.selectedPath, !state.loading)) {
                 when {
                     state.loading -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                         CircularProgressIndicator(color = palette.accent, strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
@@ -131,9 +134,7 @@ fun OfficeTabPane(graph: AppGraph, modifier: Modifier = Modifier, documents: Boo
                         Modifier.fillMaxSize(),
                     )
                     else -> Box(Modifier.fillMaxSize()) {
-                        val file = source?.let { controller.absoluteFile(it) }
-                        if (original && file != null) LocalOfficeView(file, Modifier.fillMaxSize())
-                        else DocumentPreview(graph, state.document!!, state.selectedPath.orEmpty(), Modifier.fillMaxSize())
+                        DocumentPreview(graph, state.document!!, state.selectedPath.orEmpty(), Modifier.fillMaxSize())
                     }
                 }
             }
