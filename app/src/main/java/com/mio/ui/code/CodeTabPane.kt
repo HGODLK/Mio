@@ -141,7 +141,7 @@ private fun FileEditorPane(graph: AppGraph, modifier: Modifier) {
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             DeskIconButton(Icons.Rounded.AccountTree, if (split.visible) "隐藏文件树" else "显示文件树",
-                { split.visible = !split.visible }, size = 28.dp, iconSize = 16.dp)
+                { split.visible = !split.visible }, selected = split.visible, size = 28.dp, iconSize = 16.dp)
             DeskPill("⎇ ${state.git.branch}", background = palette.low, border = palette.subtle, color = palette.textSecondary)
             Text("+${state.git.totalAdded}", color = palette.cdp, fontSize = DeskType.caption, fontFamily = MonoFamily)
             Text("-${state.git.totalDeleted}", color = palette.danger, fontSize = DeskType.caption, fontFamily = MonoFamily)

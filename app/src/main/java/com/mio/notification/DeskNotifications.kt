@@ -52,6 +52,8 @@ object DeskNotifications {
         ensureChannels(manager)
         val copy = NotificationCopy.of(signal)
         val auth = signal.kind == BackgroundSignalKind.APPROVAL || signal.kind == BackgroundSignalKind.QUESTION
+        val option = if (auth) com.mio.state.Preference.ApprovalAlerts else com.mio.state.Preference.TaskAlerts
+        if (!option.enabled) return false
         val channelId = if (auth) CHANNEL_AUTH else CHANNEL_TASKS
         val open = pendingIntent(context, signal, quickRetry = false)
         val builder = Notification.Builder(context, channelId)

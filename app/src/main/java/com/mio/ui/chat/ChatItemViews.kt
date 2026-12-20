@@ -192,6 +192,7 @@ private fun ItemContent(item: ChatItem, actions: ChatItemActions, onLoadOlder: (
                 } else {
                     ToolGroupRow(
                         groupId = item.groupId,
+                        captures = item.captures,
                         tools = item.tools,
                         gate = item.gate,
                         projectName = actions.projectName,
@@ -205,7 +206,7 @@ private fun ItemContent(item: ChatItem, actions: ChatItemActions, onLoadOlder: (
                 SelectionContainer {
                     MarkdownText(
                         source = item.block.text,
-                        fontSize = 17,
+                        fontSize = com.mio.state.Preference.TextSize.label.toInt(),
                         modifier = Modifier.fillMaxWidth(),
                         streaming = item.streaming,
                         onOpenLink = { link -> actions.openFile(link) },
@@ -224,7 +225,6 @@ private fun ItemContent(item: ChatItem, actions: ChatItemActions, onLoadOlder: (
                 onOpenFile = { path -> actions.openFile(path) },
                 onRevealFile = { path -> actions.revealFile(path) },
             )
-            is ChatBrowserCapturesItem -> BrowserCaptureGallery(item.captures)
             is ChatFooterItem -> FooterRow(item = item, actions = actions)
         }
 }
@@ -355,6 +355,20 @@ private fun FooterRow(item: ChatFooterItem, actions: ChatItemActions) {
             branchState = item.branchState,
             onBranch = { actions.branch(item.messageId) },
         )
+        val stats = buildList {
+            if (com.mio.state.Preference.Duration.enabled && item.durationMs > 0) {
+                add(formatTurnDuration(item.durationMs))
+            }
+            if (com.mio.state.Preference.Tokens.enabled) {
+                item.inputTokens?.let { add("输入 $it tok") }
+                item.outputTokens?.let { add("输出 $it tok") }
+            }
+        }
+        if (stats.isNotEmpty()) {
+            androidx.compose.material3.Text(stats.joinToString(" · "),
+                fontSize = com.mio.theme.DeskType.caption,
+                color = com.mio.theme.LocalDeskPalette.current.textMuted)
+        }
     }
 }
 

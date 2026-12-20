@@ -197,7 +197,7 @@ private fun MarkdownBlockView(
                     inlines = block.inlines,
                     color = baseColor,
                     fontSize = fontSize,
-                    lineHeight = (fontSize * 1.72f).sp,
+                    lineHeight = (fontSize * when (com.mio.state.Preference.LineHeight.value) { 0 -> 1.5f; 2 -> 1.9f; else -> 1.72f }).sp,
                     onOpenLink = onOpenLink,
                 )
             }
@@ -238,7 +238,7 @@ private fun MarkdownBlockView(
                             else -> palette.textMuted
                         },
                         fontSize = fontSize.sp,
-                        lineHeight = (fontSize * 1.72f).sp,
+                        lineHeight = (fontSize * when (com.mio.state.Preference.LineHeight.value) { 0 -> 1.5f; 2 -> 1.9f; else -> 1.72f }).sp,
                         modifier = Modifier.padding(start = 5.dp).width(if (block.ordered) 30.dp else 24.dp),
                     )
                     MarkdownBlocks(
@@ -380,7 +380,8 @@ private fun MarkdownCodeBlock(language: String, text: String, fontSize: Int) {
     val clipboard = LocalClipboardManager.current
     var expanded by remember { mutableStateOf(false) }
     val lines = remember(text) { text.count { it == '\n' } + 1 }
-    var wrap by remember { mutableStateOf(false) }
+    val defaultWrap = com.mio.state.Preference.Wrap.enabled
+    var wrap by remember(defaultWrap) { mutableStateOf(defaultWrap) }
     var copied by remember(text) { mutableStateOf(false) }
     LaunchedEffect(copied) {
         if (copied) { delay(1300); copied = false }

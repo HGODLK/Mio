@@ -628,54 +628,23 @@ class ChatItemsTest {
 
     // ---------- 浏览器截图 ----------
 
-    @Test fun capturesAttachOnlyToCurrentAssistantMessageAsLastContent() {
-        val c1 = capture("cap-1", "t1", createdAt = 1000L)
-        val c2 = capture("cap-2", "t1", createdAt = 2000L, region = ScreenshotRegion(10, 20, 320, 200))
-        val messages = listOf(
-            user("u1"), assistant("a1", listOf(text("t:1:1", "第一轮回答"))),
-            user("u2"), assistant("a2", listOf(reasoning("r:2:0"), text("t:2:1", "第二轮回答")), streaming = true),
-        )
-        val result = buildChatListItems(messages, captures = listOf(c1, c2))
-        val captureItems = result.items.filterIsInstance<ChatBrowserCapturesItem>()
-        assertEquals(1, captureItems.size)
-        val item = captureItems.single()
-        assertEquals("a2", item.messageId)
-        assertEquals("m:a2:captures", item.key)
-        assertEquals("browser-captures", item.contentType)
-        assertEquals(listOf(c1, c2), item.captures)
-        // 流式进行中挂在当前助手消息内容末尾、尾栏之前；尾栏已提前出现且分叉锁定
-        assertEquals("m:a2:captures", result.items[result.items.lastIndex - 1].key)
-        val footer = result.items.last() as ChatFooterItem
-        assertEquals("m:a2:footer", footer.key)
-        assertEquals("第二轮回答", footer.copyText)
-        assertEquals(ReplyBranchState.WAITING_FOR_TURN_END, footer.branchState)
-        // 汇报正文之后留 10dp 间距
-        assertEquals(ChatItemSpacing.BeforeCaptures, item.topGap)
-        // 上一轮助手消息不挂截图
-        assertTrue(result.items.none { it.key == "m:a1:captures" })
+    @Test fun screenshotsStayInTheirOwnToolWhenAnotherMessageArrives() {
+        val cap = BrowserCapture("cap", "thread", byteArrayOf(1), 1, 1, 1, 1, null, 0, 100, "s1")
+        val messages = listOf(assistant("a1", listOf(toolBlock("s1", "browser"))),
+            assistant("a2", listOf(toolBlock("other"))))
+        val result = buildChatListItems(messages, captures = listOf(cap), overrideOf = { _, _ -> true })
+        val rows = result.items.filterIsInstance<ChatStageToolGroupItem>()
+        assertEquals(listOf(cap), rows.first().captures["s1"])
+        assertTrue(rows.last().captures.isEmpty())
+        assertTrue(result.items.none { it.key.endsWith(":captures") })
+        val folded = buildChatListItems(messages, captures = listOf(cap), overrideOf = { _, _ -> false })
+        assertTrue(folded.items.none { it is ChatStageToolGroupItem })
     }
 
-    @Test fun capturesSitBetweenDeliveryAndFooterWhenCompleted() {
-        val cap = capture("cap-1", "t1")
-        val blocks = listOf(toolBlock("c1", name = "write", targetPath = "out/report.md"), text("t:1:1", "已生成报告"))
-        val result = buildChatListItems(listOf(assistant("a1", blocks, modelId = "m1")), captures = listOf(cap))
-        val keys = keysOf(result)
-        val deliveryIndex = keys.indexOf("m:a1:delivery")
-        val captureIndex = keys.indexOf("m:a1:captures")
-        val footerIndex = keys.indexOf("m:a1:footer")
-        assertTrue(deliveryIndex in 0 until captureIndex)
-        assertTrue(captureIndex < footerIndex)
-        assertEquals(ChatItemSpacing.BeforeCaptures, result.items[captureIndex].topGap)
-        assertEquals(ChatItemSpacing.Footer, result.items[footerIndex].topGap)
-    }
-
-    @Test fun capturesWithoutAssistantMessageProduceNoItem() {
-        val cap = capture("cap-1", "t1")
-        val result = buildChatListItems(listOf(user("u1")), captures = listOf(cap))
-        assertTrue(result.items.none { it is ChatBrowserCapturesItem })
-        // 没有截图时不生成截图 item
-        val none = buildChatListItems(listOf(user("u1"), assistant("a1", listOf(text("t:1:1", "答")))), captures = emptyList())
-        assertTrue(none.items.none { it is ChatBrowserCapturesItem })
+    @Test fun toolGroupingRespectsPreference() {
+        val blocks = listOf(toolBlock("one"), toolBlock("two"))
+        assertEquals(2, buildChatStages(blocks, false).single().units.size)
+        assertEquals(1, buildChatStages(blocks, true).single().units.size)
     }
 
     @Test fun capturesFilteredByThreadAndDeduplicatedPreservingOrder() {

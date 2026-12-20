@@ -1,5 +1,6 @@
 package com.mio.ui.settings
 
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material.icons.rounded.Description
 
 import androidx.compose.animation.animateColorAsState
@@ -63,13 +64,14 @@ internal fun settingsSectionIcon(section: SettingsSection): ImageVector = when (
     SettingsSection.INTERACTION -> Icons.Rounded.Tune
     SettingsSection.WORKSPACES -> Icons.Rounded.FolderOpen
     SettingsSection.DEVICES -> Icons.Rounded.Terminal
-    SettingsSection.STORAGE -> Icons.Rounded.Settings
+    SettingsSection.STORAGE -> Icons.Rounded.Storage
     SettingsSection.GENERAL -> Icons.Rounded.Tune
-    SettingsSection.APPEARANCE -> Icons.Rounded.Settings
+    SettingsSection.APPEARANCE -> Icons.Rounded.Palette
     SettingsSection.MODELS -> Icons.Rounded.AutoAwesome
     SettingsSection.AGENTS -> Icons.Rounded.SmartToy
     SettingsSection.PERSONALIZATION -> Icons.Rounded.EditNote
-    SettingsSection.OFFICE -> Icons.Rounded.Description
+    SettingsSection.CHAT -> Icons.Rounded.ChatBubbleOutline
+    SettingsSection.EXTENSIONS -> Icons.Rounded.Extension
     SettingsSection.FILES -> Icons.Rounded.FolderOpen
     SettingsSection.RUNTIME -> Icons.Rounded.Terminal
     SettingsSection.ABOUT -> Icons.Rounded.Info
@@ -114,13 +116,16 @@ internal fun SettingsSideNav(
                 )
             } else {
                 SettingsNavList(
-                    sections = sections,
+                    sections = sections - SettingsSection.ABOUT,
                     selected = selected,
                     onSelectSection = onSelectSection,
                     modifier = Modifier.fillMaxWidth().fillMaxHeight()
                         .verticalScroll(navScroll).padding(horizontal = 10.dp),
                 )
             }
+        }
+        if (query.isBlank()) Box(Modifier.padding(horizontal = 10.dp)) {
+            SettingsNavItem(SettingsSection.ABOUT, selected == SettingsSection.ABOUT) { onSelectSection(SettingsSection.ABOUT) }
         }
         Spacer(Modifier.height(12.dp))
     }
@@ -136,13 +141,14 @@ private fun SettingsNavList(
 ) {
     val palette = LocalDeskPalette.current
     val selectedIndex = sections.indexOf(selected).coerceAtLeast(0)
+    val headings = sections.take(selectedIndex + 1).count { it.groupHeading() != null }
     val indicatorOffset by animateDpAsState(
-        targetValue = SettingsMotion.navIndicatorOffset(selectedIndex),
+        targetValue = SettingsMotion.navIndicatorOffset(selectedIndex) + (28.dp + SettingsMotion.NavItemSpacing) * headings,
         animationSpec = deskTween(SettingsMotion.NAV_INDICATOR_MILLIS),
         label = "设置导航选中块",
     )
     Box(modifier.fillMaxWidth()) {
-        Box(
+        if (selected in sections) Box(
             Modifier
                 .fillMaxWidth()
                 .offset { IntOffset(0, indicatorOffset.roundToPx()) }
@@ -152,6 +158,11 @@ private fun SettingsNavList(
         )
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(SettingsMotion.NavItemSpacing)) {
             sections.forEach { item ->
+                item.groupHeading()?.let { label ->
+                    Box(Modifier.height(28.dp).padding(start = 10.dp), contentAlignment = Alignment.CenterStart) {
+                        SettingsCaption(label)
+                    }
+                }
                 SettingsNavItem(item, selected = item == selected, onClick = { onSelectSection(item) })
             }
         }
@@ -244,8 +255,8 @@ internal fun SettingsPhoneRoot(
         SettingsSearchSwitch(searching = query.isNotBlank()) { searching ->
             if (!searching) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SettingsGroupTitle("设置分类")
                     SettingsCatalog.visibleSections.forEach { section ->
+                        section.groupHeading()?.let { SettingsGroupTitle(it) }
                         SettingsCategoryRow(section = section, onClick = { onSelectSection(section) })
                     }
                 }
@@ -384,4 +395,10 @@ internal fun SettingsTopBarSearchAction(onClick: () -> Unit) {
         contentDescription = "搜索设置",
         onClick = onClick,
     )
+}
+private fun SettingsSection.groupHeading(): String? = when (this) {
+    SettingsSection.INTERACTION -> "偏好设置"
+    SettingsSection.AGENTS -> "AI 与工具"
+    SettingsSection.WORKSPACES -> "工作环境"
+    else -> null
 }

@@ -62,10 +62,10 @@ internal enum class Page(val title:String){
     }
 }
 
-@Composable private fun Editor(graph:AppGraph,t:ChatThread,page:Page,use:(String)->Unit,dismiss:()->Unit) {
+@Composable internal fun Editor(graph:AppGraph,t:ChatThread,page:Page,use:(String)->Unit,dismiss:()->Unit, manage: List<Kind>? = null) {
     val lib=graph.library
     val all by lib.items.collectAsState()
-    val kinds=when(page){
+    val kinds=manage ?: when(page){
         Page.MEMORY -> listOf(Kind.MEMORY)
         Page.GOAL -> listOf(Kind.GOAL)
         else -> listOf(Kind.RULE,Kind.PROMPT,Kind.TEMPLATE,Kind.WORKFLOW,Kind.SKILL,Kind.COMMAND)
@@ -119,8 +119,8 @@ internal enum class Page(val title:String){
     }else{
         Strip {
             Action("＋ 新增"+kind.label){edit=Entry(kind,"","",if(page==Page.GOAL) session else project)}
-            if(kinds.size>1) Action("从文件安装"){pick.launch(arrayOf("text/*","application/octet-stream"))}
-            if(kind==Kind.WORKFLOW) Action("运行改动审查"){
+            if(kinds.size>1 || kind == Kind.SKILL || kind == Kind.COMMAND) Action("从文件安装"){pick.launch(arrayOf("text/*","application/octet-stream"))}
+            if(manage==null && kind==Kind.WORKFLOW) Action("运行改动审查"){
                 if(graph.agent.send(t.id,"依次执行以下工作流，每步报告结果。1. 审查当前 Git 改动。2. 运行相关测试。3. 汇总风险和未验证项。")) dismiss()
             }
         }
@@ -133,7 +133,7 @@ internal enum class Page(val title:String){
             Strip {
                 Action(if(e.active)"停用" else "确认启用"){lib.save(e.copy(active=!e.active))}
                 Action("编辑"){edit=e}
-                Action("使用",e.active){
+                if(manage==null) Action("使用",e.active){
                     if(kind==Kind.WORKFLOW && variables(e.body).isEmpty()){
                         if(graph.agent.send(t.id,e.body))dismiss()
                     } else run=e

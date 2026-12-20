@@ -35,18 +35,19 @@ internal object SettingsLayout {
 
 /** 分类说明（手机首页与搜索结果共用）。 */
 internal fun settingsSectionDescription(section: SettingsSection): String = when (section) {
-    SettingsSection.INTERACTION -> "回车批准权限、键盘、快捷键、Enter"
-    SettingsSection.WORKSPACES -> "管理工作区、直连目录、同步和工作副本"
-    SettingsSection.DEVICES -> "USB 设备、串口和默认波特率"
-    SettingsSection.STORAGE -> "清理会话缓存、释放内存、自动清理"
+    SettingsSection.INTERACTION -> "启动偏好、键盘与审批"
+    SettingsSection.WORKSPACES -> "目录、文件权限、编辑器与 Office"
+    SettingsSection.DEVICES -> "USB 设备、终端字号、历史行数、串口和默认波特率"
+    SettingsSection.STORAGE -> "缓存、任务产物、备份与恢复"
     SettingsSection.GENERAL -> "常用设置"
     SettingsSection.APPEARANCE -> "主题与预览、界面大小、动画帧率"
     SettingsSection.MODELS -> "服务商、API 密钥与模型列表"
-    SettingsSection.AGENTS -> "Agent 后端、账号登录与工具链"
-    SettingsSection.PERSONALIZATION -> "逐轮前置注入与原生系统提示词"
-    SettingsSection.OFFICE -> "文档、表格和演示文稿的打开方式"
+    SettingsSection.AGENTS -> "框架版本、账号与子代理"
+    SettingsSection.PERSONALIZATION -> "提示词、规则、工作流与项目记忆"
+    SettingsSection.CHAT -> "思考过程、工具调用、消息队列与阅读"
+    SettingsSection.EXTENSIONS -> "MCP、技能和自定义命令"
     SettingsSection.FILES -> "读取范围与全局文件白名单"
-    SettingsSection.RUNTIME -> "Agent 主机、内存与技术日志"
+    SettingsSection.RUNTIME -> "主机、开发工具链、终端与设备"
     SettingsSection.ABOUT -> "版本、诊断入口与开源许可"
 }
 
@@ -59,12 +60,26 @@ internal const val SubagentDetail = "subagents"
 
 internal object SettingsCatalog {
     val entries: List<SettingsSearchEntry> = listOf(
+        SettingsSearchEntry("startup", SettingsSection.INTERACTION, "启动", "恢复上次会话、窗口布局"),
+        SettingsSearchEntry("stats", SettingsSection.CHAT, "回复信息", "回复耗时、Token 用量"),
+        SettingsSearchEntry("conversation", SettingsSection.CHAT, "消息显示", "思考过程、工具调用、截图、合并、自动换行、自动跟随回复、排队、引导"),
+        SettingsSearchEntry("reading", SettingsSection.APPEARANCE, "阅读与动效", "正文字号、行距、动画速度、毛玻璃强度"),
+        SettingsSearchEntry("notifications", SettingsSection.INTERACTION, "通知", "任务完成、失败、审批、提问和系统通知权限"),
+        SettingsSearchEntry("servers", SettingsSection.EXTENSIONS, "MCP 服务器", "工具与扩展、审批", detail = "servers"),
+        SettingsSearchEntry("skills", SettingsSection.EXTENSIONS, "技能", "Skills", detail = "skills"),
+        SettingsSearchEntry("commands", SettingsSection.EXTENSIONS, "自定义命令", "指令", detail = "commands"),
+        SettingsSearchEntry("context", SettingsSection.CHAT, "当前会话上下文", "Token", detail = "context"),
+        SettingsSearchEntry("memory", SettingsSection.PERSONALIZATION, "项目记忆", "长期记忆", detail = "memory"),
+        SettingsSearchEntry("library", SettingsSection.PERSONALIZATION, "提示词、规则与工作流", "模板", detail = "library"),
+        SettingsSearchEntry("backup", SettingsSection.STORAGE, "备份与恢复", "导入与导出", detail = "backup"),
+        SettingsSearchEntry("output", SettingsSection.STORAGE, "任务产物", "归档文件", detail = "output"),
+        SettingsSearchEntry("tree", SettingsSection.WORKSPACES, "文件树", "隐藏文件、合并目录、构建目录"),
         SettingsSearchEntry(id = "interaction", section = SettingsSection.INTERACTION, title = "回车批准权限", description = "键盘、快捷键、Enter"),
-        SettingsSearchEntry(id = "workspaces", section = SettingsSection.WORKSPACES, title = "管理工作区", description = "直连目录、同步和工作副本"),
-        SettingsSearchEntry(id = "devices", section = SettingsSection.DEVICES, title = "USB 设备", description = "串口和默认波特率"),
-        SettingsSearchEntry(id = "storage", section = SettingsSection.STORAGE, title = "清理会话缓存", description = "释放内存、自动清理"),
-        SettingsSearchEntry(id = "office-engine", section = SettingsSection.OFFICE,
-            title = "默认使用 Collabora", description = "在独立窗口打开 Office 文件",
+        SettingsSearchEntry(id = "workspaces", section = SettingsSection.WORKSPACES, title = "管理工作区", detail = "manage", description = "直连目录、同步和工作副本"),
+        SettingsSearchEntry(id = "devices", section = SettingsSection.RUNTIME, title = "USB 设备", description = "终端字号、历史行数、串口和默认波特率"),
+        SettingsSearchEntry(id = "storage", section = SettingsSection.STORAGE, title = "清理会话缓存", description = "释放内存、自动清理、浏览器截图缓存"),
+        SettingsSearchEntry(id = "office-engine", section = SettingsSection.WORKSPACES,
+            title = "默认使用 Collabora", description = "在 Office 面板中打开文档、表格和演示文稿",
             keywords = listOf("Word", "Excel", "PPT", "表格", "放映", "排版")),
         SettingsSearchEntry(
             id = "theme",
@@ -121,12 +136,12 @@ internal object SettingsCatalog {
             id = "prompt-injection",
             section = SettingsSection.PERSONALIZATION,
             title = "提示词注入",
-            description = "逐轮前置注入与原生系统提示词",
+            description = "提示词、规则、工作流与项目记忆",
             keywords = listOf("个性化", "系统提示词", "前缀", "personalization", "prompt", "injection"),
         ),
         SettingsSearchEntry(
             id = "file-access",
-            section = SettingsSection.FILES,
+            section = SettingsSection.WORKSPACES, detail = "access",
             title = "文件读取范围",
             description = "仅读取工作区、仅读取选择文件或全盘读取",
             keywords = listOf("权限", "白名单", "文件", "permission", "whitelist", "storage", "file"),
@@ -140,7 +155,7 @@ internal object SettingsCatalog {
         ),
         SettingsSearchEntry(
             id = "toolchains",
-            section = SettingsSection.AGENTS,
+            section = SettingsSection.RUNTIME,
             title = "按需工具链",
             description = "Java、Go、Rust、C/C++ 按需安装与卸载",
             keywords = listOf("运行环境", "java", "go", "rust", "c++", "gcc", "apt", "工具"),

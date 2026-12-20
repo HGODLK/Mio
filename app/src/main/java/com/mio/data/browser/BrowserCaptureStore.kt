@@ -25,6 +25,7 @@ class BrowserCapture(
     val region: ScreenshotRegion?,
     val coordinateVersion: Int,
     val createdAt: Long,
+    val toolId: String? = null,
 ) {
     val isRegion: Boolean get() = region != null
     val sizeBytes: Int get() = png.size
@@ -87,6 +88,7 @@ class BrowserCaptureStore(
         region: ScreenshotRegion? = null,
         coordinateVersion: Int = 0,
         timestamp: Long = clock(),
+        toolId: String? = null,
     ): BrowserCapture? {
         if (threadId.isBlank() || png.isEmpty()) return null
         if (width <= 0 || height <= 0 || fullWidth < width || fullHeight < height) return null
@@ -111,7 +113,7 @@ class BrowserCaptureStore(
                 fullHeight = fullHeight,
                 region = region,
                 coordinateVersion = coordinateVersion,
-                createdAt = timestamp,
+                createdAt = timestamp, toolId = toolId,
             )
             val next = _captures.value.toMutableMap()
             next[threadId] = (next[threadId].orEmpty() + capture).takeLast(maxPerThread)
@@ -127,7 +129,7 @@ class BrowserCaptureStore(
      * 宽高以 PNG 头中的实际尺寸为准；局部截图的 region 必须与图像宽高一致且位于完整截图内，
      * 否则按普通整张截图保存（只影响展示标注，不影响图片本身）。
      */
-    fun recordReply(threadId: String, reply: JSONObject, timestamp: Long = clock()): BrowserCapture? {
+    fun recordReply(threadId: String, reply: JSONObject, timestamp: Long = clock(), toolId: String? = null): BrowserCapture? {
         return try {
             val image = reply.optString("image", "")
             if (image.isBlank()) return null
@@ -159,7 +161,7 @@ class BrowserCaptureStore(
                 fullHeight = fullHeight,
                 region = storedRegion,
                 coordinateVersion = version,
-                timestamp = timestamp,
+                timestamp = timestamp, toolId = toolId,
             )
         } catch (_: Exception) {
             null

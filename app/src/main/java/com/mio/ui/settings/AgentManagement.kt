@@ -56,15 +56,6 @@ internal fun AgentSettingsSection(graph: AppGraph, scrollState: ScrollState, onS
             }
         }
         AgentRows(graph)
-        var showTools by remember { mutableStateOf(false) }
-        SettingsCard {
-            SettingsRow("开发工具链", if (showTools) "收起" else "展开查看安装状态与管理选项", onClick = { showTools = !showTools }) {
-                SettingsStateSwitch(showTools, label = "工具链开关") { Text(if (it == true) "−" else "＋") }
-            }
-        }
-        SettingsReveal(showTools) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { ToolchainRows(graph) }
-        }
     }
 }
 
@@ -299,7 +290,7 @@ private fun ToolCardActions(primary: (@Composable () -> Unit)?, secondary: @Comp
 internal fun ToolchainRows(graph: AppGraph) {
     val statuses by graph.toolchains.statuses.collectAsState()
     LaunchedEffect(Unit) { graph.toolchains.refresh() }
-    SettingsGroupTitle("按需工具链", Modifier.searchTarget("toolchains"))
+    SettingsGroupTitle("按需工具链")
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         ToolchainCatalog.all.forEach { spec ->
             ToolchainCard(graph = graph, spec = spec, status = statuses[spec.id] ?: ToolchainStatus())

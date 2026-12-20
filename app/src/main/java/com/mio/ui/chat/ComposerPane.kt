@@ -310,7 +310,7 @@ fun ComposerPane(
                     true
                 } else if ((event.key == Key.Enter || event.key == Key.NumPadEnter) && !event.isAltPressed && field.composition == null) {
                     if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
-                        if (event.isShiftPressed) {
+                        if (event.isShiftPressed || (draft.isNotEmpty() && com.mio.state.Preference.Enter.value == 1 && !event.isCtrlPressed)) {
                             val next = displayField.insertLineBreak()
                             field = next
                             onDraftChange(next.text)

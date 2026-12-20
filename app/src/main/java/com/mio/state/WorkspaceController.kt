@@ -148,12 +148,7 @@ class WorkspaceController(
         fileJob?.cancel()
         tabs.open(path)
         persistEditorMemory(projectId, tabs.openPaths, path)
-        lastDiskHash = null
-        _state.update { it.copy(
-            selectedPath = path, openPaths = tabs.openPaths, dirtyPaths = tabs.dirtyPaths,
-            editorText = "", editorOriginal = "", editorEditable = false, editorDirty = false,
-            selectedDiff = null, statusMessage = null, editorExternalConflict = false,
-        ) }
+        // 读取期间保留旧文件完整快照，目标路径和正文就绪后一次发布。
         fileJob = scope.launch {
             val snapshot = withContext(Dispatchers.IO) {
                 runCatching {
@@ -175,13 +170,13 @@ class WorkspaceController(
                     EditorSnapshot(false, "", null, null, git, "无法打开文件：${error.message ?: "读取失败"}")
                 }
             }
-            if (projectGen != projectGeneration || currentProject?.id != projectId || generation != documentGeneration || _state.value.selectedPath != path) return@launch
+            if (projectGen != projectGeneration || currentProject?.id != projectId || generation != documentGeneration || tabs.current != path) return@launch
             val draft = tabs.draft(path)
             val canPreview = preview != null && draft == null && snapshot.editable && snapshot.text == preview.first
             lastDiskHash = draft?.hash ?: snapshot.hash
             _state.update {
                 it.copy(
-                    selectedPath = path,
+                    selectedPath = path, openPaths = tabs.openPaths,
                     editorText = draft?.text ?: snapshot.text,
                     editorOriginal = draft?.original ?: snapshot.text,
                     editorEditable = snapshot.editable || draft != null,
@@ -210,7 +205,7 @@ class WorkspaceController(
         }
         _state.update { it.copy(openPaths = tabs.openPaths) }
         persistEditorMemory(_state.value.projectId, tabs.openPaths, tabs.current)
-        if (!active) return
+        if (!active && path != _state.value.selectedPath) return
         tabs.current?.let { openFile(it); return }
         documentGeneration++
         fileJob?.cancel()

@@ -49,13 +49,13 @@ internal fun EditorTabStrip(graph: AppGraph, state: WorkspaceUiState) {
         LazyRow(Modifier.weight(1f), state = list, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             items(state.openPaths, key = { it }) { path ->
                 val selected = state.selectedPath == path
-                val color by animateColorAsState(if (selected) palette.high else Color.Transparent, deskTween(160), label = "文件选中")
+                val color by animateColorAsState(if (selected) palette.high else palette.high.copy(alpha = 0f), if (selected) deskTween(160) else androidx.compose.animation.core.snap(), label = "文件选中")
                 val label by animateColorAsState(if (selected) palette.textPrimary else palette.textSecondary, deskTween(140), label = "文件标签文字")
                 val dirty = path in state.dirtyPaths
                 // 新打开的标签淡入一次；已有标签在切换选中或关闭相邻标签时只做让位。
                 Row(Modifier.animateItem(fadeInSpec = deskTween(180), placementSpec = deskTween(200), fadeOutSpec = null)
                     .clip(RoundedCornerShape(9.dp)).background(color)
-                    .pointerHoverIcon(PointerIcon.Hand).clickable(enabled = !selected) { graph.workspace.openFile(path) }
+                    .pointerHoverIcon(PointerIcon.Hand).clickable(interactionSource = null, indication = null) { graph.workspace.openFile(path) }
                     .padding(start = 9.dp, end = 2.dp).height(29.dp), verticalAlignment = Alignment.CenterVertically) {
                     val basename = path.substringAfterLast('/')
                     val name = if (state.openPaths.count { it.substringAfterLast('/') == basename } > 1) path else basename

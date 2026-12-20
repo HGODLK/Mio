@@ -7,6 +7,7 @@ internal object WorkbenchPreferences {
 
     fun init(context: Context) {
         prefs = context.getSharedPreferences("workbench_options", Context.MODE_PRIVATE)
+        Preference.entries.forEach { it.load(prefs) }
     }
 
     var enterApproval: Boolean

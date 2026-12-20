@@ -112,7 +112,7 @@ internal data class ChatStage(
  * - 末尾只有过程块时仍保留为一个阶段（运行中阶段）；
  * - 审批 / 提问 / 错误卡不参与折叠与计数，留在原位置随所在阶段输出；开头没有过程或正文时单独成段，保证顺序不乱。
  */
-internal fun buildChatStages(blocks: List<MessageContentBlock>): List<ChatStage> {
+internal fun buildChatStages(blocks: List<MessageContentBlock>, combine: Boolean = true): List<ChatStage> {
     val stages = ArrayList<ChatStage>()
     var units = ArrayList<ChatStageUnit>()
     var stageId: String? = null
@@ -150,6 +150,7 @@ internal fun buildChatStages(blocks: List<MessageContentBlock>): List<ChatStage>
                     if (next.tool.isViewedImage() != viewedImages) break
                     tools += next.tool
                     index++
+                    if (!combine) break
                 }
                 units += ChatStageUnit.ToolGroup(
                     groupId = "tools:${tools.first().id}",
@@ -237,7 +238,6 @@ internal fun restoredMotionKeys(message: ChatMessage): List<String> = buildList 
     add("u:$id")
     add("waiting")
     add(ChatItemKeys.footer(id))
-    add(ChatItemKeys.captures(id))
     add(ChatItemKeys.delivery(id))
     add(ChatItemKeys.interrupted(id))
     if (message.role == com.mio.core.model.MessageRole.ASSISTANT) {

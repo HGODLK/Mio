@@ -333,7 +333,7 @@ private fun SettingsPageFrame(
     val title = when {
         section == null -> "设置"
         detail == SubagentDetail -> "子代理"
-        detail != null -> settingsDetailTitle(detail)
+        detail != null -> detailNames[detail] ?: settingsDetailTitle(detail)
         else -> section.label
     }
     Column(Modifier.fillMaxSize()) {
@@ -365,6 +365,8 @@ private fun SettingsPageFrame(
                 )
                 else -> if (section == SettingsSection.AGENTS && detail == SubagentDetail) {
                     SettingsPage(scrollMemory.stateFor(section, detail)) { SubagentSettings(graph) }
+                } else if (detail != null && detail in detailNames) {
+                    PreferenceDetail(graph, detail, scrollMemory.stateFor(section, detail), onBack)
                 } else if (detail != null) {
                     ProviderDetailPage(
                         graph = graph,
@@ -382,8 +384,8 @@ private fun SettingsPageFrame(
                             onEdit = { onDetail(providerDetailKeyFor(it.id)) },
                         )
                         SettingsSection.AGENTS -> AgentSettingsSection(graph, scrollMemory.stateFor(section, null)) { onDetail(SubagentDetail) }
-                        SettingsSection.PERSONALIZATION -> PersonalizationSettingsSection(graph, scrollMemory.stateFor(section, null))
-                        SettingsSection.OFFICE -> OfficeSettingsSection(graph.office, scrollMemory.stateFor(section, null))
+                        SettingsSection.PERSONALIZATION -> PersonalizationSettingsSection(graph, scrollMemory.stateFor(section, null), onDetail)
+                        SettingsSection.CHAT, SettingsSection.EXTENSIONS, SettingsSection.WORKSPACES, SettingsSection.INTERACTION, SettingsSection.STORAGE -> PreferencePage(graph, section, scrollMemory.stateFor(section, null), onDetail)
                         SettingsSection.FILES -> FileAccessSettingsSection(graph, scrollMemory.stateFor(section, null))
                         SettingsSection.RUNTIME -> RuntimeSettingsSection(
                             graph = graph,
@@ -395,9 +397,7 @@ private fun SettingsPageFrame(
                             scrollState = scrollMemory.stateFor(section, null),
                             onOpenRuntime = onOpenRuntime,
                         )
-                        // 没有功能项的“通用”不会出现在导航中；保留占位避免未来加项时漏处理。
-                        SettingsSection.INTERACTION, SettingsSection.STORAGE, SettingsSection.DEVICES,
-                        SettingsSection.WORKSPACES -> ExtraSettings(graph, section, scrollMemory.stateFor(section, null))
+                        SettingsSection.DEVICES -> ExtraSettings(graph, section, scrollMemory.stateFor(section, null))
                         SettingsSection.GENERAL -> Unit
                     }
                 }

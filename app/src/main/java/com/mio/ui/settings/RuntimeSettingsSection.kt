@@ -140,6 +140,8 @@ internal fun RuntimeSettingsSection(
         message?.takeIf { it.isNotBlank() }?.let { text ->
             SettingsCaption(text, Modifier.padding(horizontal = 4.dp))
         }
+        DevicePreferences(graph)
+        ToolchainPreferences(graph)
         SettingsGroupTitle("设备内存", Modifier.searchTarget("runtime-memory"))
         SettingsCard {
             SettingsCardBody {

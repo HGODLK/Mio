@@ -15,17 +15,18 @@ import kotlinx.coroutines.launch
 enum class WorkbenchTab(val label: String) { CODE("文件"), BROWSER("浏览器"), OFFICE("Office"), DOCUMENTS("文档"), TERMINAL("终端"), CHAT("会话") }
 enum class SettingsSection(val label: String) {
     GENERAL("设置"),
-    APPEARANCE("外观"),
     INTERACTION("通用"),
-    MODELS("模型服务"),
+    APPEARANCE("外观"),
+    CHAT("会话"),
     AGENTS("Agent"),
+    MODELS("模型服务"),
     PERSONALIZATION("个性化"),
-    OFFICE("Office"),
-    FILES("文件与权限"),
-    WORKSPACES("工作区"),
-    DEVICES("设备"),
-    STORAGE("存储与缓存"),
+    EXTENSIONS("工具与扩展"),
+    WORKSPACES("工作区与文件"),
     RUNTIME("运行环境"),
+    STORAGE("数据与存储"),
+    FILES("文件权限"),
+    DEVICES("设备"),
     ABOUT("关于"),
 }
 
@@ -189,7 +190,9 @@ class ShellController(
     /** 切到某个工作区：有布局记忆就恢复，首次进入则沿用当前布局并作为该工作区自己的起点。 */
     private fun applyWorkspace(id: String) {
         if (workspaceId == id) return
+        val starting = workspaceId == null
         workspaceId = id
+        if (starting && !Preference.RestoreLayout.enabled) return
         val saved = workbench.stateOf(id).layout
         if (saved != null) {
             _state.value = _state.value.applyWorkspaceLayout(saved).copy(maximizedPane = null, chatCollapsed = false)

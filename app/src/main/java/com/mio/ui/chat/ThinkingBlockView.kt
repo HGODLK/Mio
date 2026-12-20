@@ -58,7 +58,7 @@ fun ReasoningBlockRow(block: ReasoningBlock, modifier: Modifier = Modifier) {
     val configuration = LocalConfiguration.current
     var expandedOverride by rememberSaveable(block.id) { mutableStateOf<Boolean?>(null) }
     val running = block.running
-    val expanded = expandedOverride ?: running
+    val expanded = expandedOverride ?: when (com.mio.state.Preference.Reasoning.value) { 1 -> true; 2 -> false; else -> running }
     val expandable = block.text.isNotBlank()
 
     val scroll = rememberScrollState()

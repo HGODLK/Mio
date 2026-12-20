@@ -151,6 +151,7 @@ internal fun rememberToolLiveDuration(tool: ToolCallState): Long {
 /** 连续工具形成一组；只在组内展示相邻调用，不跨正文或思考阶段合并。 */
 @Composable
 fun ToolGroupRow(
+    captures: Map<String, List<com.mio.data.browser.BrowserCapture>> = emptyMap(),
     groupId: String,
     tools: List<ToolCallState>,
     gate: SafetyGateState?,
@@ -169,6 +170,7 @@ fun ToolGroupRow(
             tools.forEachIndexed { index, tool ->
                 key(tool.id) { ToolEntrance(tool.id in added) {
                     ToolRow(
+                        captures = captures[tool.id].orEmpty(),
                         tool = tool,
                         gate = gate?.takeIf { it.toolCallId == tool.id || (index == 0 && it.toolCallId.isBlank()) },
                         projectName = projectName,
@@ -185,6 +187,7 @@ fun ToolGroupRow(
     if (tools.size == 1) {
         val tool = tools.first()
         ToolRow(
+            captures = captures[tool.id].orEmpty(),
             tool = tool,
             gate = gate?.takeIf { it.toolCallId == tool.id || it.toolCallId.isBlank() },
             projectName = projectName,
@@ -199,7 +202,7 @@ fun ToolGroupRow(
     val running = tools.any { it.status == ToolCallStatus.RUNNING || it.status == ToolCallStatus.WAITING_APPROVAL }
     val failed = tools.any { it.status == ToolCallStatus.FAILED }
     var userExpanded by remember(groupId) { mutableStateOf<Boolean?>(null) }
-    val expanded = userExpanded ?: (gate != null || failed)
+    val expanded = userExpanded ?: (gate != null || failed || com.mio.state.Preference.Tools.value == 1)
     val totalMs = tools.sumOf { it.durationMs }
     Column(Modifier.fillMaxWidth()) {
         ProcessHeaderRow(
@@ -232,6 +235,7 @@ fun ToolGroupRow(
                     key(tool.id) {
                         ToolEntrance(tool.id in added) {
                             ToolRow(
+                                captures = captures[tool.id].orEmpty(),
                                 tool = tool,
                                 gate = gate?.takeIf { it.toolCallId == tool.id || it.toolCallId.isBlank() },
                                 projectName = projectName,
@@ -250,6 +254,7 @@ fun ToolGroupRow(
 
 @Composable
 private fun ToolRow(
+    captures: List<com.mio.data.browser.BrowserCapture>,
     tool: ToolCallState,
     gate: SafetyGateState?,
     projectName: String,
@@ -275,10 +280,10 @@ private fun ToolRow(
     val command = remember(tool.argumentsJson, kind) { toolCommand(tool) }
     val targetPath = remember(tool.argumentsJson, tool.targetPath) { toolTargetPath(tool) }
     val running = tool.status == ToolCallStatus.RUNNING
-    val defaultExpanded = tool.status == ToolCallStatus.WAITING_APPROVAL
+    val defaultExpanded = tool.status == ToolCallStatus.WAITING_APPROVAL || com.mio.state.Preference.Tools.value == 1
     var userExpanded by remember(tool.id) { mutableStateOf<Boolean?>(null) }
     val expanded = userExpanded ?: defaultExpanded
-    val hasDetail = tool.result.isNotBlank() || command.isNotBlank() || tool.diff != null || tool.summary.isNotBlank() || presentation.summary.isNotBlank()
+    val hasDetail = captures.isNotEmpty() || tool.result.isNotBlank() || command.isNotBlank() || tool.diff != null || tool.summary.isNotBlank() || presentation.summary.isNotBlank()
     val headerDetail = when {
         targetPath != null -> targetPath
         command.isNotBlank() -> compactCommandSummary(presentation.summary.ifBlank { command })
@@ -322,14 +327,17 @@ private fun ToolRow(
         )
         SpringReveal(visible = expanded && hasDetail) {
             ThreadBlock(indented = indented) {
-                ToolWell(
+                Column {
+                    if (captures.isNotEmpty()) BrowserCaptureGallery(captures)
+                    ToolWell(
                     tool = tool,
                     kind = kind,
                     command = command,
                     targetPath = targetPath,
                     projectName = projectName,
                     onOpenFile = onOpenFile,
-                )
+                    )
+                }
             }
         }
         if (gate != null && gate.status == GateStatus.PENDING) {

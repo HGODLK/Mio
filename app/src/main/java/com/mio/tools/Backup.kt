@@ -73,7 +73,8 @@ private fun restore(context:android.content.Context,g:AppGraph,j:JSONObject,grou
     return "已恢复 "+(g.threads.threads.value.size-count)+" 个会话、"+incoming.size+" 条资料。导入的资料需手动启用。"
 }
 
-@Composable internal fun Backup(g:AppGraph,t:ChatThread,single:Boolean){
+@Composable internal fun Backup(g:AppGraph,t:ChatThread?,single:Boolean){
+    require(!single || t != null)
     val context=LocalContext.current
     val resolver=context.contentResolver
     val scope=rememberCoroutineScope()

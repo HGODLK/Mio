@@ -50,7 +50,11 @@ object DeskGlassPriority {
  */
 object DeskGlassDefaults {
     /** 背景模糊半径（图层采样降采样 1/4 后执行 BlurEffect）。 */
-    val BlurRadius: Dp = 30.dp
+    val BlurRadius: Dp get() = when (com.mio.state.Preference.Blur.value) {
+        0 -> 16.dp
+        2 -> 42.dp
+        else -> 30.dp
+    }
     /** 玻璃描边宽度。 */
     val BorderWidth: Dp = 1.dp
 

@@ -120,8 +120,8 @@ internal fun SettingsCard(modifier: Modifier = Modifier, content: @Composable Co
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(palette.container)
+            .clip(RoundedCornerShape(12.dp))
+            .background(palette.container.copy(alpha = .38f))
             .padding(vertical = 6.dp),
         content = content,
     )
@@ -152,9 +152,9 @@ internal fun SettingsRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 50.dp)
+            .heightIn(min = 46.dp)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 16.dp, vertical = 9.dp),
+            .padding(horizontal = 14.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -204,7 +204,7 @@ internal fun SettingsPage(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(scrollState)
-            .padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 32.dp),
+            .padding(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
         content = content,
     )

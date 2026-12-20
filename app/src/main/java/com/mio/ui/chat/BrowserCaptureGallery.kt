@@ -69,7 +69,7 @@ internal fun browserCaptureCaption(capture: BrowserCapture, zone: ZoneId = ZoneI
 }
 
 /**
- * 当前助手消息末尾的浏览器截图组：标题 + 横向滚动的缩略图（带时间与整页/局部区域提示），点按打开全屏大图。
+ * 工具详情中的浏览器截图组：标题 + 横向滚动的缩略图（带时间与整页/局部区域提示），点按打开全屏大图。
  * captures 来自进程内 BrowserCaptureStore，按会话过滤去重、按时间从旧到新；图片解码按 capture.id 记忆，重组不重复解码。
  */
 @Composable

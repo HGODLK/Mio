@@ -24,5 +24,5 @@ object DeskMotionDurationScale : MotionDurationScale {
     var reduceMotion: Boolean
         get() = reduced.value
         internal set(value) { reduced.value = value }
-    override val scaleFactor: Float get() = if (reduceMotion) 0f else 1f
+    override val scaleFactor: Float get() = if (reduceMotion) 0f else when (com.mio.state.Preference.Speed.value) { 0 -> 1.3f; 2 -> .75f; else -> 1f }
 }

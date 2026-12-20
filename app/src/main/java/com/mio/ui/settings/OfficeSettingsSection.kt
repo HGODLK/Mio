@@ -7,14 +7,13 @@ import androidx.compose.ui.Modifier
 import com.mio.state.OfficeController
 
 @Composable
-internal fun OfficeSettingsSection(office: OfficeController, scroll: ScrollState) {
+internal fun OfficeOptions(office: OfficeController) {
     val enabled by office.preferCollabora.collectAsState()
-    SettingsPage(scroll) {
+    SettingsGroupTitle("Office")
         SettingsCard(Modifier.searchTarget("office-engine")) {
             SettingsRow("默认使用 Collabora", "直接在 Office 面板中渲染。关闭后使用快速预览。",
                 onClick = { office.preferCollabora(!enabled) }) {
                 Switch(checked = enabled, onCheckedChange = office::preferCollabora)
             }
         }
-    }
 }

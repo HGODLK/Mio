@@ -66,6 +66,10 @@
         </service>
 
         <provider
+            android:name="com.mio.ui.office.OfficeReadProvider"
+            android:authorities="${applicationId}.office-preview"
+            android:exported="false" />
+        <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
             android:exported="false"

@@ -85,6 +85,8 @@ internal fun AppearanceSettingsSection(graph: AppGraph, scrollState: ScrollState
             systemDark = systemDark,
             onSelect = { mode -> graph.settings.setThemeLight(themeLightOf(mode)) },
         )
+        SettingsGroupTitle("阅读与动效", Modifier.searchTarget("reading"))
+        OptionGroup(com.mio.state.Preference.TextSize, com.mio.state.Preference.LineHeight, com.mio.state.Preference.Speed, com.mio.state.Preference.Blur)
         SettingsGroupTitle("显示与交互")
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             AppearanceScaleCard(graph, Modifier.searchTarget("ui-scale"))

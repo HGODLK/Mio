@@ -52,7 +52,19 @@ internal fun Explorer(graph: AppGraph, state: WorkspaceUiState, onOperation: (Fi
     var anchor by remember { mutableStateOf(Rect.Zero) }
     val focus = remember { FocusRequester() }
     val list = rememberLazyListState()
-    val rows = remember(open, dirs) { explorerRows(dirs, open) }
+    val hidden = com.mio.state.Preference.Hidden.enabled
+    val ignoreBuild = com.mio.state.Preference.IgnoreBuild.enabled
+    val compact = com.mio.state.Preference.Compact.enabled
+    val filtered = remember(dirs, hidden, ignoreBuild) {
+        if (hidden && !ignoreBuild) dirs else dirs.mapValues { (_, items) ->
+            items.filter { file ->
+                val name = file.relativePath.substringAfterLast('/')
+                (hidden || !name.startsWith(".")) &&
+                    (!ignoreBuild || !file.isDirectory || name !in setOf("build", "node_modules", "target", ".gradle"))
+            }
+        }
+    }
+    val rows = remember(open, filtered, compact) { explorerRows(filtered, open, compact) }
     val current = rows.find { it.path == cursor }
     val status = remember(state.git.files) {
         buildMap<String, String> {

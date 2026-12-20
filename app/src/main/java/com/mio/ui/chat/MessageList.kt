@@ -97,9 +97,9 @@ fun ChatMessageList(
     val historyStates by graph.agent.historyStates.collectAsState()
     val historyState = historyStates[threadId]
     val historyBar = historyBarUi(historyState)
-    // 浏览器截图：进程内 store 按 threadId 存；再按 capture.threadId 过滤并按 id 去重，挂到当前（最后一个）助手消息末尾。
+    // 浏览器截图：进程内 store 按 threadId 存；再按 capture.threadId 过滤并按 id 去重，交给对应的工具详情。
     val capturesByThread by graph.browserCaptures.captures.collectAsState()
-    val captures = remember(capturesByThread, threadId) { browserCapturesForThread(capturesByThread[threadId], threadId) }
+    val captures = if (!com.mio.state.Preference.Captures.enabled) emptyList() else remember(capturesByThread, threadId) { browserCapturesForThread(capturesByThread[threadId], threadId) }
     // 对话目录：从本地完整会话取用户提问（含本地旧历史，不受当前渲染窗口限制）；
     // 先筛出用户消息再建摘要，流式增量只改变助手消息，不会重复做全部提问的文本规整。
     val userMessages = remember(threadId, thread.messages) { thread.messages.filter { it.role == MessageRole.USER } }
@@ -122,12 +122,15 @@ fun ChatMessageList(
     val threadRunning = threadId in runningThreads
     val queuedInputs by graph.agent.queuedInputs.collectAsState()
     val lastThreadMessageId = thread.messages.lastOrNull()?.id
-    val built = remember(threadId, messages, lastThreadMessageId, project, captures, historyBar, foldRevision, threadRunning) {
+    val reasoning = com.mio.state.Preference.Reasoning.value
+    val tools = com.mio.state.Preference.Tools.value
+    val combine = com.mio.state.Preference.Combine.enabled
+    val built = remember(reasoning, tools, combine, threadId, messages, lastThreadMessageId, project, captures, historyBar, foldRevision, threadRunning) {
         buildChatListItems(
             messages = messages,
             lastThreadMessageId = lastThreadMessageId,
             project = project,
-            captures = captures,
+            captures = captures, combine = combine, reasoningMode = reasoning, toolMode = tools,
             historyBar = historyBar,
             threadRunning = threadRunning,
             motionOf = { message, stage -> ChatStageFoldMemory.motion(threadId, message, stage) },
@@ -423,7 +426,13 @@ fun ChatMessageList(
         if (follow) pausedTail = null else if (pausedTail == null) pausedTail = followSignal.tailMarker()
     }
     val hasNewContentWhilePaused = chatHasNewContentWhilePaused(pausedTail, followSignal)
-    LaunchedEffect(followSignal, threadId) {
+    val autoFollow = com.mio.state.Preference.Follow.enabled
+    LaunchedEffect(followSignal, threadId, autoFollow) {
+        if (!autoFollow) {
+            cancelFollow()
+            follow = false
+            return@LaunchedEffect
+        }
         // 从搜索结果继续发言时恢复跟随，异步排版暂时填不满屏幕时则保留定位。
         if (last?.sendState == SendState.SENDING && target == null) follow = true
         if (follow) {

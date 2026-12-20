@@ -124,7 +124,7 @@ internal fun SubagentConversation(
     }
     val listItems = remember(built.items) {
         built.items.filterNot {
-            it is ChatFooterItem || it is ChatDeliveryItem || it is ChatBrowserCapturesItem || it is ChatInterruptedItem
+            it is ChatFooterItem || it is ChatDeliveryItem || it is ChatInterruptedItem
         }
     }
     // 首次打开某个子代理时把已有内容登记为已见，之后新到的消息/阶段才播入场。

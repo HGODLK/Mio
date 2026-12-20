@@ -9,32 +9,32 @@ import org.junit.Test
 
 /** 设置页重做的纯逻辑：分类可见性、搜索定位、双栏/单栏返回规则与深链初始路由。 */
 class SettingsCatalogTest {
+    @Test fun searchOpensNestedSettingsDirectly() {
+        for ((query, detail) in mapOf("MCP" to "servers", "备份" to "backup", "技能" to "skills", "工作流" to "library")) {
+            val entry = SettingsCatalog.search(query).first()
+            assertEquals(detail, entry.detail)
+            assertTrue(SettingsCatalog.isVisible(entry.section))
+        }
+    }
+
     @Test
     fun visibleSectionsFollowRequiredOrderAndHideEmptyGeneral() {
         assertEquals(
             listOf(
-                SettingsSection.APPEARANCE,
-                SettingsSection.INTERACTION,
-                SettingsSection.MODELS,
-                SettingsSection.AGENTS,
-                SettingsSection.PERSONALIZATION,
-                SettingsSection.OFFICE,
-                SettingsSection.FILES,
-                SettingsSection.WORKSPACES,
-                SettingsSection.DEVICES,
-                SettingsSection.STORAGE,
-                SettingsSection.RUNTIME,
+                SettingsSection.INTERACTION, SettingsSection.APPEARANCE, SettingsSection.CHAT,
+                SettingsSection.AGENTS, SettingsSection.MODELS, SettingsSection.PERSONALIZATION,
+                SettingsSection.EXTENSIONS, SettingsSection.WORKSPACES, SettingsSection.RUNTIME, SettingsSection.STORAGE,
                 SettingsSection.ABOUT,
             ),
             SettingsCatalog.visibleSections,
         )
         assertEquals(
-            listOf("外观", "通用", "模型服务", "Agent", "个性化", "Office", "文件与权限", "工作区", "设备", "存储与缓存", "运行环境", "关于"),
+            listOf("通用", "外观", "会话", "Agent", "模型服务", "个性化", "工具与扩展", "工作区与文件", "运行环境", "数据与存储", "关于"),
             SettingsCatalog.visibleSections.map { it.label },
         )
         // 通用当前没有任何功能项，不展示；以后增加通用搜索项会自动出现。
         assertFalse(SettingsCatalog.isVisible(SettingsSection.GENERAL))
-        assertEquals(SettingsSection.APPEARANCE, SettingsCatalog.firstVisible())
+        assertEquals(SettingsSection.INTERACTION, SettingsCatalog.firstVisible())
         // 每个搜索项都指向可见分类，且 id 唯一。
         assertEquals(SettingsCatalog.entries.size, SettingsCatalog.entries.map { it.id }.toSet().size)
         SettingsCatalog.entries.forEach { entry ->

@@ -78,7 +78,7 @@ class GuestPty(private val context: Context, private val scope: CoroutineScope) 
         /** 每次启动/重启递增；UI 据此重建视图并绑定到新的 TerminalSession。 */
         val generation: Long = 0L,
         /** 当前工作区的终端字号（sp），默认 13，范围 10..24。 */
-        val fontSizeSp: Int = TerminalConfig.DEFAULT_FONT_SP,
+        val fontSizeSp: Int = com.mio.state.Preference.TerminalSize.label.toInt(),
     )
 
     private inner class WorkspaceTerminal(project: Project, val id: String, number: Int) {
@@ -273,7 +273,8 @@ class GuestPty(private val context: Context, private val scope: CoroutineScope) 
     ) {
         private val lock = Any()
         private val outgoing = Channel<ByteArray>(Channel.UNLIMITED)
-        val scrollback = TerminalScrollback(TerminalConfig.SCROLLBACK_LINES)
+        private val historyLines = com.mio.state.Preference.Scrollback.label.toInt()
+        val scrollback = TerminalScrollback(historyLines)
         private val startRows = TerminalConfig.clampRows(initialRows)
         private val startCols = TerminalConfig.clampCols(initialCols)
         private val resizeDebouncer = TerminalSizeDebouncer(
@@ -357,7 +358,7 @@ class GuestPty(private val context: Context, private val scope: CoroutineScope) 
             session = TerminalSession(
                 "DeskOne-${record.id}-$generation",
                 io,
-                TerminalConfig.SCROLLBACK_LINES,
+                historyLines,
                 client,
             )
             // 视图挂载前先建立模拟器，保证最早输出（含启动错误）不会丢失；TerminalView 挂载后会 resize 到实际尺寸。

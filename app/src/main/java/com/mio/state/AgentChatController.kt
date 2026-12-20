@@ -1137,7 +1137,9 @@ class AgentChatController internal constructor(
             return send(threadId, text, images)
         }
         if (text.isBlank() && images.isEmpty()) return false
-        waiting.add(threadId, WaitingInput(text, images))
+        val item = WaitingInput(text, images)
+        waiting.add(threadId, item)
+        if (Preference.Send.value == 1) guide(threadId, item.id)
         return true
     }
 

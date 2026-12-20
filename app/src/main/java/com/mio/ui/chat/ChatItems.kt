@@ -14,6 +14,7 @@ import com.mio.core.model.SafetyGateState
 import com.mio.core.model.TextBlock
 import com.mio.core.model.ToolCallState
 import com.mio.data.browser.BrowserCapture
+import com.mio.data.browser.owner
 import com.mio.state.ThreadHistoryState
 
 /*
@@ -31,7 +32,6 @@ internal object ChatItemKeys {
     fun gallery(messageId: String): String = "$MessagePrefix$messageId:gallery"
     fun interrupted(messageId: String): String = "$MessagePrefix$messageId:interrupted"
     fun delivery(messageId: String): String = "$MessagePrefix$messageId:delivery"
-    fun captures(messageId: String): String = "$MessagePrefix$messageId:captures"
     fun footer(messageId: String): String = "$MessagePrefix$messageId:footer"
 
     /** 阶段头与阶段内单元共用 "m:<messageId>#<稳定 key>"：阶段头 key 以 "#header" 结尾，不会与块 key 冲突。 */
@@ -52,7 +52,6 @@ internal object ChatItemSpacing {
     val Footer = 6.dp
     /** SentGallery 内部 LazyRow 自带 8dp 底部内边距，紧随其后的 item 不再重复加间距。 */
     val AfterGallery = 0.dp
-    val BeforeCaptures = 10.dp
 }
 
 /** 列表顶部的历史分页条状态。 */
@@ -182,6 +181,7 @@ internal data class ChatStageToolGroupItem(
     val gate: SafetyGateState?,
     override val topGap: Dp,
     override val foldMotion: Boolean? = null,
+    val captures: Map<String, List<BrowserCapture>> = emptyMap(),
 ) : ChatItem {
     // 组入场只播一次，新工具在组内自行展开。
     val motionKey: String get() = groupId
@@ -236,17 +236,6 @@ internal data class ChatDeliveryItem(
     override val contentType: String get() = "delivery"
 }
 
-/** 当前助手消息末尾的浏览器截图组：同会话的整张 / 局部截图，可横向滚动、点开大图。 */
-@Immutable
-internal data class ChatBrowserCapturesItem(
-    override val messageId: String,
-    val captures: List<BrowserCapture>,
-    override val topGap: Dp,
-) : ChatItem {
-    override val key: String get() = ChatItemKeys.captures(messageId)
-    override val contentType: String get() = "browser-captures"
-}
-
 /** 回复尾栏分叉按钮的状态：只有整轮结束且消息带后端原生锚点时才真正可用。 */
 internal enum class ReplyBranchState {
     /** 可原生分叉。 */
@@ -272,6 +261,9 @@ internal data class ChatFooterItem(
     /** 分叉按钮当前状态：就绪 / 等本轮结束 / 缺少锚点。 */
     val branchState: ReplyBranchState,
     override val topGap: Dp,
+    val durationMs: Long = 0L,
+    val inputTokens: Long? = null,
+    val outputTokens: Long? = null,
 ) : ChatItem {
     override val key: String get() = ChatItemKeys.footer(messageId)
     override val contentType: String get() = "footer"
@@ -293,7 +285,7 @@ internal data class ChatListBuildResult(
  * @param messages 当前应渲染的消息（调用方已按主机窗口过滤，见 visibleMessagesForWindow）。
  * @param lastThreadMessageId 本地线程最后一条消息 id（判断“已中断”提示是否挂在当前末尾消息上）。
  * @param project 当前工作区，用于判断是否存在交付文件候选。
- * @param captures 当前会话的浏览器截图（已按 threadId 过滤去重），挂到最后一个助手消息末尾。
+ * @param captures 当前会话的浏览器截图（已按 threadId 过滤去重），按工具调用 ID 关联。
  * @param historyBar 顶部分页条状态；null 表示不显示（旧/离线线程）。
  * @param threadRunning 整轮是否仍在运行（含工具间隙）；仅缺少锚点的回复等待回合结束。
  * @param overrideOf 用户手动展开/收起（按消息 id + 稳定阶段 id 查询）。
@@ -312,11 +304,15 @@ internal fun buildChatListItems(
     everLiveOf: (messageId: String, stageId: String) -> Boolean = { _, _ -> false },
     motionOf: (String, String) -> Boolean? = { _, _ -> null },
     deliveryLookup: ((ChatMessage) -> Boolean)? = null,
+    combine: Boolean = true,
+    reasoningMode: Int = 0,
+    toolMode: Int = 0,
 ): ChatListBuildResult {
     val items = ArrayList<ChatItem>()
     val liveStages = ArrayList<LiveStageRef>()
     if (historyBar != null) items += ChatHistoryHeaderItem(ui = historyBar)
-    val captureOwnerId = messages.lastOrNull { it.role == MessageRole.ASSISTANT }?.id
+    val candidates = if (captures.any { it.toolId == null }) messages.flatMap { it.toolCalls } else emptyList()
+    val byTool = captures.groupBy { it.owner(candidates) }
 
     messages.forEachIndexed { index, message ->
         if (message.role == MessageRole.USER) {
@@ -336,14 +332,19 @@ internal fun buildChatListItems(
             gap = ChatItemSpacing.AfterGallery
         }
         val baseBlocks = chatMessageBlocks(message)
-        val stages = buildChatStages(baseBlocks)
+        val stages = buildChatStages(baseBlocks, combine)
         val inlineGate = if (baseBlocks.none { it is ApprovalBlock }) message.safetyGate else null
         stages.forEachIndexed { stageIndex, stage ->
             val isLastStage = stageIndex == stages.lastIndex
             val liveNow = stage.isLive || (message.streaming && isLastStage)
             if (liveNow && stage.hasProcess) liveStages += LiveStageRef(messageId, stage.id)
             val expanded = resolveStageExpanded(
-                override = overrideOf(messageId, stage.id),
+                override = overrideOf(messageId, stage.id) ?: when {
+                    stage.hasToolAttention -> null
+                    stage.reasoningCount > 0 && reasoningMode == 1 || stage.toolCount > 0 && toolMode == 1 -> true
+                    (stage.reasoningCount == 0 || reasoningMode == 2) && (stage.toolCount == 0 || toolMode == 2) -> false
+                    else -> null
+                },
                 everLive = everLiveOf(messageId, stage.id) || liveNow,
                 stage = stage,
                 interrupted = message.interrupted,
@@ -377,6 +378,7 @@ internal fun buildChatListItems(
                             groupId = unit.groupId,
                             foldMotion = motion,
                             tools = unit.tools,
+                            captures = unit.tools.mapNotNull { t -> byTool[t.id]?.let { t.id to it } }.toMap(),
                             viewedImages = unit.viewedImages,
                             gate = inlineGate?.takeIf { gate -> unit.tools.any { it.id == gate.toolCallId } || gate.toolCallId.isBlank() },
                             topGap = gap,
@@ -414,13 +416,6 @@ internal fun buildChatListItems(
             emitted = true
             gap = 0.dp
         }
-        // 浏览器截图没有 messageId 关联：统一挂在当前（最后一个）助手消息的末尾、尾栏之前；流式期间也实时显示。
-        if (messageId == captureOwnerId && captures.isNotEmpty()) {
-            val leading = if (emitted) gap + ChatItemSpacing.BeforeCaptures else gap
-            items += ChatBrowserCapturesItem(messageId = messageId, captures = captures, topGap = leading)
-            emitted = true
-            gap = 0.dp
-        }
         // 尾栏：真实助手回复一旦有可复制正文或原生分叉锚点就生成并保持，不再以整条消息非流式为前提。
         // 主机通知、本地错误条、提问占位等伪助手消息没有可执行动作，不生成尾栏；空白占位仍不产生任何 item。
         val copyText = replyCopyText(message, baseBlocks)
@@ -436,6 +431,9 @@ internal fun buildChatListItems(
                 copyText = copyText,
                 branchState = branchState,
                 topGap = gap + ChatItemSpacing.Footer,
+                durationMs = message.durationMs,
+                inputTokens = message.inputTokens,
+                outputTokens = message.outputTokens,
             )
         }
     }

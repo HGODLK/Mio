@@ -160,7 +160,8 @@ class BrowserRequests(
                 if (action == "screenshot" && reply.has("image")) {
                     // 成功截图（整张或局部）同步一份给 App 侧聊天数据通路；采集失败绝不影响 Agent 收到的原回复。
                     try {
-                        withContext(Dispatchers.Default) { captureStore.recordReply(id, reply) }?.let { graph.library.artifacts.capture(id,it.png) }
+                        val toolId = runningCaptureOwner(graph.threads.thread(id)?.messages?.lastOrNull { it.toolCalls.isNotEmpty() }?.toolCalls.orEmpty())
+                        withContext(Dispatchers.Default) { captureStore.recordReply(id, reply, toolId = toolId) }?.let { graph.library.artifacts.capture(id,it.png) }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {

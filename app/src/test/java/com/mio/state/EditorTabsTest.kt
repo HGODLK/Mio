@@ -4,6 +4,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class EditorTabsTest {
+    @Test fun editingVisibleTabDuringLoadDoesNotChangeDestinationDraft() {
+        val tabs = EditorTabs()
+        tabs.open("a")
+        tabs.open("b")
+        tabs.edit("a", "typing", "original", "hash-a")
+        assertNull(tabs.draft("b"))
+        assertEquals("b", tabs.current)
+        assertEquals("hash-a", tabs.draft("a")?.hash)
+        assertFalse(tabs.close("a"))
+    }
+
     @Test fun retainsDraftAndOriginalHashAcrossSwitches() {
         val tabs = EditorTabs()
         tabs.open("a")

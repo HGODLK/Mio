@@ -299,7 +299,9 @@ class ThreadRepository(
     private fun selectInitialThread() {
         val projectId = _selectedProjectId.value
         val preferred = prefs.selectedThreadId?.let(::thread)?.takeIf { it.projectId == projectId && !it.archived }
-        val candidate = preferred
+        val candidate = if (!Preference.RestoreChat.enabled) {
+            _threads.value.firstOrNull { it.projectId == projectId && it.isDraft && !it.archived } ?: createThread(projectId)
+        } else preferred
             ?: _threads.value.filter { it.projectId == projectId && !it.archived }.maxByOrNull { it.updatedAt }
             ?: createThread(projectId)
         selectThreadInternal(candidate.id)
