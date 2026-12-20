@@ -39,7 +39,7 @@ enum class GlassTone { Regular, Sidebar, Composer, Settings }
 object DeskGlassPriority {
     const val DialogBackdrop = 30
     const val Sidebar = 24
-    const val Floating = 18
+    const val Floating = 28
     const val Inline = 5
 }
 
@@ -146,7 +146,7 @@ private object GlassBlurBudget {
 
 @Composable
 internal fun rememberBlurSlot(priority: Int, key: String? = null): Boolean {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && priority < DeskGlassPriority.Sidebar) return false
     val token = remember(key) { key ?: Any() }
     DisposableEffect(token, priority) {
         GlassBlurBudget.register(token, priority)

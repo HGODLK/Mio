@@ -184,7 +184,7 @@ class ThreadRepository(
     fun mergeAgentSessions(live: List<com.deskone.dsh.AgentLiveSession>) {
         if (live.isEmpty()) return
         val current = _threads.value
-        val known = current.mapNotNull { it.remoteSessionId }.toSet()
+        val known = current.mapNotNull { it.remoteSessionId }.toSet() + prefs.removedSessionKeys
         val liveByKey = live.associateBy { it.key }
         var titleChanged = false
         val synced = current.map { thread ->
@@ -236,6 +236,16 @@ class ThreadRepository(
         val next = if (threadId in current) current - threadId else current + threadId
         _pinnedIds.value = next
         prefs.pinnedThreadIds = next
+    }
+
+    internal fun deleteThread(threadId: String) {
+        val target = thread(threadId) ?: return
+        // 关闭通知到达前，主机仍可能推送一次旧快照，不能把刚删除的会话重新导入。
+        target.remoteSessionId?.let { prefs.removedSessionKeys = prefs.removedSessionKeys + it }
+        if (threadId in _pinnedIds.value) togglePin(threadId)
+        _threads.update { list -> list.filterNot { it.id == threadId } }
+        if (_selectedThreadId.value == threadId) selectProject(target.projectId)
+        flushPersist()
     }
 
     fun archiveThread(threadId: String) {

@@ -37,7 +37,7 @@ import kotlin.math.ceil
 /**
  * 参考 MusicOne Mio 实现的实时背景采样悬浮毛玻璃：
  * 从后方真实内容图层（backdropLayer）局部采样、1/4 降采样后执行 BlurEffect，
- * 前景文字与控件保持清晰；API 26–30 或模糊预算已满时平滑退化为高不透明度底板。
+ * 前景文字与控件保持清晰；旧系统的浮窗使用降采样柔化，超出预算后用高不透明度底板。
  *
  * 采样位置在绘制阶段读取：侧栏/弹层做位移、缩放动画时 `onGloballyPositioned` 不会因 graphicsLayer
  * 变换重新触发，必须在每次绘制时按当前坐标重新取表面矩形，才能让模糊内容跟着玻璃一起移动。
@@ -60,9 +60,8 @@ fun DeskBackdropGlass(
     val blurredLayer = rememberGraphicsLayer()
     var surfaceCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val slotAllowed = rememberBlurSlot(priority)
-    val hasBackdrop = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-        slotAllowed &&
-        backdropLayer != null
+    val nativeBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val hasBackdrop = (nativeBlur || screenCoordinates) && slotAllowed && backdropLayer != null
     // 有实时采样时用不透明底板兜底（模糊层自身铺满）；降级时 Surface 直接画高不透明度底板。
     val surfaceColor = if (hasBackdrop) fallbackColor.copy(alpha = 1f) else fallbackColor
 
@@ -85,8 +84,9 @@ fun DeskBackdropGlass(
                             .drawWithCache {
                                 val radius = blurRadius.toPx().coerceAtLeast(0f)
                                 val inset = ceil(radius * 2).toInt()
-                                val sampleScale = 1f / 4f
-                                blurredLayer.renderEffect = if (radius > 0f) {
+                                val sampleScale = if (nativeBlur) .25f else 1f / (radius * .44f).coerceIn(8f, 32f)
+                                blurredLayer.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
+                                blurredLayer.renderEffect = if (nativeBlur && radius > 0f) {
                                     BlurEffect(radius * sampleScale, radius * sampleScale, TileMode.Clamp)
                                 } else {
                                     null
@@ -121,7 +121,8 @@ fun DeskBackdropGlass(
                                         }
                                         translate(left = -inset.toFloat(), top = -inset.toFloat()) {
                                             scale(1f / sampleScale, 1f / sampleScale, Offset.Zero) {
-                                                drawLayer(blurredLayer)
+                                                if (nativeBlur) drawLayer(blurredLayer)
+                                                else drawSoftSamples(blurredLayer)
                                             }
                                         }
                                     }
@@ -136,5 +137,19 @@ fun DeskBackdropGlass(
                 content()
             }
         }
+    }
+}
+/** 旧系统没有 RenderEffect，在低分辨率纹理上混合邻近像素。 */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSoftSamples(layer: GraphicsLayer) {
+    drawLayer(layer)
+    val canvas = drawContext.canvas
+    val paint = androidx.compose.ui.graphics.Paint()
+    var count = 1
+    for (x in -1..1) for (y in -1..1) {
+        if (x == 0 && y == 0) continue
+        paint.alpha = 1f / (++count)
+        canvas.saveLayer(Rect(Offset.Zero, androidx.compose.ui.geometry.Size(layer.size.width.toFloat(), layer.size.height.toFloat())), paint)
+        translate(x.toFloat(), y.toFloat()) { drawLayer(layer) }
+        canvas.restore()
     }
 }

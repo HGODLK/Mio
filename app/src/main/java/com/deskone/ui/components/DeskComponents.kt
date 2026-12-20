@@ -80,8 +80,10 @@ fun DeskIconButton(
     val palette = LocalDeskPalette.current
     val source = remember { MutableInteractionSource() }
     Box(
-        modifier = modifier.size(size).deskFeedback(source, selected, enabled)
-            .clickable(interactionSource = source, indication = null, enabled = enabled, onClick = onClick),
+        modifier = modifier.size(size)
+            .clickable(interactionSource = source, indication = null, enabled = enabled, onClick = onClick)
+            .padding(horizontal = 2.dp)
+            .deskFeedback(source, selected, enabled),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
@@ -225,8 +227,12 @@ fun AnchoredPopup(
     val density = LocalDensity.current
     val gap = with(density) { 8.dp.roundToPx() }
     var origin by remember { mutableStateOf(IntOffset.Zero) }
-    val provider = remember(anchorBounds, gap, alignEnd) {
-        DeskPopupPositionProvider(anchorBounds, gap, alignEnd) { origin = it }
+    // 退出阶段保留打开时的锚点，避免关闭菜单时跳回工具栏。
+    val retainedAnchor = remember { mutableStateOf(anchorBounds) }
+    if (expanded) androidx.compose.runtime.SideEffect { retainedAnchor.value = anchorBounds }
+    val anchor = if (expanded) anchorBounds else retainedAnchor.value
+    val provider = remember(anchor, gap, alignEnd) {
+        DeskPopupPositionProvider(anchor, gap, alignEnd) { origin = it }
     }
     Popup(
         popupPositionProvider = provider,
@@ -241,8 +247,8 @@ fun AnchoredPopup(
                 scaleX = 0.94f + 0.06f * p
                 scaleY = scaleX
                 // 使用布局裁切后的真实弹层位置，窄窗和靠边菜单也从按钮处展开。
-                val x = (anchorBounds.center.x - origin.x) / size.width.coerceAtLeast(1f)
-                val y = (anchorBounds.center.y - origin.y) / size.height.coerceAtLeast(1f)
+                val x = (anchor.center.x - origin.x) / size.width.coerceAtLeast(1f)
+                val y = (anchor.center.y - origin.y) / size.height.coerceAtLeast(1f)
                 translationY = (if (y < 0.5f) -10.dp else 10.dp).toPx() * (1f - p)
                 transformOrigin = androidx.compose.ui.graphics.TransformOrigin(
                     x.coerceIn(0f, 1f), y.coerceIn(0f, 1f),

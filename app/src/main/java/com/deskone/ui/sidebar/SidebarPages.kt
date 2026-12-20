@@ -43,7 +43,7 @@ internal fun SidebarSearchPage(
     val live = remember(threads) { sidebarLiveThreads(threads) }
     val needle = uiState.searchQuery.trim()
     val results = remember(live, needle) { ThreadSearch.search(live, needle) }
-    var menuTarget by remember { mutableStateOf<ChatThread?>(null) }
+    val actions = remember { ThreadMenuState() }
     var renamingThreadId by remember { mutableStateOf<String?>(null) }
     var threadRenameValue by remember { mutableStateOf("") }
 
@@ -106,38 +106,22 @@ internal fun SidebarSearchPage(
                                 if (hit.messageId != null) graph.shell.locateMessage(thread.id, hit.messageId)
                                 openThread(thread)
                             },
-                            onMenu = { _ ->
-                                menuTarget = thread
+                            onMenu = { rect ->
+                                actions.open(thread, rect)
                             },
                         )
                     }
                 }
             }
         }
-        menuTarget?.let { target ->
-            ThreadActionsMenu(
-                thread = target,
-                pinned = target.id in pinnedIds,
-                onDismiss = { menuTarget = null },
-                onTogglePin = {
-                    graph.threads.togglePin(target.id)
-                    menuTarget = null
-                },
-                onRename = {
-                    renamingThreadId = target.id
-                    threadRenameValue = target.title
-                    menuTarget = null
-                },
-                onBind = {
-                    menuTarget = null
-                    uiState.open(SidebarPage.bind(target.id))
-                },
-                onArchive = {
-                    graph.agent.archiveThread(target.id)
-                    menuTarget = null
-                },
-            )
-        }
+        ThreadActionsMenu(graph, actions, pinnedIds,
+            rename = { target ->
+                renamingThreadId = target.id
+                threadRenameValue = target.title
+            },
+            bind = { uiState.open(SidebarPage.bind(it.id)) },
+            pinned = { Unit },
+        )
     }
 }
 

@@ -62,9 +62,16 @@ internal fun AgentModelPicker(
     val providers by graph.providers.providers.collectAsState()
     val channels by graph.agent.channels.collectAsState()
     androidx.compose.runtime.LaunchedEffect(trigger) { if (trigger > 0) expanded = true }
-    var search by remember(expanded) { mutableStateOf("") }
+    var search by remember(thread.id) { mutableStateOf("") }
     var confirm by remember(thread.id) { mutableStateOf<Pair<ProviderChoice, ProviderModelChoice>?>(null) }
-    var page by remember(expanded) { mutableIntStateOf(0) }
+    var page by remember(thread.id) { mutableIntStateOf(0) }
+    androidx.compose.runtime.LaunchedEffect(expanded) {
+        if (!expanded) {
+            kotlinx.coroutines.delay(235)
+            page = 0
+            search = ""
+        }
+    }
 
     val source = thread.modelSource ?: ModelSourceRef.fromThread(thread)?.source
     val sourceAware = thread.backend != AgentBackend.NONE && ModelSourceCatalog.supportsSource(thread.backend)
@@ -149,8 +156,8 @@ internal fun AgentModelPicker(
         PopupCard {
             AnimatedContent(page, transitionSpec = {
                 val sign = if (targetState == 0) -1 else 1
-                ((fadeIn(deskTween(220)) + slideInHorizontally(deskTween(260)) { sign * it / 3 })
-                    togetherWith (fadeOut(deskTween(160)) + slideOutHorizontally(deskTween(190)) { -sign * it / 3 }))
+                ((fadeIn(deskTween(220)) + slideInVertically(deskTween(260)) { sign * it / 3 })
+                    togetherWith (fadeOut(deskTween(160)) + slideOutVertically(deskTween(190)) { -sign * it / 3 }))
                     .using(SizeTransform { _, _ -> deskTween(240) })
             }, label = "选择器切页") { shown ->
                 Column {
@@ -298,14 +305,14 @@ internal fun AgentModelPicker(
             onDismissRequest = { confirm = null },
             title = { Text("切换到 ${provider.name}？") },
             text = { Text("将把 ${thread.backend.label} 的模型来源切换为该服务商，并使用 ${model.displayName}。已有消息的对话会保留原来源和记录，并新建一个预备对话继续输入。") },
-            confirmButton = {
+            confirmButton = { close ->
                 TextButton(onClick = {
-                    confirm = null
+                    close()
                     val draft = ChatDraftMemory.get(thread.id)
                     graph.agent.switchProvider(thread, provider.id, model.requestModelId, { ChatDraftMemory.put(it, draft) }, graph.shell::showToast)
                 }) { Text("切换") }
             },
-            dismissButton = { TextButton(onClick = { confirm = null }) { Text("取消") } },
+            dismissButton = { close -> TextButton(onClick = close) { Text("取消") } },
         )
     }
 }

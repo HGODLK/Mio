@@ -44,7 +44,7 @@ import com.deskone.data.browser.DesktopViewport
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import com.deskone.ui.components.AnchoredPopup
-import com.deskone.ui.components.DeskGlass
+import com.deskone.ui.components.WindowGlass
 import com.deskone.ui.components.DeskDivider
 
 /**
@@ -123,7 +123,7 @@ private fun ViewportMenu(
 ) {
     val palette = LocalDeskPalette.current
     var page by remember { mutableIntStateOf(PAGE_MAIN) }
-    DeskGlass(shape = RoundedCornerShape(18.dp), priority = 20) {
+    WindowGlass(shape = RoundedCornerShape(18.dp)) {
         Column(Modifier.fillMaxWidth().padding(6.dp)) {
             when (page) {
                 PAGE_FIT -> FitModePage(viewport, onApply, onBack = { page = PAGE_MAIN })

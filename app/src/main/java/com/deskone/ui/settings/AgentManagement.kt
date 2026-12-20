@@ -143,16 +143,16 @@ private fun AgentCard(
             onDismissRequest = { confirming = false },
             title = { Text("切换到 ${backend.label}？") },
             text = { Text("将停止 ${current.label} 的全部活动会话，保留历史记录。已有消息的对话会另开新会话。") },
-            confirmButton = {
+            confirmButton = { close ->
                 androidx.compose.material3.TextButton(onClick = {
-                    confirming = false
+                    close()
                     graph.agent.switchBackend(selectedThreadId, backend) {
                         graph.settings.selectAgentBackend(backend)
                         graph.threads.switchBackend(selectedThreadId, backend)
                     }
                 }) { Text("确认切换") }
             },
-            dismissButton = { androidx.compose.material3.TextButton(onClick = { confirming = false }) { Text("取消") } },
+            dismissButton = { close -> androidx.compose.material3.TextButton(onClick = close) { Text("取消") } },
         )
     }
     SettingsCard {

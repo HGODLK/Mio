@@ -29,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInWindow
@@ -104,11 +105,16 @@ fun TurnStatsRail(
         }
     }
 
-    val current = hover
-    if (current != null) {
+    var retained by remember { mutableStateOf<TurnHover?>(null) }
+    val pending = hover
+    androidx.compose.runtime.SideEffect { if (pending != null) retained = pending }
+    val opacity = androidx.compose.animation.core.animateFloatAsState(
+        if (pending == null) 0f else 1f, com.deskone.motion.deskTween(160), label = "轮次预览")
+    val current = pending ?: retained
+    if (current != null && (pending != null || opacity.value > 0f)) {
         val turn = summary.turns.firstOrNull { it.index == current.turnIndex }
         if (turn != null) {
-            TurnPeekPopup(anchor = current.anchor) { TurnPeek(turn) }
+            TurnPeekPopup(anchor = current.anchor, opacity = { opacity.value }) { TurnPeek(turn) }
         }
     }
 }
@@ -172,7 +178,7 @@ private class TurnTipPositionProvider(private val anchor: Rect, private val gapP
 }
 
 @Composable
-private fun TurnPeekPopup(anchor: Rect, content: @Composable () -> Unit) {
+private fun TurnPeekPopup(anchor: Rect, opacity: () -> Float, content: @Composable () -> Unit) {
     val density = LocalDensity.current
     val gapPx = with(density) { 10.dp.roundToPx() }
     Popup(
@@ -181,7 +187,7 @@ private fun TurnPeekPopup(anchor: Rect, content: @Composable () -> Unit) {
     ) {
         // Popup 是独立窗口，自带 AndroidComposeView 会重置 LocalDensity；在内容最外层补回整体界面缩放。
         ProvideUiScaleDensity {
-            com.deskone.ui.components.WindowGlass(shape = RoundedCornerShape(14.dp)) { content() }
+            com.deskone.ui.components.WindowGlass(modifier = Modifier.graphicsLayer { alpha = opacity(); translationY = (1f - alpha) * 5.dp.toPx() }, shape = RoundedCornerShape(14.dp)) { content() }
         }
     }
 }

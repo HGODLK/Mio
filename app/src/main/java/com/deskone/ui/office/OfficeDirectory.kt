@@ -15,7 +15,9 @@ import com.deskone.ui.components.AnchoredPopup
 import com.deskone.ui.components.BoundsReporter
 import com.deskone.ui.components.WindowGlass
 import com.deskone.ui.components.DeskGlassDefaults
-import com.deskone.ui.code.ExplorerItem
+import com.deskone.ui.code.ExplorerList
+import androidx.compose.animation.animateContentSize
+import com.deskone.motion.deskTween
 import com.deskone.ui.code.ExplorerRow
 import com.deskone.ui.code.explorerRows
 import androidx.compose.ui.geometry.Rect
@@ -29,13 +31,12 @@ internal fun OfficeDirectory(controller: com.deskone.state.OfficeController, pro
     var query by remember(project) { mutableStateOf("") }
     var folder by remember(project) { mutableStateOf("") }
     var choosing by remember(project) { mutableStateOf(false) }
-    val folders = remember(files) { officeFolders(files.map { it.relativePath }) }
     var anchor by remember { mutableStateOf(Rect.Zero) }
-    AnchoredPopup(choosing, { choosing = false }, anchor, Modifier.width(294.dp), alignEnd = false) {
-        val dirs by produceState(folders, project, folders) {
-            value = (folders + controller.folders(project)).distinct().sorted()
+    AnchoredPopup(choosing, { choosing = false }, anchor, Modifier.width(254.dp), alignEnd = false) {
+        val tree by produceState<List<WorkspaceFile>?>(null, project) {
+            value = controller.treeFiles(project)
         }
-        FolderTree(dirs, folder) {
+        FolderTree(tree, folder) {
             folder = it
             query = ""
             choosing = false
@@ -69,38 +70,59 @@ internal fun OfficeDirectory(controller: com.deskone.state.OfficeController, pro
 }
 
 @Composable
-private fun FolderTree(paths: List<String>, current: String, choose: (String) -> Unit) {
-    var expanded by remember(current) { mutableStateOf(officeFolders(listOf(current)).toSet() + "") }
+private fun FolderTree(files: List<WorkspaceFile>?, current: String, choose: (String) -> Unit) {
+    var expanded by remember { mutableStateOf(officeFolders(listOf(current)).toSet() + current) }
+    var selected by remember { mutableStateOf(current) }
     var query by remember { mutableStateOf("") }
-    val groups = remember(paths) {
-        paths.map { WorkspaceFile(it, isDirectory = true) }.groupBy { it.relativePath.substringBeforeLast('/', "") }
+    val groups = remember(files) {
+        files.orEmpty().groupBy { it.relativePath.substringBeforeLast('/', "") }
     }
     val rows = remember(groups, expanded, query) {
-        if (query.isNotBlank()) paths.filter { it.contains(query.trim(), true) }.map { ExplorerRow(it, it, 0, true, "") }
-        else listOf(ExplorerRow("", "工作区", 0, true, "")) +
-            if ("" in expanded) explorerRows(groups, expanded).map { it.copy(depth = it.depth + 1) } else emptyList()
+        if (query.isBlank()) explorerRows(groups, expanded)
+        else files.orEmpty().filter { it.isDirectory && it.relativePath.contains(query.trim(), true) }
+            .map { ExplorerRow(it.relativePath, it.relativePath, 0, true, "") }
     }
     val palette = LocalDeskPalette.current
     WindowGlass(shape = androidx.compose.foundation.shape.RoundedCornerShape(DeskGlassDefaults.MenuCornerRadius)) {
-        Column(Modifier.fillMaxWidth().padding(8.dp)) {
-            OutlinedTextField(query, { query = it }, singleLine = true, placeholder = {
-                Text("搜索目录", fontSize = DeskType.caption)
-            }, modifier = Modifier.fillMaxWidth())
-            Spacer(Modifier.height(6.dp))
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 248.dp)) {
-                if (rows.isEmpty()) item { Text("未找到目录", color = palette.textMuted, modifier = Modifier.padding(8.dp)) }
-                items(rows, key = { it.path }) { row ->
-                    val branch = query.isBlank() && !groups[row.path].isNullOrEmpty()
-                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        ExplorerItem(row, current == row.path, row.path in expanded, null, false, {
-                            if (!branch) choose(row.path)
-                            else expanded = if (row.path in expanded) expanded - row.path else expanded + row.path
-                        }, { choose(row.path) }, Modifier.weight(1f))
-                        Text("选定", color = palette.accent, fontSize = DeskType.caption,
-                            modifier = Modifier.clickable { choose(row.path) }.padding(9.dp))
+        Column(Modifier.fillMaxWidth().animateContentSize(deskTween(200)).padding(6.dp)) {
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text("工作区", fontSize = DeskType.caption, color = palette.textPrimary,
+                    modifier = Modifier.weight(1f).clickable { selected = ""; query = "" }.padding(8.dp))
+                Text("选择此目录", fontSize = DeskType.caption, color = palette.accent,
+                    modifier = Modifier.clickable { choose(selected) }.padding(8.dp))
+            }
+            androidx.compose.foundation.text.BasicTextField(
+                query, { query = it }, singleLine = true,
+                textStyle = androidx.compose.ui.text.TextStyle(color = palette.textPrimary, fontSize = DeskType.caption),
+                modifier = Modifier.fillMaxWidth().background(palette.high.copy(alpha = .55f),
+                    androidx.compose.foundation.shape.RoundedCornerShape(8.dp)).padding(8.dp),
+                decorationBox = { field ->
+                    if (query.isEmpty()) Text("搜索目录", color = palette.textMuted, fontSize = DeskType.caption)
+                    field()
+                },
+            )
+            Spacer(Modifier.height(4.dp))
+            if (files == null) Text("正在加载…", color = palette.textMuted, fontSize = DeskType.caption)
+            else {
+                if (rows.isEmpty()) Text("没有匹配项", color = palette.textMuted, fontSize = DeskType.caption)
+                ExplorerList(rows, expanded, selected, Modifier.fillMaxWidth().heightIn(max = 265.dp),
+                    menu = { row, _ -> choose(if (row.folder) row.path else row.parent) }) { row ->
+                    selected = if (row.folder) row.path else row.parent
+                    if (row.folder && query.isBlank()) {
+                        if (row.path in expanded) expanded = expanded - row.path
+                        else {
+                            expanded = expanded + row.path
+                            val chain = explorerRows(groups, expanded).firstOrNull { it.path.startsWith(row.path + "/") && it.parent == row.parent }
+                            if (chain != null) {
+                                selected = chain.path
+                                expanded = expanded + chain.path
+                            }
+                        }
                     }
                 }
             }
+            Text(selected.ifBlank { "工作区根目录" }, color = palette.textSecondary, fontSize = DeskType.micro,
+                maxLines = 2, modifier = Modifier.padding(6.dp))
         }
     }
 }

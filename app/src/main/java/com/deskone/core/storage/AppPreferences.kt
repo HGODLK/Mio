@@ -21,6 +21,10 @@ class AppPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_SAFETY_GATE, true)
         set(value) = prefs.edit().putBoolean(KEY_SAFETY_GATE, value).apply()
 
+    internal var removedSessionKeys: Set<String>
+        get() = prefs.getStringSet("removed_session_keys", emptySet()).orEmpty().toSet()
+        set(value) { prefs.edit().putStringSet("removed_session_keys", value).apply() }
+
     fun lastThread(projectId: String) = prefs.getString("last_thread_$projectId", null)
 
     fun rememberThread(projectId: String, threadId: String) {

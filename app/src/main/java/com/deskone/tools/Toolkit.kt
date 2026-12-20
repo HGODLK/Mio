@@ -42,7 +42,7 @@ internal enum class Page(val title:String){
         }
         AnimatedContent(page,Modifier.weight(1f,false),transitionSpec={
             val sign=if(targetState==Page.HOME) -1 else 1
-            (slideInHorizontally { sign*it/6 }+fadeIn()) togetherWith (slideOutHorizontally { -sign*it/6 }+fadeOut())
+            (slideInVertically { sign*it/6 }+fadeIn()) togetherWith (slideOutVertically { -sign*it/6 }+fadeOut())
         },label="资料库导航") { p ->
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
                 when(p){

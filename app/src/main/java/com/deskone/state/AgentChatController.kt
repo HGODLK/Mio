@@ -1037,10 +1037,9 @@ class AgentChatController internal constructor(
             done("会话已结束或未连接，指令未发送")
             return
         }
-        val prompt = if (isNativeCommandText(text, thread.backend)) "" else featureSettings.promptInjection.value.effectivePerTurn
-        val input = applyPerTurnInjection(text, prompt)
         scope.launch {
             val error = try {
+                val input = applyPerTurnInjection(text, turnInstructions(thread, text))
                 val receipt = opened.submit(runtime.key, input, UUID.randomUUID().toString(), placement = "steer")
                 if (receipt.accepted) null else receipt.reason ?: "后端未受理追加指令"
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -1050,6 +1049,12 @@ class AgentChatController internal constructor(
             }
             done(error)
         }
+    }
+
+    private suspend fun turnInstructions(thread: ChatThread, text: String): String {
+        if (isNativeCommandText(text, thread.backend)) return ""
+        return listOf(featureSettings.devicePathGuide(), featureSettings.promptInjection.value.effectivePerTurn,
+            library.injection(thread)).filter { it.isNotBlank() }.joinToString("\n")
     }
 
     fun send(threadId: String, rawText: String, images: List<AgentInputImage> = emptyList(), replaceMessageId: String? = null): Boolean {
@@ -1119,9 +1124,7 @@ class AgentChatController internal constructor(
                 // 编辑分支只在首次提交时附加上下文，界面单独显示本条提示词。
                 // 逐轮前置提示词只在提交给后端时注入；本地气泡与落盘历史保存的仍是用户输入的原话。
                 // 斜杠 / ! 命令保持裸文本，避免注入块破坏后端命令路由（/compact、/review、!bash 等）。
-                val perTurnPrompt = if (isNativeCommandText(text, thread.backend)) "" else listOf(
-                    featureSettings.promptInjection.value.effectivePerTurn, library.injection(thread)
-                ).filter { it.isNotBlank() }.joinToString("\n")
+                val perTurnPrompt = turnInstructions(thread, text)
                 val outbound = applyPerTurnInjection(prefix + text, perTurnPrompt)
                 val receipt = opened.submit(runtime.key, outbound, clientMessageId, placement = if (steering) "steer" else "turn", images = images)
                 if (receipt.accepted) {
@@ -1729,7 +1732,20 @@ class AgentChatController internal constructor(
         }
     }
 
+    fun deleteThread(threadId: String) {
+        releaseThread(threadId)
+        library.replace(library.items.value.filterNot { it.scope == "t:$threadId" })
+        library.usage.update { it - threadId }
+        threads.deleteThread(threadId)
+    }
+
     fun archiveThread(threadId: String) {
+        releaseThread(threadId)
+        threads.archiveThread(threadId)
+    }
+
+    private fun releaseThread(threadId: String) {
+        setThreadRunning(threadId, false)
         autoOpenJobs.remove(threadId)?.cancel()
         val runtime = runtimes.remove(threadId)
         val transcript = transcripts.remove(threadId)
@@ -1753,7 +1769,6 @@ class AgentChatController internal constructor(
         if (runtime != null) scope.launch {
             runCatching { ensureChannel()?.close(runtime.key) }.onFailure { error -> _notice.value = "关闭会话失败：${error.message}" }
         }
-        threads.archiveThread(threadId)
     }
 
     // ── 会话选项：权限模式、模型、思考强度全部来自 capabilities ─────────────────

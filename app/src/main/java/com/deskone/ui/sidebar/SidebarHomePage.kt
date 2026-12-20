@@ -127,7 +127,7 @@ internal fun SidebarHomePage(
 
     var workspaceMoreOpen by remember { mutableStateOf(false) }
     var workspaceMenuTarget by remember { mutableStateOf<Project?>(null) }
-    var threadMenuTarget by remember { mutableStateOf<ChatThread?>(null) }
+    val actions = remember { ThreadMenuState() }
     var renamingWorkspaceId by remember { mutableStateOf<String?>(null) }
     var workspaceRenameValue by remember { mutableStateOf("") }
     var renamingThreadId by remember { mutableStateOf<String?>(null) }
@@ -250,8 +250,8 @@ internal fun SidebarHomePage(
                             onRenameSave = { saveThreadRename(thread) },
                             onRenameSkip = { renamingThreadId = null },
                             onOpen = { openThread(thread) },
-                            onMenu = { target, _ ->
-                                workspaceMenuTarget = null; threadMenuTarget = target
+                            onMenu = { target, rect ->
+                                workspaceMenuTarget = null; actions.open(target, rect)
                             },
                             onDragStart = { target, point ->
                                 dragThreadId = target.id
@@ -370,7 +370,7 @@ internal fun SidebarHomePage(
                                             val event = awaitPointerEvent()
                                             if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
                                                 event.changes.forEach { it.consume() }
-                                                threadMenuTarget = null; workspaceMenuTarget = project
+                                                actions.dismiss(); workspaceMenuTarget = project
                                             }
                                         }
                                     }
@@ -381,7 +381,7 @@ internal fun SidebarHomePage(
                                         if (isCurrent) presentation.toggleCollapsed(project.id) else graph.threads.selectProject(project.id)
                                     },
                                     onLongClick = {
-                                        threadMenuTarget = null; workspaceMenuTarget = project
+                                        actions.dismiss(); workspaceMenuTarget = project
                                     },
                                 )
                                 .padding(horizontal = 8.dp),
@@ -469,8 +469,8 @@ internal fun SidebarHomePage(
                                         onRenameSave = { saveThreadRename(thread) },
                                         onRenameSkip = { renamingThreadId = null },
                                         onOpen = { openThread(thread) },
-                                        onMenu = { target, _ ->
-                                            workspaceMenuTarget = null; threadMenuTarget = target
+                                        onMenu = { target, rect ->
+                                            workspaceMenuTarget = null; actions.open(target, rect)
                                         },
                                         onDragStart = { target, point ->
                                             dragThreadId = target.id
@@ -548,31 +548,14 @@ internal fun SidebarHomePage(
         }
 
         // 会话长按/右键菜单。
-        threadMenuTarget?.let { target ->
-            ThreadActionsMenu(
-                thread = target,
-                pinned = target.id in pinnedIds,
-                onDismiss = { threadMenuTarget = null },
-                onTogglePin = {
-                    graph.threads.togglePin(target.id)
-                    flash(target.id)
-                    threadMenuTarget = null
-                },
-                onRename = {
-                    renamingThreadId = target.id
-                    threadRenameValue = target.title
-                    threadMenuTarget = null
-                },
-                onBind = {
-                    threadMenuTarget = null
-                    uiState.open(SidebarPage.bind(target.id))
-                },
-                onArchive = {
-                    graph.agent.archiveThread(target.id)
-                    threadMenuTarget = null
-                },
-            )
-        }
+        ThreadActionsMenu(graph, actions, pinnedIds,
+            rename = { target ->
+                renamingThreadId = target.id
+                threadRenameValue = target.title
+            },
+            bind = { uiState.open(SidebarPage.bind(it.id)) },
+            pinned = { flash(it.id) },
+        )
     }
 }
 

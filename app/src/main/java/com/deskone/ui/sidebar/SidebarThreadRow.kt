@@ -352,22 +352,3 @@ internal fun SidebarThreadSlot(
         }
     }
 }
-
-/** 会话长按/右键菜单：置顶、重命名、绑定工作区（内部页）与归档。 */
-@Composable
-internal fun ThreadActionsMenu(
-    thread: ChatThread,
-    pinned: Boolean,
-    onDismiss: () -> Unit,
-    onTogglePin: () -> Unit,
-    onRename: () -> Unit,
-    onBind: () -> Unit,
-    onArchive: () -> Unit,
-) {
-    SidebarActions(thread.title, onDismiss) {
-        PopupOption(if (pinned) "取消置顶" else "置顶", null, false, onClick = onTogglePin)
-        PopupOption("重命名", null, false, onClick = onRename)
-        PopupOption("绑定工作区", null, false, onClick = onBind)
-        PopupOption("归档", null, false, onClick = onArchive)
-    }
-}

@@ -151,7 +151,7 @@ internal fun Explorer(graph: AppGraph, state: WorkspaceUiState, onOperation: (Fi
                 )
             }
         }
-        LazyColumn(Modifier.fillMaxSize().focusRequester(focus).onPreviewKeyEvent { event ->
+        ExplorerList(rows, open, cursor, Modifier.fillMaxSize().focusRequester(focus).onPreviewKeyEvent { event ->
             if (event.type != KeyEventType.KeyDown || rows.isEmpty() || event.isCtrlPressed || event.isAltPressed) return@onPreviewKeyEvent false
             val index = rows.indexOf(current)
             when (event.key) {
@@ -169,16 +169,10 @@ internal fun Explorer(graph: AppGraph, state: WorkspaceUiState, onOperation: (Fi
                 else -> return@onPreviewKeyEvent false
             }
             true
-        }.focusable(), state = list) {
-            items(rows, key = { it.path }, contentType = { if (it.folder) "dir" else "file" }) { row ->
-                ExplorerItem(row, row.path == cursor, row.path in open, status[row.path], row.path in state.dirtyPaths,
-                    { focus.requestFocus(); activate(row) }, { cursor = row.path; menu = it },
-                    // 展开/收起子项时新行淡入、其余行平滑让位；不使用退出淡出，避免消失项叠到让位中的行上。
-                    Modifier.animateItem(fadeInSpec = deskTween(150), placementSpec = deskTween(200), fadeOutSpec = null))
-            }
-        }
+        }.focusable(), list = list, status = status, dirty = state.dirtyPaths,
+            menu = { row, bounds -> cursor = row.path; menu = bounds },
+            activate = { row -> focus.requestFocus(); activate(row) })
     }
-    // 设备文件入口：未授权先展示权限说明，选定目录后复用现有工作副本/同步并切换工作区，不改变文件树本身。
     if (deviceWorkspaceOpen) {
         DeviceWorkspaceFlow(graph = graph, onClose = { deviceWorkspaceOpen = false }, onBound = { deviceWorkspaceOpen = false })
     }

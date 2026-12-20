@@ -59,7 +59,6 @@ import com.deskone.theme.LocalDeskPalette
 import com.deskone.ui.components.DeskGlassDefaults
 import com.deskone.ui.components.DeskGlassPriority
 import com.deskone.ui.components.DeskIconButton
-import com.deskone.ui.components.GlassTone
 import com.deskone.ui.components.WindowGlass
 import kotlin.math.roundToInt
 
@@ -194,10 +193,8 @@ private fun SidebarContent(
     BackHandler(enabled = uiState.canGoBack) { uiState.back() }
     WindowGlass(
         modifier = modifier.fillMaxHeight(),
-        // 悬浮侧栏四角一致 20dp；不透明度走侧栏档位（浅 0.66 / 深 0.62），内部不再铺不透明底色。
         shape = RoundedCornerShape(DeskGlassDefaults.SidebarCornerRadius),
         priority = glassPriority,
-        tone = GlassTone.Sidebar,
     ) {
         Column(Modifier.fillMaxSize()) {
             DeskPageHost(
@@ -260,7 +257,7 @@ internal fun SidebarAction(icon: ImageVector, label: String, onClick: () -> Unit
 private fun SidebarRail(graph: AppGraph, enabled: Boolean, modifier: Modifier = Modifier) {
     val palette = LocalDeskPalette.current
     Column(
-        modifier = modifier.background(palette.base.copy(alpha = 0.66f)).padding(vertical = 8.dp),
+        modifier = modifier.padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {

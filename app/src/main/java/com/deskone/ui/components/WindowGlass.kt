@@ -52,14 +52,13 @@ internal fun WindowScene(modifier: Modifier, body: @Composable BoxScope.() -> Un
  * 悬浮玻璃的统一入口：采样 WindowScene 录下的真实工作台内容，按档位叠加统一底色与描边。
  * 默认圆角 22dp（普通对话框）；工作台主窗口 20dp（deskPanel）、侧栏 20dp、设置主窗口 24dp、
  * 模型菜单 18dp 等由调用方按 [DeskGlassDefaults] 中的统一常量传入。
- * 普通玻璃不透明度浅 0.68 / 深 0.64、模糊半径 30dp；侧栏、输入框、设置页通过 [tone] 选择各自的不透明度。
+ * 悬浮窗统一使用同一档位的玻璃底色，不使用系统投影。
  */
 @Composable
 internal fun WindowGlass(
     modifier: Modifier = Modifier,
     shape: RoundedCornerShape = RoundedCornerShape(DeskGlassDefaults.DialogCornerRadius),
     priority: Int = DeskGlassPriority.Floating,
-    tone: GlassTone = GlassTone.Regular,
     readabilityBoost: Float = 0f,
     content: @Composable BoxScope.() -> Unit
 ) {
@@ -67,24 +66,34 @@ internal fun WindowGlass(
     val scene = if (recordingHere) null else LocalScene.current
     val palette = LocalDeskPalette.current
     val light = palette.base.luminance() > .5f
+    val layer = rememberGraphicsLayer()
+    val childScene = remember(layer) { Scene(layer) }
+    val view = androidx.compose.ui.platform.LocalView.current
+    // 在本层玻璃合成后记录完整画面。后续独立窗口只采样直接父层，不回退到工作台。
+    val captured = modifier.onGloballyPositioned { childScene.bounds = it.screenRect() }.drawWithContent {
+        layer.record { this@drawWithContent.drawContent() }
+        drawLayer(layer)
+    }
     DeskBackdropGlass(
         backdropLayer = scene?.layer,
         backdropBounds = { scene?.bounds ?: Rect.Zero },
-        modifier = modifier,
+        modifier = captured,
         shape = shape,
         blurRadius = DeskGlassDefaults.BlurRadius,
-        containerColor = DeskGlassDefaults.containerColor(tone, light, readabilityBoost),
+        containerColor = DeskGlassDefaults.containerColor(GlassTone.Regular, light, readabilityBoost),
         fallbackColor = DeskGlassDefaults.fallbackColor(light),
         border = BorderStroke(DeskGlassDefaults.BorderWidth, Brush.verticalGradient(listOf(
-            Color.White.copy(alpha = if (light) .85f else .26f),
+            Color.White.copy(alpha = if (light) .80f else .26f),
             DeskGlassDefaults.borderColor(light),
-            Color.White.copy(alpha = if (light) .52f else .12f),
         ))),
-        shadowElevation = 12.dp,
+        shadowElevation = 0.dp,
         priority = priority,
         screenCoordinates = true,
-        content = content,
-    )
+    ) {
+        CompositionLocalProvider(LocalScene provides childScene, LocalRecordingView provides view) {
+            content()
+        }
+    }
 }
 
 @Composable
@@ -92,17 +101,17 @@ internal fun GlassPrompt(
     onDismissRequest: () -> Unit,
     title: @Composable () -> Unit,
     text: @Composable () -> Unit,
-    confirmButton: @Composable () -> Unit,
-    dismissButton: @Composable () -> Unit,
+    confirmButton: @Composable (close: () -> Unit) -> Unit,
+    dismissButton: @Composable (close: () -> Unit) -> Unit,
 ) {
-    DeskModalDialog(onDismissRequest, Modifier.widthIn(max = 440.dp).fillMaxWidth(.94f)) {
+    DeskModalDialog(onDismissRequest, Modifier.widthIn(max = 440.dp).fillMaxWidth(.94f)) { close ->
         CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides LocalDeskPalette.current.textPrimary) {
             androidx.compose.material3.ProvideTextStyle(androidx.compose.material3.MaterialTheme.typography.titleMedium) { title() }
             Box(Modifier.weight(1f, fill = false)) { text() }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                dismissButton()
+                dismissButton(close)
                 Spacer(Modifier.width(8.dp))
-                confirmButton()
+                confirmButton(close)
             }
         }
     }

@@ -211,10 +211,10 @@ class OfficeController(
         }
     }
 
-    internal suspend fun folders(projectId: String): List<String> {
+    internal suspend fun treeFiles(projectId: String): List<WorkspaceFile> {
         val project = currentProject?.takeIf { it.id == projectId } ?: return emptyList()
         return withContext(Dispatchers.IO) {
-            repository.listFiles(project).filter { it.isDirectory }.map { it.relativePath }
+            repository.listFiles(project)
         }
     }
 

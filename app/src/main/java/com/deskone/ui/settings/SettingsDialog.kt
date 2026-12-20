@@ -49,7 +49,6 @@ import com.deskone.ui.LocalUiScalePercent
 import com.deskone.ui.ProvideUiScaleDensity
 import com.deskone.ui.components.DeskGlassDefaults
 import com.deskone.ui.components.DeskIconButton
-import com.deskone.ui.components.GlassTone
 import com.deskone.ui.components.WindowGlass
 import kotlinx.coroutines.launch
 
@@ -168,7 +167,7 @@ fun SettingsDialog(graph: AppGraph, onDismiss: () -> Unit) {
                         Box(
                             Modifier
                                 .fillMaxSize()
-                                .background(Color.Black.copy(alpha = 0.06f))
+                                .graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) }.background(Color.Black.copy(alpha = 0.06f))
                                 .clickable(interactionSource = null, indication = null, onClick = { requestClose() }),
                         )
                         WindowGlass(
@@ -194,9 +193,7 @@ fun SettingsDialog(graph: AppGraph, onDismiss: () -> Unit) {
                                     }
                                 }
                                 .clickable { },
-                            // 设置主窗口圆角 24dp，采用设置页档位不透明度（浅 0.76 / 深 0.72）。
                             shape = RoundedCornerShape(DeskGlassDefaults.SettingsCornerRadius),
-                            tone = GlassTone.Settings,
                         ) {
                             if (wide) {
                                 Row(Modifier.fillMaxSize()) {
@@ -210,7 +207,7 @@ fun SettingsDialog(graph: AppGraph, onDismiss: () -> Unit) {
                                         modifier = Modifier
                                             .width(236.dp)
                                             .fillMaxHeight()
-                                            .background(palette.low.copy(alpha = .44f)),
+                                            .background(palette.low.copy(alpha = .20f)),
                                     )
                                     SettingsPageHost(
                                         graph = graph,
@@ -251,13 +248,13 @@ fun SettingsDialog(graph: AppGraph, onDismiss: () -> Unit) {
                                     modifier = Modifier.fillMaxSize(),
                                 )
                             }
+                            LoginDialog(graph)
                         }
                     }
                 }
             }
         }
     }
-    LoginDialog(graph)
 }
 
 @Composable

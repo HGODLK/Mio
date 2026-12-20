@@ -72,17 +72,22 @@ private object HintPosition : PopupPositionProvider {
 internal fun HoverHint(source: MutableInteractionSource, label: String) {
     val hovered by source.collectIsHoveredAsState()
     val pressed by source.collectIsPressedAsState()
-    if (!hovered || pressed) return
     var shown by remember(label) { mutableStateOf(false) }
-    LaunchedEffect(label) {
-        delay(480)
-        shown = true
+    LaunchedEffect(label, hovered, pressed) {
+        if (hovered && !pressed) {
+            delay(480)
+            shown = true
+        } else shown = false
     }
-    if (shown) Popup(popupPositionProvider = HintPosition) {
+    val opacity = animateFloatAsState(if (shown) 1f else 0f, deskTween(155), label = "工具提示")
+    if (shown || opacity.value > 0f) Popup(popupPositionProvider = HintPosition) {
         // Popup 是独立窗口，自带 AndroidComposeView 会重置 LocalDensity；在内容最外层补回整体界面缩放。
         ProvideUiScaleDensity {
             val palette = LocalDeskPalette.current
-            WindowGlass(shape = RoundedCornerShape(DeskGlassDefaults.MenuRowCornerRadius)) {
+            WindowGlass(modifier = Modifier.graphicsLayer {
+                alpha = opacity.value
+                translationY = (1f - opacity.value) * 5.dp.toPx()
+            }, shape = RoundedCornerShape(DeskGlassDefaults.MenuRowCornerRadius)) {
                 Text(label, Modifier.padding(horizontal = 10.dp, vertical = 6.dp), color = palette.textPrimary, fontSize = DeskType.caption)
             }
         }
