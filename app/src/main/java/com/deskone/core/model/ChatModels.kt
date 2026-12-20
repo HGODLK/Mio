@@ -116,7 +116,7 @@ data class ChatThread(
     val editContext: String? = null,
     val archived: Boolean = false,
 ) {
-    val isDraft: Boolean get() = !archived && messages.isEmpty() && (prepared || id.startsWith("draft-"))
+    val isDraft: Boolean get() = !archived && messages.isEmpty() && (prepared || (remoteSessionId.isNullOrBlank() && id.startsWith("draft-")))
 }
 
 data class Project(

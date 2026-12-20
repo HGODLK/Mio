@@ -42,7 +42,7 @@ import com.deskone.core.model.ReasoningBlock
 import com.deskone.motion.deskTween
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
-import com.deskone.ui.components.SpringReveal
+import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -56,9 +56,9 @@ fun ReasoningBlockRow(block: ReasoningBlock, modifier: Modifier = Modifier) {
     val palette = LocalDeskPalette.current
     val clipboard = LocalClipboardManager.current
     val configuration = LocalConfiguration.current
-    var expandedOverride by remember(block.id) { mutableStateOf<Boolean?>(null) }
+    var expandedOverride by rememberSaveable(block.id) { mutableStateOf<Boolean?>(null) }
     val running = block.running
-    val expanded = expandedOverride ?: false
+    val expanded = expandedOverride ?: running
     val expandable = block.text.isNotBlank()
 
     val scroll = rememberScrollState()
@@ -111,7 +111,7 @@ fun ReasoningBlockRow(block: ReasoningBlock, modifier: Modifier = Modifier) {
         else block.text.lineSequence().map { it.trim().trimStart('#', '*', '-', '>', ' ').trim() }
             .firstOrNull { it.isNotBlank() }.orEmpty()
     }
-    val finishedMaxHeight = (configuration.screenHeightDp * 0.36f).coerceIn(220f, 312f).dp
+    val maxHeight = (configuration.screenHeightDp * 0.5f).coerceAtLeast(120f).dp
 
     Column(modifier = modifier.fillMaxWidth()) {
         ProcessHeaderRow(
@@ -134,14 +134,14 @@ fun ReasoningBlockRow(block: ReasoningBlock, modifier: Modifier = Modifier) {
             expandDescription = "展开思考",
             collapseDescription = "收起思考",
         )
-        SpringReveal(visible = expanded) {
+        ChatReveal(visible = expanded) {
             ThreadBlock {
                 Column(
                     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                         .background(palette.low.copy(alpha = 0.55f)).padding(horizontal = 12.dp, vertical = 10.dp),
                 ) {
                     // 复制放在展开后的思考卡片右上角，过程头只保留统一四段槽位。
-                    if (!running && block.text.isNotBlank()) {
+                    if (block.text.isNotBlank()) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                             Text(
                                 text = "复制",
@@ -168,7 +168,7 @@ fun ReasoningBlockRow(block: ReasoningBlock, modifier: Modifier = Modifier) {
                         )
                     }
                     Box(
-                        Modifier.fillMaxWidth().heightIn(max = if (running) 128.dp else finishedMaxHeight)
+                        Modifier.fillMaxWidth().heightIn(max = maxHeight)
                             .verticalScroll(scroll),
                     ) {
                         SelectionContainer {

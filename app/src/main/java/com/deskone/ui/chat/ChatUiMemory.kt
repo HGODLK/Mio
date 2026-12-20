@@ -39,6 +39,9 @@ internal object ChatScrollMemory {
 
 /** 记住哪些消息已经出现过，快速返回旧会话时不重播整段历史入场动画。 */
 internal object ChatAnimationMemory {
+    private val first = ConcurrentHashMap<String, String>()
+    fun expectFirst(threadId: String, id: String) { first[threadId] = id }
+
     private val seen = ConcurrentHashMap<String, MutableSet<String>>()
 
     /** 已见过的阶段头 / 块单元 key，按“会话 + 消息”隔离，只在进程内记忆，不落盘。 */
@@ -46,7 +49,8 @@ internal object ChatAnimationMemory {
 
     fun prime(threadId: String, ids: List<String>): Boolean {
         val set = seen.computeIfAbsent(threadId) { Collections.synchronizedSet(HashSet()) }
-        synchronized(set) { set.addAll(ids) }
+        val pending = first.remove(threadId)
+        synchronized(set) { set.addAll(ids.filterNot { it == pending }) }
         return true
     }
 

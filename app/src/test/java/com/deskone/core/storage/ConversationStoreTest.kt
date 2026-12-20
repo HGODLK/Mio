@@ -187,6 +187,7 @@ class ConversationStoreTest {
         val sent = freshDraft.copy(id = "draft-sent", messages = listOf(user("sent-u", "已发送")))
         val formal = ChatThread(id = "agent-claude-1", projectId = "p1", title = "正式", messages = listOf(user("f-u", "你好")))
         assertTrue(freshDraft.isDraft)
+        assertFalse("分叉和回退在历史到达前仍是正式会话", freshDraft.copy(remoteSessionId = "claude/branch").isDraft)
         assertTrue(preparedDraft.isDraft)
         assertFalse(sent.isDraft)
         assertFalse(formal.isDraft)

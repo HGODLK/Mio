@@ -328,6 +328,9 @@ fun ChatPane(
                             val text = draft.trim()
                             if (text.isNotEmpty() || images.isNotEmpty()) {
                                 val accepted = graph.agent.send(thread.id, text, images)
+                                if (accepted && thread.messages.isEmpty()) {
+                                    graph.threads.thread(thread.id)?.messages?.firstOrNull()?.let { ChatAnimationMemory.expectFirst(thread.id, it.id) }
+                                }
                                 if (accepted) { draft = ""; ChatDraftMemory.put(thread.id, "") }
                                 accepted
                             } else false

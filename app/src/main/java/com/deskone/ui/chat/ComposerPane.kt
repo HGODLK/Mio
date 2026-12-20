@@ -260,7 +260,7 @@ fun ComposerPane(
         info != null && !info.stale && !info.installed -> "请在设置中下载所选后端"
         else -> null
     }
-    val canSend = if (child != null) draft.isNotBlank() && !childSending && !busyOptions else setupHint == null && caps != null && !streaming && !busyOptions && !imageBusy &&
+    val canSend = if (child != null) draft.isNotBlank() && !childSending && !busyOptions else setupHint == null && caps != null && !busyOptions && !imageBusy &&
         (draft.isNotBlank() || pendingImages.isNotEmpty() || editingThis?.imageIds?.isNotEmpty() == true) && supportsOrNoImages(pendingImages.size, supportsImages)
     fun submit() {
         if (!canSend) return
@@ -449,8 +449,8 @@ fun ComposerPane(
                     }
                     Spacer(Modifier.width(6.dp))
                     SendActionButton(
-                        streaming = streaming,
-                        enabled = streaming || canSend,
+                        streaming = streaming && draft.isBlank(),
+                        enabled = (streaming && draft.isBlank()) || canSend,
                         onStop = { graph.agent.stop(thread.id) },
                         onSend = ::submit,
                     )

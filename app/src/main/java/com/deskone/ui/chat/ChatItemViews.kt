@@ -389,16 +389,17 @@ private fun UserMessageRow(
     val palette = LocalDeskPalette.current
     val progress = remember(message.id) { Animatable(if (isNew) 0f else 1f) }
     LaunchedEffect(isNew, message.id) {
-        if (isNew) progress.animateTo(1f, deskTween(260))
+        if (isNew) progress.animateTo(1f, deskTween(360))
     }
+    val rise = LocalChatRise.current
+    val distance = remember(message.id) { floatArrayOf(-1f) }
     val pending = userMessageShowsPending(message.sendState)
     Column(
         modifier = Modifier.fillMaxWidth().graphicsLayer {
             val p = progress.value.coerceIn(0f, 1f)
             alpha = p
-            translationY = (1f - p) * 28.dp.toPx()
-            scaleX = 0.985f + 0.015f * p
-            scaleY = scaleX
+            if (p < 1f && distance[0] < 0f) distance[0] = rise().coerceAtLeast(28.dp.toPx())
+            translationY = (1f - p) * distance[0].coerceAtLeast(0f)
         },
         horizontalAlignment = Alignment.End,
         verticalArrangement = Arrangement.spacedBy(4.dp),

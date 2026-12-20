@@ -349,7 +349,7 @@ class ChatItemsTest {
         // 只有过程块、尚无正文：尾栏仍占位显示，复制置灰（copyText 为空），分叉锁定。
         val streamingFooter = expanded.items.last() as ChatFooterItem
         assertEquals("", streamingFooter.copyText)
-        assertEquals(ReplyBranchState.WAITING_FOR_TURN_END, streamingFooter.branchState)
+        assertEquals(ReplyBranchState.READY, streamingFooter.branchState)
 
         // 同一条消息完成后用户把唯一阶段收起：只剩阶段头 + 尾栏，尾栏间距 = 收起头后 8 + 6，分叉恢复可点。
         val collapsed = buildChatListItems(
@@ -563,13 +563,13 @@ class ChatItemsTest {
         val firstFooter = first.items.last() as ChatFooterItem
         assertEquals("m:a1:footer", firstFooter.key)
         assertEquals("正在输", firstFooter.copyText)
-        assertEquals(ReplyBranchState.WAITING_FOR_TURN_END, firstFooter.branchState)
+        assertEquals(ReplyBranchState.READY, firstFooter.branchState)
 
         val grown = buildChatListItems(listOf(user("u1"), assistant("a1", listOf(reasoning("r:1:0"), text("t:1:1", "正在输出更多内容")), streaming = true, nativeAnchor = "anchor-a1")))
         val grownFooter = grown.items.last() as ChatFooterItem
         assertEquals("m:a1:footer", grownFooter.key)
         assertEquals("正在输出更多内容", grownFooter.copyText)
-        assertEquals(ReplyBranchState.WAITING_FOR_TURN_END, grownFooter.branchState)
+        assertEquals(ReplyBranchState.READY, grownFooter.branchState)
 
         // 同一消息流式结束：尾栏原位保留，分叉恢复可点，复制仍是完整正文。
         val done = buildChatListItems(listOf(user("u1"), assistant("a1", listOf(reasoning("r:1:0"), text("t:1:1", "正在输出更多内容")), streaming = false, nativeAnchor = "anchor-a1")))
@@ -585,7 +585,7 @@ class ChatItemsTest {
             listOf(user("u1"), assistant("a1", gapBlocks, nativeAnchor = "anchor-a1")),
             threadRunning = true,
         ).items.last() as ChatFooterItem
-        assertEquals(ReplyBranchState.WAITING_FOR_TURN_END, duringTurn.branchState)
+        assertEquals(ReplyBranchState.READY, duringTurn.branchState)
         assertEquals("中间汇报", duringTurn.copyText)
         val afterTurn = buildChatListItems(
             listOf(user("u1"), assistant("a1", gapBlocks, nativeAnchor = "anchor-a1")),

@@ -14,10 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,7 +54,13 @@ internal fun AgentSettingsSection(graph: AppGraph, scrollState: ScrollState, onS
             }
         }
         AgentRows(graph)
-        ToolchainRows(graph)
+        var showTools by remember { mutableStateOf(false) }
+        SettingsCard {
+            SettingsRow("开发工具链", if (showTools) "收起" else "展开查看安装状态与管理选项", onClick = { showTools = !showTools }) {
+                Text(if (showTools) "−" else "＋")
+            }
+        }
+        if (showTools) ToolchainRows(graph)
     }
 }
 
@@ -70,10 +73,12 @@ internal fun AgentRows(graph: AppGraph) {
     val busy by graph.agent.busy.collectAsState()
     val engine by graph.engine.status.collectAsState()
     val current by graph.settings.agentBackend.collectAsState()
-    // 首次进入就主动拉一次，之后由推送与 install 完成后的刷新驱动。
-    LaunchedEffect(engine.ready) { if (engine.ready) graph.agent.refreshBackends() }
+    // 已有启动快照时直接展示，避免每次进入都重新探测工具。
+    LaunchedEffect(engine.ready) { if (engine.ready && snapshot.backends.isEmpty()) graph.agent.refreshBackends() }
 
     val selectedId by graph.threads.selectedThreadId.collectAsState()
+    val threads by graph.threads.threads.collectAsState()
+    val active = threads.firstOrNull { it.id == selectedId }?.backend?.takeUnless { it == AgentBackend.NONE } ?: current
     SettingsGroupTitle("Agent 后端", Modifier.searchTarget("agents"))
     Text(
         text = "新对话默认使用所选后端。切换已连接对话的后端会另开对话，保留原记录。",
@@ -94,7 +99,7 @@ internal fun AgentRows(graph: AppGraph) {
                 progress = progress,
                 working = working,
                 ready = engine.ready,
-                current = current,
+                current = active,
                 selectedThreadId = selectedId,
             )
         }
@@ -132,6 +137,24 @@ private fun AgentCard(
             engineReady = ready,
         ),
     )
+    var confirming by remember(selectedThreadId, backend) { mutableStateOf(false) }
+    if (confirming) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirming = false },
+            title = { Text("切换到 ${backend.label}？") },
+            text = { Text("将停止 ${current.label} 的全部活动会话，保留历史记录。已有消息的对话会另开新会话。") },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    confirming = false
+                    graph.agent.switchBackend(selectedThreadId, backend) {
+                        graph.settings.selectAgentBackend(backend)
+                        graph.threads.switchBackend(selectedThreadId, backend)
+                    }
+                }) { Text("确认切换") }
+            },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { confirming = false }) { Text("取消") } },
+        )
+    }
     SettingsCard {
         SettingsCardBody {
             ToolCardHeader(
@@ -147,10 +170,7 @@ private fun AgentCard(
                         SettingsChoice(
                             label = actions.primaryLabel,
                             selected = true,
-                            onClick = {
-                                graph.settings.selectAgentBackend(backend)
-                                graph.threads.switchBackend(selectedThreadId, backend)
-                            },
+                            onClick = { confirming = true },
                             modifier = Modifier.fillMaxWidth(),
                             enabled = actions.primaryEnabled,
                         )

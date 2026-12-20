@@ -290,7 +290,7 @@ internal data class ChatListBuildResult(
  * @param project 当前工作区，用于判断是否存在交付文件候选。
  * @param captures 当前会话的浏览器截图（已按 threadId 过滤去重），挂到最后一个助手消息末尾。
  * @param historyBar 顶部分页条状态；null 表示不显示（旧/离线线程）。
- * @param threadRunning 整轮是否仍在运行（含工具间隙）；为 true 时所有助手尾栏的分叉都置灰，回合结束后恢复。
+ * @param threadRunning 整轮是否仍在运行（含工具间隙）；仅缺少锚点的回复等待回合结束。
  * @param overrideOf 用户手动展开/收起（按消息 id + 稳定阶段 id 查询）。
  * @param everLiveOf 该阶段是否运行中曾自动展开过（按消息 id + 稳定阶段 id 查询）。
  * @param deliveryLookup 可选的交付候选判定（列表侧按消息实例缓存的 O(1) 查询，避免每个流式增量都对全部历史消息重跑路径正则）；
@@ -419,7 +419,7 @@ internal fun buildChatListItems(
         val branchable = !message.nativeAnchor.isNullOrBlank()
         if (isAssistantReplyMessage(message) && (copyText.isNotBlank() || branchable)) {
             val branchState = when {
-                threadRunning || message.streaming -> ReplyBranchState.WAITING_FOR_TURN_END
+                !branchable && (threadRunning || message.streaming) -> ReplyBranchState.WAITING_FOR_TURN_END
                 !branchable -> ReplyBranchState.UNAVAILABLE
                 else -> ReplyBranchState.READY
             }

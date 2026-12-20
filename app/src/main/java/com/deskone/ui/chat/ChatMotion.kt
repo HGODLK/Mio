@@ -21,6 +21,7 @@ import kotlin.math.roundToInt
  */
 
 /** 对话入场与状态过渡统一使用的缓动：起步快、落位稳，不回弹。 */
+internal val LocalChatRise = androidx.compose.runtime.staticCompositionLocalOf<() -> Float> { { 0f } }
 internal val ChatMotionEase = DeskEase
 
 /** 新阶段 / 新块首次入场时长（毫秒），落在 220–280ms 区间。 */
@@ -74,7 +75,7 @@ internal fun ChatEntrance(
         modifier = modifier.graphicsLayer {
             val p = progress.value.coerceIn(0f, 1f)
             alpha = p
-            translationY = if (p >= 1f) 0f else chatEntranceOffsetPx(size.height, p, ChatEntranceMaxRise.toPx())
+            translationY = (1f - p) * (size.height / 3f).coerceAtMost(72.dp.toPx())
         },
     ) { content() }
 }
@@ -128,7 +129,7 @@ internal fun ChatReveal(
                 modifier = Modifier.graphicsLayer {
                     val p = progress.value.coerceIn(0f, 1f)
                     alpha = p
-                    translationY = -(1f - p) * 4.dp.toPx()
+                    translationY = (1f - p) * size.height / 3f
                 },
             ) { content() }
         },
