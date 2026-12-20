@@ -10,7 +10,8 @@ import com.deskone.core.model.legacyMessageBlocks
 
 /** 从真实工具成功结果或助手正文中的有效本地路径提取交付候选；是否真实存在由工作区再校验。 */
 object DeliveryFiles {
-    private val pathRegex = Regex("""(?:(?:/root/workspaces?/[A-Za-z0-9._\-\u4e00-\u9fff/]+)|(?:[A-Za-z0-9._\-\u4e00-\u9fff]+/[A-Za-z0-9._\-\u4e00-\u9fff/]+))""")
+    // 整段匹配绝对路径，避免把不属于工作区的路径截成相对路径。
+    private val pathRegex = Regex("""(?:[a-zA-Z]+://[^\s)`]+|`/[^\n`]+`|(?<=\()/[^)\n]+(?=\))|/[A-Za-z0-9._\-\u4e00-\u9fff/]+|[A-Za-z0-9._\-\u4e00-\u9fff]+/[A-Za-z0-9._\-\u4e00-\u9fff/]+)""")
     private val ignoredSegments = setOf(".git", "node_modules", "build", ".cache", ".gradle", ".venv", "__pycache__", "dist", "target", "tmp")
     private val deliverableExt = setOf(
         "md", "markdown", "txt", "csv", "tsv", "json", "yaml", "yml", "xml",
@@ -45,6 +46,10 @@ object DeliveryFiles {
     fun normalize(raw: String, project: Project?): String? {
         var path = raw.trim().trim('`', '"', '\'', '<', '>').replace('\\', '/')
         if (path.isEmpty() || path.contains("://")) return null
+        val download = PhoneDownload.relative(path)
+        if (download != null) {
+            return if (download.substringAfterLast('.', "").lowercase() in deliverableExt) "/sdcard/Download/$download" else null
+        }
         val guest = project?.guestPath?.trimEnd('/')
         if (guest != null && path.startsWith("$guest/")) path = path.removePrefix("$guest/")
         else if (path.startsWith("/root/workspace/")) path = path.removePrefix("/root/workspace/")

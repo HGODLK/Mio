@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -49,7 +50,7 @@ import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
 import java.util.Locale
 
-/** 只展示经工作区核验确实存在的交付文件；不存在时明确提示，不画成功卡片。按阶段拆 item 后只接收 projectId，避免整条线程对象变化触发重组。 */
+/** 只展示经工作区或手机下载目录核验确实存在的交付文件；不存在时明确提示，不画成功卡片。按阶段拆 item 后只接收 projectId，避免整条线程对象变化触发重组。 */
 @Composable
 fun FileDeliverySection(
     graph: AppGraph,
@@ -63,8 +64,16 @@ fun FileDeliverySection(
         DeliveryFiles.candidates(message, project)
     }
     if (candidates.isEmpty()) return
-    val resolved by produceState<List<Pair<String, WorkspaceController.FileInfo?>>?>(null, candidates, project?.id) {
-        value = candidates.map { path -> path to graph.workspace.fileInfo(path) }
+    val mode by graph.features.fileAccessMode.collectAsState()
+    val granted by graph.features.fullAccessGranted.collectAsState()
+    val resolved by produceState<List<Pair<String, WorkspaceController.FileInfo?>>?>(null, candidates, project?.id, mode, granted) {
+        value = null
+        value = candidates.map { path ->
+            val info = if (path.startsWith("/")) {
+                PhoneDownload.info(path, graph.features)
+            } else graph.workspace.fileInfo(path)
+            path to info
+        }
     }
     val items = resolved ?: return
     val existing = items.filter { it.second != null }
@@ -98,7 +107,11 @@ fun FileDeliverySection(
         missing.forEach { (path, _) ->
             val palette = LocalDeskPalette.current
             Text(
-                "引用的文件当前不可用（可能已移动、删除或外接存储离线）：$path",
+                when {
+                    !path.startsWith("/") -> "引用的文件当前不可用（可能已移动、删除或外接存储离线）：$path"
+                    !graph.features.fullAccessActive() -> "未授权全盘读取，无法核验手机下载文件：$path"
+                    else -> "下载文件不存在或无法读取：$path"
+                },
                 color = palette.textMuted, fontSize = DeskType.caption, lineHeight = 18.sp,
                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(palette.low).padding(horizontal = 9.dp, vertical = 6.dp),
             )
@@ -148,13 +161,14 @@ private fun DeliveryFileCard(
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(name, color = palette.textPrimary, fontSize = DeskType.body, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val meta = listOf(
+            val meta = listOfNotNull(
+                if (path.startsWith("/")) "手机下载" else null,
                 ext.uppercase().ifBlank { "文件" },
                 formatSize(info.sizeBytes),
             ).joinToString(" · ")
             Text(meta, color = palette.textMuted, fontSize = DeskType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Box {
+        if (!path.startsWith("/")) Box {
             Box(
                 modifier = Modifier
                     .size(30.dp)

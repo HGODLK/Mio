@@ -1,5 +1,9 @@
 package com.deskone.ui.chat
 
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.launch
+
 import com.deskone.motion.conversationMotion
 
 import androidx.compose.foundation.background
@@ -165,13 +169,19 @@ fun ChatPane(
             } else if (thread.messages.isEmpty()) {
                 WelcomePane(projectName = project.name)
             } else {
+                val context = LocalContext.current
+                val scope = rememberCoroutineScope()
                 ChatMessageList(
                     graph = graph,
                     thread = thread,
                     projectName = project.name,
                     topPadding = topOverlayPadding,
                     bottomPadding = bottomOverlayPadding,
-                    onOpenFile = { path -> openWorkspaceFile(graph, path) },
+                    onOpenFile = { path ->
+                        if (PhoneDownload.relative(path) != null) {
+                            scope.launch { PhoneDownload.open(context, graph, path) }
+                        } else openWorkspaceFile(graph, path)
+                    },
                     onRevealFile = { path ->
                         graph.shell.selectTab(WorkbenchTab.CODE)
                         graph.workspace.openFile(path)
