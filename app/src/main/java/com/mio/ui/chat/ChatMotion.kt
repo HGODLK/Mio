@@ -101,7 +101,7 @@ internal fun ChatReveal(
                 },
             ) { content() }
         },
-        modifier = if (visible && !animateInitially) modifier else modifier.clipToBounds(),
+        modifier = modifier.clipToBounds(),
     ) { measurables, constraints ->
         val placeable = measurables.first().measure(constraints.copy(minHeight = 0))
         val height = (placeable.height * progress.value.coerceIn(0f, 1f)).roundToInt()

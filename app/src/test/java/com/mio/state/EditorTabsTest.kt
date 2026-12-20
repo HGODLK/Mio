@@ -4,6 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class EditorTabsTest {
+    @Test fun reorderKeepsSelectionAndDraft() {
+        val tabs = EditorTabs()
+        listOf("a", "b", "c").forEach(tabs::open)
+        tabs.edit("a", "dirty", "original", "hash")
+        tabs.move("a", 2)
+        assertEquals(listOf("b", "c", "a"), tabs.openPaths)
+        assertEquals("c", tabs.current)
+        assertEquals("dirty", tabs.draft("a")?.text)
+    }
+
     @Test fun editingVisibleTabDuringLoadDoesNotChangeDestinationDraft() {
         val tabs = EditorTabs()
         tabs.open("a")

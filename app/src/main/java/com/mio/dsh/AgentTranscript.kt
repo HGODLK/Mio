@@ -72,7 +72,7 @@ internal object AgentToolNormalizer {
         return when (name) {
             "Bash", "PowerShell", "execute", "exec", "exec_command", "terminal", "run_command",
             "command", "bash_command" -> to("bash", JSONObject().apply {
-                put("command", first("command", "cmd", "script", "code") ?: title ?: "")
+                put("command", first("command", "cmd", "script", "code", "command_line", "CommandLine") ?: title ?: "")
                 args.str("description")?.let { put("description", it) }
             })
             "python", "python3", "Python", "python_exec", "code_interpreter" -> to("bash", JSONObject().apply {
@@ -284,6 +284,7 @@ private sealed class AgentRow {
         var diff: FileDiff? = null
         var targetPath: String? = null
         var summary: String = ""
+        var generationMs = 0L
         var startedAt: Long = time
         var endedAt: Long? = null
     }
@@ -743,12 +744,12 @@ class AgentTranscript(private val lane: Boolean = false) {
         if (normal.hidden) return
         toolRow[callId] = key
         val row = existing ?: AgentRow.Tool(++cursor, callId, at).also { put(key, it) }
-        row.startedAt = at
+        if (existing == null) row.startedAt = at
         row.name = normal.name
         row.argumentsJson = normal.argumentsJson.takeIf { it != "{}" } ?: partial.take(MAX_ARGS_CHARS)
         row.status = AgentToolStatus.STREAMING
         val presentation = DshToolPresenter.describe(row.name, row.argumentsJson)
-        row.summary = presentation.summary.ifBlank { row.summary }
+        row.summary = presentation.summary.ifBlank { partialCommand(partial).ifBlank { row.summary } }
         row.targetPath = presentation.targetPath ?: row.targetPath
         openTurn?.let { turns[it]?.hasContent = true }
         touch(row)
@@ -806,11 +807,14 @@ class AgentTranscript(private val lane: Boolean = false) {
         val pending = approvals.values.firstOrNull { it.callId == callId }
         val row = rows[key] as? AgentRow.Tool ?: AgentRow.Tool(seq, callId, at).also { put(key, it) }
         row.seq = seq
-        if (row.startedAt <= 0L) row.startedAt = at
+        if (row.status == AgentToolStatus.STREAMING && row.startedAt > 0L) {
+            row.generationMs = (at - row.startedAt).coerceAtLeast(0L)
+            row.startedAt = at
+        } else if (row.startedAt <= 0L) row.startedAt = at
         row.name = normal.name
         row.argumentsJson = normal.argumentsJson
         val presentation = DshToolPresenter.describe(normal.name, normal.argumentsJson)
-        row.summary = presentation.summary
+        row.summary = presentation.summary.ifBlank { row.summary }
         row.targetPath = presentation.targetPath
         if (row.diff == null) row.diff = presentation.diff
         row.status = if (pending != null) AgentToolStatus.AWAITING_APPROVAL else AgentToolStatus.RUNNING
@@ -1136,6 +1140,8 @@ class AgentTranscript(private val lane: Boolean = false) {
                         durationMs = row.endedAt?.let { end ->
                             if (row.startedAt > 0L) (end - row.startedAt).coerceAtLeast(0L) else 0L
                         } ?: 0L,
+                        generating = row.status == AgentToolStatus.STREAMING,
+                        generationMs = row.generationMs,
                         startedAtMs = row.startedAt,
                         endedAtMs = row.endedAt ?: 0L,
                     )

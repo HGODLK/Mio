@@ -110,7 +110,7 @@ private fun toolIcon(kind: ToolKind): ImageVector = when (kind) {
 
 private fun toolCommand(tool: ToolCallState): String {
     val args = runCatching { JSONObject(tool.argumentsJson) }.getOrNull() ?: return ""
-    return sequenceOf("command", "cmd", "script").mapNotNull { key ->
+    return sequenceOf("command", "cmd", "script", "command_line", "CommandLine").mapNotNull { key ->
         args.opt(key)?.takeIf { it != JSONObject.NULL }?.let { value ->
             when (value) {
                 is String -> value
@@ -288,14 +288,15 @@ private fun ToolRow(
         targetPath != null -> targetPath
         command.isNotBlank() -> compactCommandSummary(presentation.summary.ifBlank { command })
         presentation.summary.isNotBlank() -> presentation.summary
-        tool.summary.isNotBlank() -> tool.summary
+        tool.summary.isNotBlank() -> if (kind == ToolKind.SHELL) compactCommandSummary(tool.summary) else tool.summary
+        kind == ToolKind.SHELL -> if (tool.generating) "正在准备命令…" else "未收到命令参数"
         else -> null
     }
     val liveMs = rememberToolLiveDuration(tool)
     val visibleDiff = tool.diff?.takeIf { !it.isBinary && tool.status == ToolCallStatus.SUCCESS }
     Column(Modifier.fillMaxWidth()) {
         ProcessHeaderRow(
-            title = if (presentation.verb.isNotBlank() && presentation.verb != "other") presentation.verb else toolLabel(kind),
+            title = if (tool.generating && kind == ToolKind.SHELL) "正在生成命令" else if (presentation.verb.isNotBlank() && presentation.verb != "other") presentation.verb else toolLabel(kind),
             leading = {
                 // 运行中的转圈与静态工具图标交叉淡换，状态切换不闪跳。
                 Crossfade(
@@ -328,6 +329,8 @@ private fun ToolRow(
         SpringReveal(visible = expanded && hasDetail) {
             ThreadBlock(indented = indented) {
                 Column {
+                    if (tool.generationMs > 0L && kind == ToolKind.SHELL)
+                        Text("生成命令用时 " + formatTurnDuration(tool.generationMs), color = LocalDeskPalette.current.textMuted)
                     if (captures.isNotEmpty()) BrowserCaptureGallery(captures)
                     ToolWell(
                     tool = tool,

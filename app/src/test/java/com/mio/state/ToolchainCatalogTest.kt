@@ -5,9 +5,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ToolchainCatalogTest {
-    @Test fun catalogUsesUbuntuPackagesForAllFourRequestedToolchains() {
+    @Test fun catalogIncludesOptionalOfficeValidation() {
         val specs = ToolchainCatalog.all
-        assertEquals(listOf("java", "go", "rust", "c"), specs.map { it.id })
+        assertEquals(listOf("office", "java", "go", "rust", "c"), specs.map { it.id })
         assertTrue("openjdk-21-jdk-headless" in specs.first { it.id == "java" }.packages)
         assertTrue("build-essential" in specs.first { it.id == "c" }.packages)
         assertTrue("rustc" in specs.first { it.id == "rust" }.packages)

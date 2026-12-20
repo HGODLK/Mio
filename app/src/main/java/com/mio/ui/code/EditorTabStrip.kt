@@ -23,6 +23,12 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.runtime.*
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
 import com.mio.AppGraph
 import com.mio.core.model.WorkspaceUiState
 import com.mio.motion.deskTween
@@ -34,6 +40,28 @@ import com.mio.ui.components.DeskIconButton
 internal fun EditorTabStrip(graph: AppGraph, state: WorkspaceUiState) {
     val palette = LocalDeskPalette.current
     val list = rememberLazyListState()
+    var held by remember(state.projectId) { mutableStateOf<String?>(null) }
+    var center by remember { mutableFloatStateOf(0f) }
+    fun shift() {
+        val path = held ?: return
+        val visible = list.layoutInfo.visibleItemsInfo
+        val active = visible.find { it.key == path } ?: return
+        val target = visible.firstOrNull { center >= it.offset && center < it.offset + it.size } ?: return
+        if (target.index != active.index) graph.workspace.moveTab(path, target.index)
+    }
+    LaunchedEffect(held) {
+        if (held == null) return@LaunchedEffect
+        while (true) {
+            withFrameNanos { }
+            val edge = 36f
+            val dx = when {
+                center < edge -> -8f
+                center > list.layoutInfo.viewportEndOffset - edge -> 8f
+                else -> 0f
+            }
+            if (dx != 0f && list.scrollBy(dx) != 0f) shift()
+        }
+    }
     LaunchedEffect(state.selectedPath) {
         val index = state.openPaths.indexOf(state.selectedPath)
         if (index >= 0 && list.layoutInfo.visibleItemsInfo.none {
@@ -53,8 +81,29 @@ internal fun EditorTabStrip(graph: AppGraph, state: WorkspaceUiState) {
                 val label by animateColorAsState(if (selected) palette.textPrimary else palette.textSecondary, deskTween(140), label = "文件标签文字")
                 val dirty = path in state.dirtyPaths
                 // 新打开的标签淡入一次；已有标签在切换选中或关闭相邻标签时只做让位。
-                Row(Modifier.animateItem(fadeInSpec = deskTween(180), placementSpec = deskTween(200), fadeOutSpec = null)
-                    .clip(RoundedCornerShape(9.dp)).background(color)
+                Row(Modifier.zIndex(if (held == path) 1f else 0f)
+                    .animateItem(fadeInSpec = deskTween(180), placementSpec = if (held == path) null else deskTween(200), fadeOutSpec = null)
+                    .graphicsLayer {
+                        translationX = if (held == path) list.layoutInfo.visibleItemsInfo.find { it.key == path }
+                            ?.let { center - it.offset - it.size / 2f } ?: 0f else 0f
+                    }
+                    .pointerInput(path, list) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = {
+                                list.layoutInfo.visibleItemsInfo.find { it.key == path }?.let {
+                                    center = it.offset + it.size / 2f
+                                    held = path
+                                }
+                            },
+                            onDragCancel = { held = null },
+                            onDragEnd = { held = null },
+                        ) { change, movement ->
+                            change.consume()
+                            center += movement.x
+                            shift()
+                        }
+                    }
+                    .clip(RoundedCornerShape(9.dp)).background(if (held == path) palette.high else color)
                     .pointerHoverIcon(PointerIcon.Hand).clickable(interactionSource = null, indication = null) { graph.workspace.openFile(path) }
                     .padding(start = 9.dp, end = 2.dp).height(29.dp), verticalAlignment = Alignment.CenterVertically) {
                     val basename = path.substringAfterLast('/')

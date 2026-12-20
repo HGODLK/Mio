@@ -118,7 +118,7 @@ internal fun SidebarThreadRow(
             .zIndex(if (dragging) 1f else 0f)
             // 拖动只更新图层，越界松手时回到原位。
             .graphicsLayer {
-                translationY = if (dragging || dragVisualY != 0f) dragVisualY else returning.value
+                translationY = if (dragging || dragVisualY != 0f) startCenter + dragVisualY - bounds.center.y else returning.value
                 if (dragging) {
                     scaleX = 1.015f
                     scaleY = 1.015f

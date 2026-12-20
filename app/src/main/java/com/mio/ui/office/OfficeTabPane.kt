@@ -97,7 +97,7 @@ fun OfficeTabPane(graph: AppGraph, modifier: Modifier = Modifier, documents: Boo
     }
     val lastIndex = remember(state.projectId) { intArrayOf(-1) }
     val direction = remember(state.selectedPath, selectedIndex) {
-        if (lastIndex[0] < 0 || selectedIndex < 0) 0 else selectedIndex.compareTo(lastIndex[0])
+        if (lastIndex[0] < 0 || selectedIndex < 0) 0 else 2 * selectedIndex.compareTo(lastIndex[0])
     }
     androidx.compose.runtime.SideEffect { lastIndex[0] = selectedIndex }
     val preferred by controller.preferCollabora.collectAsState()
@@ -142,11 +142,22 @@ fun OfficeTabPane(graph: AppGraph, modifier: Modifier = Modifier, documents: Boo
         Row(Modifier.weight(1f).fillMaxWidth()) {
             OfficeDirectory(controller, state.projectId, state.files, state.selectedPath, controller::selectFile)
             Box(Modifier.width(1.dp).fillMaxHeight().background(palette.subtle))
+            val content = Modifier.weight(1f).fillMaxHeight().retainedSwitch(
+                state.projectId to selected,
+                ready = if (embedded) host?.first?.let { it.ready || it.failed } == true else !state.loading && prepared.value,
+                direction = direction,
+                waitMillis = if (embedded) 1500L else 360L,
+            )
             if (immersive) Spacer(Modifier.weight(1f))
-            else if (host != null) OfficeSurface(host, Modifier.weight(1f).fillMaxHeight())
+            else if (embedded && host == null && file == null) Box(content, contentAlignment = Alignment.Center) {
+                var delayed by remember(selected) { mutableStateOf(false) }
+                LaunchedEffect(selected) { kotlinx.coroutines.delay(1500); delayed = true }
+                if (delayed) androidx.compose.material3.TextButton({ embedded = false }) { Text("切换到快速预览") }
+            }
+            else if (host != null) OfficeSurface(host, content)
             else if (source != null && file != null) {
-                LocalOfficeView(requireNotNull(file), Modifier.weight(1f).fillMaxHeight())
-            } else Box(Modifier.weight(1f).fillMaxHeight().retainedSwitch(state.projectId to state.selectedPath, !state.loading && prepared.value, direction)) {
+                LocalOfficeView(requireNotNull(file), content)
+            } else Box(content) {
                 when {
                     state.loading -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                         CircularProgressIndicator(color = palette.accent, strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
@@ -177,7 +188,7 @@ internal fun OfficeFileRow(file: WorkspaceFile, selected: Boolean, onClick: () -
     val nameColor = if (selected) palette.textPrimary else palette.textSecondary
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
         .selectable(selected = selected, interactionSource = null, indication = null, onClick = onClick)) {
-        Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 9.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 com.mio.ui.components.FileSymbol(file.relativePath, 22.dp)
                 Spacer(Modifier.width(6.dp))
@@ -187,7 +198,7 @@ internal fun OfficeFileRow(file: WorkspaceFile, selected: Boolean, onClick: () -
                 listOf(formatFileSize(file.sizeBytes), SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(file.lastModifiedMs)))
                     .joinToString(" · ")
             }
-            Text(meta, color = palette.textMuted, fontSize = DeskType.micro, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 2.dp, top = 2.dp))
+            Text(meta, color = palette.textMuted, fontSize = DeskType.micro, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 2.dp, top = 4.dp))
         }
     }
 }

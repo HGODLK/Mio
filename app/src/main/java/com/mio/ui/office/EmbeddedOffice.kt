@@ -2,6 +2,9 @@
 
 package com.mio.ui.office
 
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import android.app.LocalActivityManager
 import android.content.Intent
 import android.view.View
@@ -41,22 +44,30 @@ internal class OfficeHost(private val parent: MainActivity, private val close: (
     private var opened: android.net.Uri? = null
     private var created = false
     var failed by mutableStateOf(false)
-    var ready by mutableStateOf(false)
+    var info by mutableStateOf<CanvasInfo?>(null)
+    val ready get() = info != null
+    private val page get() = (view as? ViewGroup)?.descendants?.filterIsInstance<android.webkit.WebView>()?.firstOrNull()
+
+    fun action(script: String) {
+        page?.evaluateJavascript(script) { checkPage() }
+    }
+
+    fun zoom(increase: Boolean) = action(if (increase) "app.dispatcher.dispatch('zoomin')" else "app.dispatcher.dispatch('zoomout')")
+    fun part(index: Int) = action("app.map.setPart($index)")
+    fun pan(x: Float, y: Float) {
+        page?.evaluateJavascript("app.map.fire('scrollby',{x:$x,y:$y})", null)
+    }
 
     fun checkPage() {
-        val page = (view as? ViewGroup)?.descendants?.filterIsInstance<android.webkit.WebView>()?.firstOrNull() ?: return
-        if (!page.isAttachedToWindow || page.width == 0 || page.height == 0) return
-        // 页面框架先于文档创建，单看 canvas 存在会误判空白页。
-        val probe = """
-            (() => {
-                const canvas = document.getElementById('document-canvas');
-                return Boolean(typeof app !== 'undefined' && app.map && app.map._docLoaded &&
-                    canvas && canvas.clientWidth && canvas.clientHeight);
-            })()
-        """.trimIndent()
+        val web = page ?: return
+        if (!web.isAttachedToWindow || web.width == 0 || web.height == 0) return
+        web.isLongClickable = false
+        web.isFocusable = false
+        web.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        web.setOnTouchListener { _, _ -> true }
         runCatching {
-            page.evaluateJavascript(probe) {
-                if (it == "true" && page.isAttachedToWindow) ready = true
+            web.evaluateJavascript(CanvasProbe) { result ->
+                if (web.isAttachedToWindow) canvasInfo(result)?.let { info = it }
             }
         }.onFailure { failed = true }
     }
@@ -106,34 +117,60 @@ internal fun OfficeSurface(binding: Pair<OfficeHost, File>, modifier: Modifier) 
     val (host, file) = binding
     key(host) {
         var timedOut by remember { mutableStateOf(false) }
+        var loading by remember { mutableStateOf(false) }
         LaunchedEffect(host) {
             var checks = 0
-            while (!host.ready && !host.failed) {
-                kotlinx.coroutines.delay(if (timedOut) 2000L else 500L)
+            while (!host.failed) {
+                kotlinx.coroutines.delay(if (host.ready) 1200L else if (timedOut) 1800L else 250L)
                 host.checkPage()
-                if (++checks == 40) timedOut = true
+                if (!host.ready) {
+                    loading = true
+                    if (++checks == 80) timedOut = true
+                }
             }
         }
-        Box(modifier) {
-            AndroidView(modifier = Modifier.fillMaxSize(), factory = { context ->
-                FrameLayout(context).apply {
-                    runCatching { host.attach(this, file) }.onFailure { host.failed = true }
-                }
-            })
-            if (!host.ready) {
-                Surface(Modifier.align(Alignment.BottomCenter).padding(12.dp),
-                    shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
-                    color = com.mio.theme.LocalDeskPalette.current.container) {
-                    Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(when {
-                            host.failed -> "文档打开失败"
-                            timedOut -> "文档仍未就绪"
-                            else -> "正在加载文档…"
-                        }, color = com.mio.theme.LocalDeskPalette.current.textPrimary)
+        val images by produceState(emptyList<String>(), file) {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { embeddedImages(file) }
+        }
+        var gallery by remember { mutableStateOf(false) }
+        Column(modifier) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                val alpha by androidx.compose.animation.core.animateFloatAsState(
+                    if (host.ready) 1f else 0f, com.mio.motion.deskTween(210), label = "文档就绪")
+                AndroidView(modifier = Modifier.fillMaxSize().graphicsLayer {
+                    this.alpha = alpha
+                    translationY = (1f - alpha) * 12.dp.toPx()
+                }, factory = { context ->
+                    FrameLayout(context).apply {
+                        runCatching { host.attach(this, file) }.onFailure { host.failed = true }
+                    }
+                })
+                if (host.info?.playing == true) {
+                    Box(Modifier.fillMaxSize().clickable(interactionSource = null, indication = null) {
+                        host.action("app.map.slideShowPresenter._slideShowNavigator.dispatchEffect()")
+                    })
+                } else if (host.ready) ReaderInput(host, Modifier.fillMaxSize())
+                if (gallery) OfficeImages(file, images) { gallery = false }
+                if (!host.ready && (host.failed || timedOut)) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(if (host.failed) "无法打开文档" else "文档仍未就绪",
+                            color = com.mio.theme.LocalDeskPalette.current.textSecondary)
                         TextButton(onClick = host::fallback) { Text("快速预览") }
                     }
+                } else if (loading && !host.ready) {
+                    val pulse = remember { androidx.compose.animation.core.Animatable(.35f) }
+                    LaunchedEffect(Unit) {
+                        if (com.mio.motion.DeskMotionDurationScale.reduceMotion) pulse.snapTo(1f)
+                        else while (true) {
+                            pulse.animateTo(1f, com.mio.motion.deskTween(520))
+                            pulse.animateTo(.35f, com.mio.motion.deskTween(520))
+                        }
+                    }
+                    Box(Modifier.size(9.dp).graphicsLayer { this.alpha = pulse.value }
+                        .background(com.mio.theme.LocalDeskPalette.current.accent, androidx.compose.foundation.shape.CircleShape))
                 }
             }
+            if (!gallery) host.info?.let { ReaderBar(host, it, images) { gallery = true } }
         }
     }
 }

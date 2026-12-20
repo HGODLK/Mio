@@ -35,6 +35,8 @@ data class ToolCallState(
     /** 真实事件时间，用于运行中计时；旧记录为 0。 */
     val startedAtMs: Long = 0L,
     val endedAtMs: Long = 0L,
+    val generating: Boolean = false,
+    val generationMs: Long = 0L,
     val imageIds: List<String> = emptyList(),
 )
 

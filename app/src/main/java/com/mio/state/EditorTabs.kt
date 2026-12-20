@@ -15,6 +15,11 @@ internal class EditorTabs {
         current = path
     }
 
+    fun move(path: String, index: Int) {
+        if (index !in paths.indices || !paths.remove(path)) return
+        paths.add(index, path)
+    }
+
     fun draft(path: String): Draft? = drafts[path]
 
     fun edit(path: String, text: String, original: String, hash: String) {

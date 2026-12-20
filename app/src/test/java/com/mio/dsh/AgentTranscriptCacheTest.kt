@@ -15,6 +15,22 @@ import org.junit.Test
 
 /** 证明增量折叠按回合/阶段复用实例，且结果与从零重放完全一致。 */
 class AgentTranscriptCacheTest {
+    @Test fun streamingCommandHasPreviewAndSeparateTimers() {
+        val transcript = AgentTranscript()
+        fun partial(at: Long) = event("assistant.delta", at).put("attemptId", "a1").put("delta",
+            JSONObject().put("kind", "tool-args").put("callId", "c1").put("name", "Bash")
+                .put("partialJson", """{"command":"cat > /tmp/build_ppt.py"""))
+        transcript.reset(listOf(turnStart(1), attempt(1, "a1"), partial(1200L), partial(1800L)))
+        fun current() = transcript.messages().flatMap { it.toolCalls }.single()
+        assertTrue(current().generating)
+        assertEquals("cat > /tmp/build_ppt.py", current().summary)
+        transcript.apply(listOf(call(1, "c1", "Bash", JSONObject().put("command", "cat > /tmp/build_ppt.py"), 2000L)))
+        assertFalse(current().generating)
+        assertEquals(800L, current().generationMs)
+        assertEquals(2000L, current().startedAtMs)
+    }
+
+
     private fun event(type: String, time: Long = 1000L) = JSONObject().put("type", type).put("time", time)
     private fun turnStart(turn: Int, time: Long = 1000L) = event("turn.start", time).put("turn", turn)
     private fun turnEnd(turn: Int, kind: String = "completed", time: Long = 5000L) =

@@ -135,6 +135,12 @@ class WorkspaceController(
         repository.listFiles(project).filterNot { it.isDirectory }.map { it.relativePath }
     }
 
+    fun moveTab(path: String, index: Int) {
+        tabs.move(path, index)
+        _state.update { it.copy(openPaths = tabs.openPaths) }
+        persistEditorMemory(_state.value.projectId, tabs.openPaths, tabs.current)
+    }
+
     fun openFile(path: String) = loadEditor(path, null)
 
     internal fun previewRevert(path: String, expected: String, replacement: String) =

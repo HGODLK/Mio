@@ -36,6 +36,9 @@ data class ToolchainStatus(
 /** 工具链清单只放 Ubuntu 官方包；安装、卸载与空间统计都发生在 guest 里。 */
 object ToolchainCatalog {
     val all: List<ToolchainSpec> = listOf(
+        ToolchainSpec("office", "Office 生成与验证", "ICU、字体及 Chromium Headless（需要联网下载）",
+            listOf("libicu-dev", "fontconfig", "python3-venv", "ca-certificates"),
+            "/opt/mio-office/bin/chromium", listOf("libicu-dev", "fontconfig", "python3-venv")),
         ToolchainSpec("java", "Java", "OpenJDK 21 headless", listOf("openjdk-21-jdk-headless"), "javac", listOf("openjdk-21-*")),
         ToolchainSpec("go", "Go", "golang-go 与标准库", listOf("golang-go"), "go", listOf("golang-*")),
         ToolchainSpec("rust", "Rust", "rustc 与 cargo", listOf("rustc", "cargo"), "cargo", listOf("rustc*", "cargo*", "libstd-rust*", "libllvm*")),
@@ -65,10 +68,10 @@ object ToolchainCatalog {
         }
     }
 
-    fun installScript(spec: ToolchainSpec): String =
+    fun installScript(spec: ToolchainSpec): String = if (spec.id == "office") OfficeCheck.install else
         "export DEBIAN_FRONTEND=noninteractive\napt-get update -qq && apt-get install -y --no-install-recommends ${spec.packages.joinToString(" ")}\n"
 
-    fun removeScript(spec: ToolchainSpec): String =
+    fun removeScript(spec: ToolchainSpec): String = if (spec.id == "office") OfficeCheck.remove else
         "export DEBIAN_FRONTEND=noninteractive\napt-get purge -y ${spec.packages.joinToString(" ")} && apt-get autoremove -y\n"
 }
 
@@ -131,6 +134,13 @@ class ToolchainController(
             val script = if (install) ToolchainCatalog.installScript(spec) else ToolchainCatalog.removeScript(spec)
             var lines = 0
             val (output, code) = withContext(Dispatchers.IO) {
+                if (install && spec.id == "office") {
+                    try {
+                        OfficeCheck.fonts(context, rootfs)
+                    } catch (_: java.io.IOException) {
+                        return@withContext "无法准备 Office 字体，请检查可用空间" to -1
+                    }
+                }
                 runGuest(script, timeoutMs = 30 * 60_000L) { line ->
                     lines += 1
                     val progress = if (install) (lines / 80f).coerceIn(0f, 0.95f) else null

@@ -209,6 +209,7 @@ internal object ConversationCodec {
         .put("resultTruncated", tool.resultTruncated)
         .put("imageIds", JSONArray(tool.imageIds))
         .put("targetPath", tool.targetPath)
+        .put("generationMs", tool.generationMs)
         .put("durationMs", tool.durationMs)
         .put("startedAtMs", tool.startedAtMs)
         .put("endedAtMs", tool.endedAtMs)
@@ -221,6 +222,7 @@ internal object ConversationCodec {
         status = runCatching { ToolCallStatus.valueOf(json.optString("status")) }.getOrDefault(ToolCallStatus.FAILED),
         summary = json.optString("summary"),
         result = json.optString("result"),
+        generationMs = json.optLong("generationMs"),
         resultTruncated = json.optBoolean("resultTruncated", false),
         imageIds = json.optJSONArray("imageIds")?.let { ids ->
             List(ids.length()) { ids.optString(it) }.filter(String::isNotBlank)

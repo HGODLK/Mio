@@ -509,7 +509,7 @@ fun ChatMessageList(
     )
     // 动画规格只在进入列表时创建一次：重组时复用同一实例，不扰动正在进行的入场 / 让位动画。
     val itemFadeIn = remember { tween<Float>(ChatEntranceMillis, easing = ChatMotionEase) }
-    val itemPlacement = remember { tween<IntOffset>(ChatRevealEnterMillis, easing = ChatMotionEase) }
+
 
     com.mio.ui.components.WindowScene(Modifier.fillMaxSize(), body = {
         if (firstPage.value) androidx.compose.runtime.key(threadId) {
@@ -530,8 +530,8 @@ fun ChatMessageList(
                         .animateItem(
                             // 所有消息单元自行从底部入场，只有历史分页栏单独淡入。
                             fadeInSpec = if (item.messageId == null) itemFadeIn else null,
-                            // 插入/删除（加载更早、尾栏出现）时其余 item 平滑让位。
-                            placementSpec = itemPlacement,
+                            // 展开组件已经逐帧改变高度，额外的位置补间会让下方行追不上并重叠。
+                            placementSpec = null,
                             // 不使用退出淡出：Compose 1.11.4 的消失项坐标固定在旧视口位置、不跟随列表内部回填或滚动，
                             // 折叠收起时旧工具行幽灵会叠到阶段头上。直接移除即从根上消除叠影，入场和让位动画仍保留。
                             fadeOutSpec = null,

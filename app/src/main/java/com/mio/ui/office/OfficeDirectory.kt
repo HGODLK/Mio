@@ -52,6 +52,7 @@ internal fun OfficeDirectory(controller: com.mio.state.OfficeController, project
         Text("选择文件夹", color = palette.textSecondary, fontSize = DeskType.detail,
             modifier = BoundsReporter { anchor = it }.fillMaxWidth().clickable { choosing = true }.padding(8.dp))
         OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text("搜索目录或文件", fontSize = DeskType.caption) }, modifier = Modifier.fillMaxWidth())
+        Spacer(Modifier.height(8.dp))
         key(folder, query) {
             val list = androidx.compose.foundation.lazy.rememberLazyListState()
             val index = remember(visible, selected) { visible.indexOfFirst { it.relativePath == selected } }

@@ -67,6 +67,41 @@ for file in (out / "java").rglob("*.java"):
         ("import com.android.tools.r8.keepanno.", "@UsedByNative"))) + "\n", encoding="utf8")
 (out / "res/values/deskone.xml").write_text('<resources><string name="app_name">DeskOne</string></resources>')
 
+# 嵌入预览不弹出独立窗口。仅调整构建时解出的 Android 界面，不改动内核。
+android_lib = out / "java/org/libreoffice/androidlib"
+for name, before, after in [
+    ("ProgressDialog.java", "mProgressDialog.show();", "/* 由宿主显示进度 */"),
+    ("LOActivity.java", "showReadOnlyToast();", "{ /* 宿主始终只读 */ }"),
+]:
+    source = android_lib / name
+    text = source.read_text(encoding="utf8")
+    if before not in text:
+        raise RuntimeError("请重新核对嵌入预览接口 " + name)
+    source.write_text(text.replace(before, after), encoding="utf8")
+
+# 在第一次布局前收起工具栏和导航，保留文档画布和放映容器。
+html = out / "assets/dist/cool.html"
+style = """<style>
+#main-menu,#toolbar-wrapper,#toolbar-row,#toolbar-up,#formulabar-row,#toolbar-down,
+#toolbar-search,#mobile-edit-button,#mobile-progress-bar,#navigation-sidebar,
+#navigator-floating-icon,#spreadsheet-toolbar,#sidebar-dock-wrapper,#aichat-dock-wrapper,
+#notespanel-dock-wrapper,#navigator-dock-wrapper,#mobile-wizard,#closebuttonwrapper,
+#document-titlebar,#main-menu-btn,#toolbar-mobile-back,#toolbar-hamburger,
+#toolbar-logo,#viewMode,#presentation-toolbar,#slide-sorter,.leaflet-control-container,
+.notebookbar,#notebookbar,#status-bar,#toolbar-bottom,#toolbar-mobile,#menu-bar,
+#toolbar-wrapper + .separator,.jsdialog-overlay,.ui-snackbar,.leaflet-cursor {
+display:none!important
+}
+#main-document-content,#document-and-notes,#document-container,#map,#presenter-container {
+position:absolute!important; inset:0!important; width:100%!important; height:100%!important;
+margin:0!important; padding:0!important; border:0!important
+}
+body {overflow:hidden!important;user-select:none!important;-webkit-user-select:none!important}
+</style>"""
+page = html.read_text(encoding="utf8")
+assert "</head>" in page
+html.write_text(page.replace("</head>", style + "</head>"), encoding="utf8")
+
 # 技能包独立压缩，运行时仅按任务解开所需目录。
 def artifact(name, url, checksum):
     target = cache / name

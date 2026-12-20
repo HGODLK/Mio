@@ -45,7 +45,7 @@ private class RetainedFrame {
  * 上层旧画面逐渐透出新内容，避免两个半透明页面同时露出底色。
  */
 @Composable
-internal fun Modifier.retainedSwitch(target: Any?, ready: Boolean = true, direction: Int = 0, opaque: Boolean = true): Modifier {
+internal fun Modifier.retainedSwitch(target: Any?, ready: Boolean = true, direction: Int = 0, opaque: Boolean = true, waitMillis: Long = 360L): Modifier {
     val base = LocalDeskPalette.current.base
     val first = rememberGraphicsLayer()
     val second = rememberGraphicsLayer()
@@ -60,7 +60,7 @@ internal fun Modifier.retainedSwitch(target: Any?, ready: Boolean = true, direct
             return@LaunchedEffect
         }
         // 加载慢时交给新页自身的进度或重试界面，避免陈旧画面长期遮住操作。
-        withTimeoutOrNull(360L) {
+        withTimeoutOrNull(waitMillis) {
             while (!latestReady) withFrameNanos { }
         }
         withFrameNanos { }
@@ -78,8 +78,8 @@ internal fun Modifier.retainedSwitch(target: Any?, ready: Boolean = true, direct
         frame.recorded = true
         val p = progress.value
         if (!opaque) current.alpha = p
-        val rise = if (direction == 2) 12.dp.toPx() else 0f
-        val travel = (if (direction == 2) 0 else direction.coerceIn(-1, 1)) * minOf(22.dp.toPx(), size.width * 0.06f)
+        val rise = when (direction) { 2 -> 12.dp.toPx(); -2 -> -12.dp.toPx(); else -> 0f }
+        val travel = (if (direction == 2 || direction == -2) 0 else direction.coerceIn(-1, 1)) * minOf(22.dp.toPx(), size.width * 0.06f)
         translate(left = travel * (1f - p), top = rise * (1f - p)) { drawLayer(current) }
         if (p == 1f && frame.retained) {
             old.record { }

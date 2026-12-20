@@ -44,6 +44,8 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -143,13 +145,31 @@ internal fun SidebarHomePage(
         renamingThreadId = null
     }
 
+    val source = live.firstOrNull { it.id == dragThreadId }
+    val origin = dragThreadId?.let { bounds[it] }
+    val destination = if (source == null || origin == null) null else live
+        .filter { canReorder(source, it, pinnedIds) }
+        .filter {
+            val y = bounds[it.id]?.center?.y ?: return@filter false
+            if (dragPoint.y > origin.center.y) y > origin.center.y && y <= dragPoint.y
+            else y < origin.center.y && y >= dragPoint.y
+        }.minByOrNull { kotlin.math.abs(bounds.getValue(it.id).center.y - dragPoint.y) }
+
+    fun displacement(thread: ChatThread): Float {
+        if (origin == null || source == null || destination == null || !canReorder(source, thread, pinnedIds)) return 0f
+        val y = bounds[thread.id]?.center?.y ?: return 0f
+        val end = bounds[destination.id]?.center?.y ?: return 0f
+        return when {
+            y > origin.center.y && y <= end -> -origin.height
+            y < origin.center.y && y >= end -> origin.height
+            else -> 0f
+        }
+    }
+
     fun finishThreadDrag(threadId: String?) {
-        val id = threadId ?: return
-        val point = dragPoint
+        if (source != null && source.id == threadId && destination != null)
+            order.move(source, destination, live, pinnedIds)
         dragThreadId = null
-        val source = live.firstOrNull { it.id == id } ?: return
-        val target = live.firstOrNull { it.projectId == source.projectId && it.id != id && bounds[it.id]?.contains(point) == true } ?: return
-        order.move(source, target, live, pinnedIds)
     }
 
     Column(modifier.fillMaxSize()) {
@@ -192,7 +212,7 @@ internal fun SidebarHomePage(
                 pinned.forEach { thread ->
                     key(thread.id) {
                         HomeThreadEntry(
-                            bounds = bounds,
+                            bounds = bounds, offset = displacement(thread), sorting = source != null,
                             graph = graph,
                             thread = thread,
                             selected = thread.id == selectedThreadId,
@@ -347,7 +367,7 @@ internal fun SidebarHomePage(
                             projectThreads.take(visibleCount).forEach { thread ->
                                 key(thread.id) {
                                     HomeThreadEntry(
-                            bounds = bounds,
+                            bounds = bounds, offset = displacement(thread), sorting = source != null,
                                         graph = graph,
                                         thread = thread,
                                         selected = thread.id == selectedThreadId,
@@ -417,7 +437,7 @@ internal fun SidebarHomePage(
 
 @Composable
 private fun HomeThreadEntry(
-    bounds: MutableMap<String, Rect>,
+    bounds: MutableMap<String, Rect>, offset: Float, sorting: Boolean,
     graph: AppGraph,
     thread: ChatThread,
     selected: Boolean,
@@ -439,7 +459,11 @@ private fun HomeThreadEntry(
     onTogglePin: () -> Unit,
 ) {
     androidx.compose.runtime.DisposableEffect(thread.id) { onDispose { bounds.remove(thread.id) } }
-    Box(Modifier.fillMaxWidth().onGloballyPositioned { bounds[thread.id] = it.boundsInWindow() }) {
+    val shift = androidx.compose.animation.core.animateFloatAsState(offset,
+        if (sorting) com.mio.motion.deskTween(165) else androidx.compose.animation.core.snap(), label = "会话避让")
+    Box(Modifier.fillMaxWidth().zIndex(if (dragging) 2f else 0f)
+        .onGloballyPositioned { bounds[thread.id] = it.boundsInWindow() }
+        .graphicsLayer { translationY = if (sorting) shift.value else 0f }) {
         SidebarThreadSlot(
             graph = graph,
             thread = thread,
