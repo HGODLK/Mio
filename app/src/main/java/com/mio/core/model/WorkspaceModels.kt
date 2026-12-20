@@ -56,7 +56,7 @@ data class WorkspaceUiState(
 sealed interface OfficeDocument {
     data class Markdown(val source: String) : OfficeDocument
     data class Text(val source: String) : OfficeDocument
-    data class Csv(val rows: List<List<String>>) : OfficeDocument
+    data class Csv(val rows: List<List<String>>, val more: Boolean = false) : OfficeDocument
     data class Spreadsheet(val sheets: List<SheetPreview>) : OfficeDocument
     data class Docx(val blocks: List<DocxBlock>) : OfficeDocument
     data class Pptx(val presentation: PptxPresentation) : OfficeDocument

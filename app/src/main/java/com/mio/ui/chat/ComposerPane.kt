@@ -168,7 +168,8 @@ fun ComposerPane(
     val switching = switchState.switching && switchState.threadId == thread.id
     val preparing = thread.id in preparingThreads
     val rewinding = editingThis?.busy == true
-    val busyOptions = switching || preparing || rewinding
+    val hostStatus by graph.engine.status.collectAsState()
+    val busyOptions = !hostStatus.ready || switching || preparing || rewinding
     val supportsImages = child == null && VisualPolicy.supportsImages(activeRecord, caps?.model, info?.authOk == true && info.activeChannel == null, caps?.images != null)
     val maxImages = (caps?.images?.maxImagesPerMessage ?: 0).takeIf { it > 0 } ?: 4
     val targetBytes = minOf(5L * 1024 * 1024, (caps?.images?.maxImageBytes ?: 0L).takeIf { it > 0 } ?: (2L * 1024 * 1024))

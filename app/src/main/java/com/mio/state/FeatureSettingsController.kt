@@ -88,6 +88,10 @@ class FeatureSettingsController(
     val runtimeRestartPending: StateFlow<Boolean> = _runtimeRestartPending.asStateFlow()
 
     /** 仅当实际挂载目录变化时重启，运行中的任务结束后再切换。 */
+    private val _switchingDirectory = MutableStateFlow(false)
+    val switchingDirectory = _switchingDirectory.asStateFlow()
+    private var mountPending = false
+
     internal fun observeWorkspaceMount(threads: ThreadRepository) {
         scope.launch {
             kotlinx.coroutines.flow.combine(threads.selectedProjectId, threads.projects, fileAccessMode,
@@ -99,7 +103,13 @@ class FeatureSettingsController(
                 desired != active && (active.path != null || desired.path == null ||
                     kotlinx.coroutines.withContext(Dispatchers.IO) { com.mio.data.workspace.readableWorkspace(desired.path) })
             }.distinctUntilChanged().collect { changed ->
-                if (changed && !_runtimeRestartPending.value) requestRuntimeRestart(150L)
+                if (changed && !_runtimeRestartPending.value) {
+                    requestRuntimeRestart(150L, mount = true)
+                } else if (!changed && mountPending) {
+                    restartDebounce?.cancel()
+                    mountPending = false
+                    _runtimeRestartPending.value = false
+                }
             }
         }
     }
@@ -111,6 +121,7 @@ class FeatureSettingsController(
     init {
         scope.launch {
             engineHost.status.map { it.phase }.distinctUntilChanged().collect { phase ->
+                if (phase == "running" || phase == "error") _switchingDirectory.value = false
                 if (phase == "running") {
                     // 主机刚启动或在等待配置切换后重启完成：重新核对授权并补同步白名单副本。
                     refreshFullAccess()
@@ -398,7 +409,8 @@ class FeatureSettingsController(
      * 修改了只在 Agent 主机启动时读取的配置（全盘挂载、原生系统提示词）：
      * 空闲时立即重启一次；有回复在跑时记下来，等回合结束由 [applyPendingRestart] 自动应用。
      */
-    private fun requestRuntimeRestart(debounceMillis: Long = 0L) {
+    private fun requestRuntimeRestart(debounceMillis: Long = 0L, mount: Boolean = false) {
+        mountPending = mount
         _runtimeRestartPending.value = true
         restartDebounce?.cancel()
         if (debounceMillis > 0L) {
@@ -416,6 +428,8 @@ class FeatureSettingsController(
         if (!_runtimeRestartPending.value || runtimeBusy()) return
         if (engineHost.status.value.phase != "running") return
         _runtimeRestartPending.value = false
+        _switchingDirectory.value = mountPending
+        mountPending = false
         engineHost.restart()
     }
 

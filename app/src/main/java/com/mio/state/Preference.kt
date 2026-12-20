@@ -16,7 +16,7 @@ internal enum class Preference(val title: String, val values: List<String> = emp
     Combine("合并连续工具调用"), Captures("在工具详情中显示截图"),
     Wrap("代码块自动换行", initial = 0), Follow("自动跟随回复"),
     Send("回复时发送", listOf("排队", "立即引导"), 0),
-    Hidden("显示隐藏文件"), Compact("合并单一路径目录"),
+    Hidden("显示隐藏文件", initial = 0), Compact("合并单一路径目录"),
     IgnoreBuild("隐藏常见构建目录", initial = 0),
     Speed("动画速度", listOf("慢", "标准", "快")),
     TextSize("正文字号", listOf("14", "15", "16", "17", "18", "20"), 3),

@@ -220,10 +220,7 @@ private fun DocumentPreview(graph: AppGraph, document: OfficeDocument, path: Str
             }
         }
         is OfficeDocument.Text -> PlainDocument(document.source, modifier)
-        is OfficeDocument.Csv -> SpreadsheetPreview(
-            rows = document.rows, columnWidths = emptyList(), mergedCells = emptyList(),
-            modifier = modifier, headerRow = true,
-        )
+        is OfficeDocument.Csv -> CsvPreview(graph.office, path, document, modifier)
         is OfficeDocument.Spreadsheet -> SpreadsheetDocument(document.sheets, modifier)
         is OfficeDocument.Docx -> DocxDocumentPreview(document.blocks, modifier)
         is OfficeDocument.Pptx -> PptxPreview(document.presentation, modifier)

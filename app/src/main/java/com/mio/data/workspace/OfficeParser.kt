@@ -79,7 +79,11 @@ object OfficeFileTypes {
     }
 
     /** 是否应出现在 Office 工作台的文档/媒体列表中，并允许被选中预览。 */
-    fun isListed(path: String): Boolean = extensionOf(path) in LISTED_EXTENSIONS
+    fun isLockFile(path: String): Boolean = path.substringAfterLast('/').let {
+        it.startsWith("~$") || it.startsWith(".~lock.") && it.endsWith('#')
+    }
+
+    fun isListed(path: String): Boolean = !isLockFile(path) && extensionOf(path) in LISTED_EXTENSIONS
 
     /** 文档列表筛选纯逻辑：只保留非目录且属于工作台可列出类型的文件，保持原顺序。 */
     fun filterListed(files: List<WorkspaceFile>): List<WorkspaceFile> =
@@ -175,7 +179,7 @@ object OfficeParser {
                     if (file.length() > MAX_TEXT_BYTES) OfficeDocument.Unsupported(file.name, "文本文件超过 4MB，无法端内预览")
                     else OfficeDocument.Text(file.readText())
                 }
-                OfficeFileKind.CSV -> OfficeDocument.Csv(parseCsv(file.readText(), if (ext == "tsv") '\t' else ','))
+                OfficeFileKind.CSV -> CsvReader.page(file, 0)
                 OfficeFileKind.SPREADSHEET -> OfficeDocument.Spreadsheet(parseXlsx(file))
                 OfficeFileKind.DOCX -> OfficeDocument.Docx(parseDocx(file))
                 OfficeFileKind.PPTX -> OfficeDocument.Pptx(PptxParser.parse(file))
@@ -213,34 +217,8 @@ object OfficeParser {
         else -> "该文件类型暂不支持端内预览（.$ext）"
     }
 
-    fun parseCsv(text: String, delimiter: Char = ','): List<List<String>> {
-        val rows = mutableListOf<List<String>>()
-        var row = mutableListOf<String>()
-        val cell = StringBuilder()
-        var quoted = false
-        var i = 0
-        while (i < text.length) {
-            val ch = text[i]
-            if (quoted) {
-                if (ch == '"') {
-                    if (i + 1 < text.length && text[i + 1] == '"') {
-                        cell.append('"'); i++
-                    } else quoted = false
-                } else cell.append(ch)
-            } else when (ch) {
-                '"' -> quoted = true
-                delimiter -> { row += cell.toString(); cell.clear() }
-                '\n' -> { row += cell.toString().trimEnd('\r'); cell.clear(); rows += row; row = mutableListOf() }
-                else -> cell.append(ch)
-            }
-            i++
-        }
-        if (cell.isNotEmpty() || row.isNotEmpty()) {
-            row += cell.toString().trimEnd('\r')
-            rows += row
-        }
-        return rows.filter { it.any { cellValue -> cellValue.isNotBlank() } }
-    }
+    fun parseCsv(text: String, delimiter: Char = ','): List<List<String>> =
+        CsvReader.rows(text.reader(), delimiter).toList()
 
     private data class ParsedSheet(val rows: List<List<String>>, val widths: List<Float>, val merges: List<String>)
 

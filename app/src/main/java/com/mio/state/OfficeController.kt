@@ -64,12 +64,13 @@ class OfficeController(
         documentGeneration++
         listJob?.cancel()
         documentJob?.cancel()
-        val savedPath = if (project.browserOnly) null else if (documents) documentPaths[project.id] else workbench.stateOf(project.id).officePath?.takeIf(OfficeFileTypes::isOffice)
+        val savedPath = if (project.browserOnly) null else if (documents) documentPaths[project.id] else workbench.stateOf(project.id).officePath?.takeIf { OfficeFileTypes.isListed(it) && OfficeFileTypes.isOffice(it) }
         _state.value = OfficeUiState(projectId = project.id, loading = true)
         launchList(project, projectId = project.id, preferred = savedPath, generation = ++listGeneration, silentMissing = true)
     }
 
     fun refresh(selectPath: String? = null) {
+        if (selectPath != null && OfficeFileTypes.isLockFile(selectPath)) return
         val project = currentProject ?: return
         val requested = selectPath ?: _state.value.selectedPath
         if (selectPath != null) selectFile(selectPath)
@@ -135,6 +136,7 @@ class OfficeController(
 
     /** 从聊天文件卡片打开：立即选中并解析，同时刷新文档列表。 */
     fun openPath(path: String, source: Project? = null) {
+        if (OfficeFileTypes.isLockFile(path)) return
         if (source != null && source != currentProject) setProject(source)
         val project = currentProject ?: return
         selectFile(path)
@@ -232,4 +234,5 @@ class OfficeController(
     private fun mimeTypeFor(path: String): String = OfficeFileTypes.mimeTypeOf(path)
 }
 
-internal fun supportsCollabora(path: String) = OfficeFileTypes.isOffice(path)
+internal fun supportsCollabora(path: String) = OfficeFileTypes.isListed(path) && OfficeFileTypes.isOffice(path) &&
+    OfficeFileTypes.kindOf(path) != com.mio.data.workspace.OfficeFileKind.CSV

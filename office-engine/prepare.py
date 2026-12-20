@@ -80,8 +80,17 @@ for name, before, after in [
     source.write_text(text.replace(before, after), encoding="utf8")
 
 # 在第一次布局前收起工具栏和导航，保留文档画布和放映容器。
-html = out / "assets/dist/cool.html"
-style = """<style>
+# 页面安全策略只允许外部样式，追加到引擎已经引用的样式文件。
+css = out / "assets/dist/bundle.css"
+style = """
+:root { --mio-canvas-only: 1 }
+html body * { visibility:hidden!important; pointer-events:none!important }
+html body #document-canvas,html body #presenter-container,html body #presenter-container canvas,
+html body #presenter-container video { visibility:visible!important }
+html body #map { overflow:hidden!important }
+html body #document-canvas { pointer-events:none!important }
+html body #presenter-container { z-index:2147483646!important;background:black!important }
+
 #main-menu,#toolbar-wrapper,#toolbar-row,#toolbar-up,#formulabar-row,#toolbar-down,
 #toolbar-search,#mobile-edit-button,#mobile-progress-bar,#navigation-sidebar,
 #navigator-floating-icon,#spreadsheet-toolbar,#sidebar-dock-wrapper,#aichat-dock-wrapper,
@@ -97,10 +106,9 @@ position:absolute!important; inset:0!important; width:100%!important; height:100
 margin:0!important; padding:0!important; border:0!important
 }
 body {overflow:hidden!important;user-select:none!important;-webkit-user-select:none!important}
-</style>"""
-page = html.read_text(encoding="utf8")
-assert "</head>" in page
-html.write_text(page.replace("</head>", style + "</head>"), encoding="utf8")
+"""
+with css.open("a", encoding="utf8") as sheet:
+    sheet.write(style)
 
 # 技能包独立压缩，运行时仅按任务解开所需目录。
 def artifact(name, url, checksum):

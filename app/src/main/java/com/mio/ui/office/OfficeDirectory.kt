@@ -8,6 +8,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import com.mio.core.model.WorkspaceFile
 import com.mio.theme.*
@@ -44,23 +47,30 @@ internal fun OfficeDirectory(controller: com.mio.state.OfficeController, project
         files.filter { (folder.isEmpty() || it.relativePath.startsWith("$folder/")) && it.relativePath.contains(query.trim(), true) }
     }
     val palette = LocalDeskPalette.current
+    val list = key(project, folder, query) { androidx.compose.foundation.lazy.rememberLazyListState() }
     var compact by remember { mutableStateOf(false) }
-    Column(Modifier.width(if (compact) 44.dp else 188.dp).fillMaxHeight().background(palette.low).padding(6.dp)) {
-        Text(if (compact) "›" else "‹  ${folder.ifEmpty { "工作区" }}  ·  ${visible.size}", color = palette.accent,
-            maxLines = 2, modifier = Modifier.fillMaxWidth().clickable { compact = !compact }.padding(8.dp))
-        if (compact) return@Column
-        Text("选择文件夹", color = palette.textSecondary, fontSize = DeskType.detail,
-            modifier = BoundsReporter { anchor = it }.fillMaxWidth().clickable { choosing = true }.padding(8.dp))
-        OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text("搜索目录或文件", fontSize = DeskType.caption) }, modifier = Modifier.fillMaxWidth())
-        Spacer(Modifier.height(8.dp))
-        key(folder, query) {
-            val list = androidx.compose.foundation.lazy.rememberLazyListState()
-            val index = remember(visible, selected) { visible.indexOfFirst { it.relativePath == selected } }
-            LazyColumn(Modifier.fillMaxSize().officeSelection(list, index), state = list) {
-                if (visible.isEmpty()) item { Text("没有匹配文件", color = palette.textMuted, modifier = Modifier.padding(8.dp)) }
-                items(visible, key = { it.relativePath }) { file ->
-                    OfficeFileRow(file, file.relativePath == selected) {
-                        if (file.relativePath != selected) open(file.relativePath)
+    val progress by androidx.compose.animation.core.animateFloatAsState(
+        if (compact) 0f else 1f, com.mio.motion.deskTween(240), label = "目录折叠")
+    Box(Modifier.width(44.dp + 144.dp * progress).fillMaxHeight().background(palette.low).clipToBounds()) {
+        if (progress < 1f) Text("›", color = palette.accent,
+            modifier = Modifier.graphicsLayer { alpha = 1f - progress }.clickable { compact = false }.padding(14.dp))
+        if (progress == 0f) return@Box
+        Column(Modifier.fillMaxSize().wrapContentWidth(Alignment.Start, unbounded = true).width(188.dp)
+            .graphicsLayer { alpha = progress; translationX = -18.dp.toPx() * (1f - progress) }.padding(6.dp)) {
+            Text("‹  ${folder.ifEmpty { "工作区" }}  ·  ${visible.size}", color = palette.accent,
+                maxLines = 2, modifier = Modifier.fillMaxWidth().clickable { compact = !compact }.padding(8.dp))
+            Text("选择文件夹", color = palette.textSecondary, fontSize = DeskType.detail,
+                modifier = BoundsReporter { anchor = it }.fillMaxWidth().clickable { choosing = true }.padding(8.dp))
+            OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text("搜索目录或文件", fontSize = DeskType.caption) }, modifier = Modifier.fillMaxWidth())
+            Spacer(Modifier.height(8.dp))
+            key(folder, query) {
+                val index = remember(visible, selected) { visible.indexOfFirst { it.relativePath == selected } }
+                LazyColumn(Modifier.fillMaxSize().officeSelection(list, index), state = list) {
+                    if (visible.isEmpty()) item { Text("没有匹配文件", color = palette.textMuted, modifier = Modifier.padding(8.dp)) }
+                    items(visible, key = { it.relativePath }) { file ->
+                        OfficeFileRow(file, file.relativePath == selected) {
+                            if (file.relativePath != selected) open(file.relativePath)
+                        }
                     }
                 }
             }

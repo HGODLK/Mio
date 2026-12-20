@@ -297,17 +297,7 @@ fun ChatPane(
                     DeskDivider(color = palette.subtle.copy(alpha = 0.6f))
                 }
             }
-            com.mio.ui.components.SpringReveal(!engine.ready) {
-                val reason = engine.error ?: engine.failureReason ?: "Agent 主机尚未就绪"
-                Column(Modifier.fillMaxWidth().background(palette.diffDelBg).padding(horizontal = 18.dp, vertical = 10.dp)) {
-                    Text("运行时没起来", color = palette.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = com.mio.theme.DeskType.body)
-                    Text(reason, color = palette.textSecondary, fontSize = com.mio.theme.DeskType.caption, lineHeight = 18.sp, maxLines = 12, overflow = TextOverflow.Ellipsis)
-                    Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                        CompactAction("重试") { graph.settings.startRuntime() }
-                        CompactAction("查看日志") { graph.shell.openRuntimeLogs() }
-                    }
-                }
-            }
+            HostNotice(graph, engine)
         }
 
         // 主子对话共用同一输入框，切换时保持焦点与键盘。
@@ -385,7 +375,7 @@ internal fun openWorkspaceFile(graph: AppGraph, path: String, fromBrowser: Boole
 }
 
 @Composable
-private fun CompactAction(label: String, onClick: () -> Unit) {
+internal fun CompactAction(label: String, onClick: () -> Unit) {
     val palette = LocalDeskPalette.current
     Text(
         label, color = palette.accent, fontSize = com.mio.theme.DeskType.detail, fontWeight = FontWeight.Medium,

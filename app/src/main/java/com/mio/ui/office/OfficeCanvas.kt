@@ -28,7 +28,16 @@ internal const val CanvasProbe = """
   if (typeof app === 'undefined' || !app.map || !app.map._docLoaded) return null;
   const m = app.map, canvas = document.getElementById('document-canvas');
   if (!canvas || !canvas.clientWidth || !canvas.clientHeight ||
-      getComputedStyle(canvas).visibility === 'hidden') return null;
+      canvas.style.visibility === 'hidden') return null;
+  const visible = e => e && e.getClientRects().length && getComputedStyle(e).visibility === 'visible';
+  const root = document.getElementById('document-container');
+  const rect = root?.getBoundingClientRect();
+  if (getComputedStyle(document.documentElement).getPropertyValue('--mio-canvas-only').trim() !== '1'
+      || !visible(canvas) || !rect || rect.width < innerWidth - 3 || rect.height < innerHeight - 3
+      || Math.abs(rect.top) > 3 || Math.abs(rect.left) > 3 ||
+      ['navigation-sidebar','toolbar-wrapper','mobile-edit-button','main-menu','toolbar-down',
+       'spreadsheet-toolbar','slide-sorter','navigator-floating-icon','viewMode']
+       .some(id => visible(document.getElementById(id)))) return false;
   if (!window.mioReader) {
     window.mioReader = true;
     const request = Element.prototype.requestFullscreen;
@@ -49,7 +58,7 @@ internal const val CanvasProbe = """
       return Promise.resolve();
     };
     window.dispatchEvent(new Event('resize'));
-    m.invalidateSize?.();
+    if (typeof m.invalidateSize === "function") m.invalidateSize();
     if (m.stateChangeHandler?.getItemValue?.('.uno:SpellOnline') === 'true')
       m.sendUnoCommand('.uno:SpellOnline');
   }

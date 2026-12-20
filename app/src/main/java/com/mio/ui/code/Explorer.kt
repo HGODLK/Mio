@@ -59,7 +59,7 @@ internal fun Explorer(graph: AppGraph, state: WorkspaceUiState, onOperation: (Fi
         if (hidden && !ignoreBuild) dirs else dirs.mapValues { (_, items) ->
             items.filter { file ->
                 val name = file.relativePath.substringAfterLast('/')
-                (hidden || !name.startsWith(".")) &&
+                (hidden || (!name.startsWith(".") && !com.mio.data.workspace.OfficeFileTypes.isLockFile(name))) &&
                     (!ignoreBuild || !file.isDirectory || name !in setOf("build", "node_modules", "target", ".gradle"))
             }
         }

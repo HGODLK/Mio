@@ -24,6 +24,7 @@ internal fun FileChooser(graph: AppGraph, dismiss: () -> Unit, insert: ((String)
     val paths by produceState<List<String>?>(null, project.id, editorState.treeVersion, whitelistPaths) {
         value = null
         value = (whitelistPaths.keys + editor.pathsForPicker(project)).distinct()
+            .filterNot(com.mio.data.workspace.OfficeFileTypes::isLockFile)
     }
     val verb = if (insert == null) "打开" else "引用"
     SearchChooser("$verb · ${project.name} / 搜索文件路径", dismiss) { query ->

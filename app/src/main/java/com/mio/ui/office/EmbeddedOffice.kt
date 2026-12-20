@@ -67,7 +67,12 @@ internal class OfficeHost(private val parent: MainActivity, private val close: (
         web.setOnTouchListener { _, _ -> true }
         runCatching {
             web.evaluateJavascript(CanvasProbe) { result ->
-                if (web.isAttachedToWindow) canvasInfo(result)?.let { info = it }
+                if (!web.isAttachedToWindow) return@evaluateJavascript
+                if (result == "false") {
+                    info = null
+                    failed = true
+                    fallback()
+                } else canvasInfo(result)?.let { info = it }
             }
         }.onFailure { failed = true }
     }
