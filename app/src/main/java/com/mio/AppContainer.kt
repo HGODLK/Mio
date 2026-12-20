@@ -115,6 +115,7 @@ class AppContainer(private val app: Application) {
                 val featureSettings = FeatureSettingsController(app, preferences, engineHost, scope)
                 val library = com.mio.tools.Library(app, secrets, workspaceRepository, scope)
                 val agentController = AgentChatController(
+                    activeBackend = settingsController.agentBackend,
                     usb = com.mio.usb.UsbDevices(app, scope),
                     library = library,
                     scope = scope,

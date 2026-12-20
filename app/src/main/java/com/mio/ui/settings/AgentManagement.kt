@@ -78,8 +78,7 @@ internal fun AgentRows(graph: AppGraph) {
     LaunchedEffect(engine.ready) { if (engine.ready && snapshot.backends.isEmpty()) graph.agent.refreshBackends() }
 
     val selectedId by graph.threads.selectedThreadId.collectAsState()
-    val threads by graph.threads.threads.collectAsState()
-    val active = threads.firstOrNull { it.id == selectedId }?.backend?.takeUnless { it == AgentBackend.NONE } ?: current
+    val active = current
     var detail by remember { mutableStateOf<AgentBackend?>(null) }
     SettingsGroupTitle("Agent 后端", Modifier.searchTarget("agents"))
     val backends = AgentBackend.entries.filter { it != AgentBackend.NONE }.sortedByDescending { it == active }
@@ -161,23 +160,7 @@ private fun AgentCard(
         ),
     )
     var confirming by remember(selectedThreadId, backend) { mutableStateOf(false) }
-    if (confirming) {
-        com.mio.ui.components.GlassPrompt(
-            onDismissRequest = { confirming = false },
-            title = { Text("切换到 ${backend.label}？") },
-            text = { Text("将停止 ${current.label} 的全部活动会话，保留历史记录。已有消息的对话会另开新会话。") },
-            confirmButton = { close ->
-                androidx.compose.material3.TextButton(onClick = {
-                    close()
-                    graph.agent.switchBackend(selectedThreadId, backend) {
-                        graph.settings.selectAgentBackend(backend)
-                        graph.threads.switchBackend(selectedThreadId, backend)
-                    }
-                }) { Text("确认切换") }
-            },
-            dismissButton = { close -> androidx.compose.material3.TextButton(onClick = close) { Text("取消") } },
-        )
-    }
+    if (confirming) AgentSwitchPrompt(graph, selectedThreadId, current, backend) { confirming = false }
     SettingsCard {
         SettingsCardBody {
             ToolCardHeader(
@@ -394,3 +377,25 @@ private fun toolchainStatus(status: ToolchainStatus): String = when (status.phas
 }
 
 private fun formatSize(bytes: Long): String = if (bytes <= 0) "占用未知" else String.format(Locale.US, "%.1f MB", bytes / 1024.0 / 1024.0)
+@Composable
+internal fun AgentSwitchPrompt(
+    graph: AppGraph, threadId: String, current: AgentBackend, backend: AgentBackend, dismiss: () -> Unit,
+) {
+    val sameOwner = graph.threads.thread(threadId)?.backend == backend
+    com.mio.ui.components.GlassPrompt(
+        onDismissRequest = dismiss,
+        title = { Text("切换到 ${backend.label}？") },
+        text = { Text("将停止 ${current.label} 的全部活动会话，保留历史记录。" +
+            if (sameOwner) "切换后继续当前对话。" else "已有消息的对话会另开新会话。") },
+        confirmButton = { close ->
+            androidx.compose.material3.TextButton(onClick = {
+                close()
+                graph.agent.switchBackend(threadId, backend) {
+                    graph.settings.selectAgentBackend(backend)
+                    graph.threads.switchBackend(threadId, backend)
+                }
+            }) { Text("确认切换") }
+        },
+        dismissButton = { close -> androidx.compose.material3.TextButton(onClick = close) { Text("取消") } },
+    )
+}

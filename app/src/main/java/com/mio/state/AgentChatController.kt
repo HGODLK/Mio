@@ -91,6 +91,7 @@ internal const val HISTORY_PAGE_TURNS = 12
  * PreparedSessionManager 管理，模型切换的序号/互斥/回滚由 ModelSwitchCoordinator 管理。
  */
 class AgentChatController internal constructor(
+    private val activeBackend: StateFlow<AgentBackend>,
     private val scope: CoroutineScope,
     private val threads: ThreadRepository,
     private val engineHost: EngineHost,
@@ -228,6 +229,8 @@ class AgentChatController internal constructor(
                 val draft = list.firstOrNull { it.id == id && it.isDraft }
                 if (!ready || host.phase != HostPhase.CONNECTED || draft == null) null
                 else Triple(draft, sourceForThread(draft), channels)
+            }.combine(activeBackend) { request, active ->
+                request?.takeUnless { agentMismatch(it.first.backend, active) }
             }.distinctUntilChanged().collect { request ->
                 val (thread, desired) = request ?: return@collect
                 val id = thread.id
@@ -246,7 +249,7 @@ class AgentChatController internal constructor(
         // 切换对话 / 主机重连后，选中的正式会话若尚未打开，自动 attach 并取回真实能力。
         // 没有这一步时 threadCapabilities 永远缺少该线程，模型选择器会一直停在“正在读取…”且无法重试。
         scope.launch {
-            combine(threads.selectedThreadId, _hostState, _initializationReady) { id, host, ready ->
+            combine(threads.selectedThreadId, _hostState, _initializationReady, activeBackend) { id, host, ready, _ ->
                 Triple(id, host.phase, ready)
             }.collect { (id, phase, ready) ->
                 if (ready && phase == HostPhase.CONNECTED) ensureFormalThreadLoaded(id)
@@ -266,6 +269,7 @@ class AgentChatController internal constructor(
      */
     private fun ensureFormalThreadLoaded(threadId: String) {
         val thread = threads.thread(threadId) ?: return
+        if (agentMismatch(thread.backend, activeBackend.value)) return
         val shouldLoad = ThreadOpenRules.shouldAutoLoad(
             thread = thread,
             ready = _initializationReady.value,
@@ -1112,6 +1116,7 @@ class AgentChatController internal constructor(
     fun send(threadId: String, rawText: String, images: List<AgentInputImage> = emptyList(), replaceMessageId: String? = null): Boolean {
         if (rawText.isBlank() && images.isEmpty()) return false
         val thread = threads.thread(threadId) ?: return false
+        if (agentMismatch(thread.backend, activeBackend.value)) return false
         if (threads.project(thread.projectId)?.storageKind == com.mio.core.model.WorkspaceStorageKind.DEVICE_DIRECT &&
             !featureSettings.fullAccessActive()) {
             _notice.value = "请先恢复全盘访问权限或切换工作区"
@@ -1435,6 +1440,7 @@ class AgentChatController internal constructor(
         if (session.busy) return false
         if (text.isBlank() && session.imageIds.isEmpty() && newImages.isEmpty()) return false
         val thread = threads.thread(threadId) ?: return false
+        if (agentMismatch(thread.backend, activeBackend.value)) return false
         if (thread.messages.none { it.id == session.messageId }) { _editing.value = null; return false }
         if (threadId in _preparingThreads.value || modelSwitch.isSwitching(threadId) || threadId in sessionActions) {
             report("请等待当前回复或会话操作结束后再编辑"); return false
@@ -1600,7 +1606,8 @@ class AgentChatController internal constructor(
     }
 
     fun switchBackend(threadId: String, target: AgentBackend, done: () -> Unit) {
-        val previous = threads.thread(threadId)?.backend ?: return
+        val owner = threads.thread(threadId)?.backend ?: return
+        val previous = activeBackend.value
         if (_editing.value?.let { it.threadId == threadId && it.busy } == true) return reportAction("回退处理中，请稍后切换")
         if (!sessionActions.add(threadId)) return
         scope.launch {
@@ -1612,7 +1619,7 @@ class AgentChatController internal constructor(
                         opened.closeAll(previous.wire)
                     }
                 }
-                if (threads.selectedThreadId.value == threadId && threads.thread(threadId)?.backend == previous) {
+                if (threads.selectedThreadId.value == threadId && threads.thread(threadId)?.backend == owner && activeBackend.value == previous) {
                     sessionActions.remove(threadId)
                     done()
                 }

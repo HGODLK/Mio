@@ -216,7 +216,7 @@ private fun ProviderCard(
                     iconSize = 17.dp,
                 )
                 SettingsChoice("编辑", false, onEdit)
-                SettingsChoice("删除", false, onDelete)
+                SettingsChoice("删除", false, onDelete, destructive = true)
             }
         }
     }

@@ -25,3 +25,31 @@ test('两种兼容接口支持路径回退、嵌套列表与不同鉴权头', as
     assert.deepEqual(await listChannelModels({ endpoints, key }), [model]);
   }
 });
+
+test('阿里云 Token Plan 仅对模型目录使用同域 Bearer，保留对话地址', async t => {
+  const root = 'https://token-plan.cn-beijing.maas.aliyuncs.com';
+  const endpoints = { anthropic: root + '/apps/anthropic' };
+  const key = randomUUID();
+  let status = 200;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, root + '/compatible-mode/v1/models');
+    assert.deepEqual(options.headers, { authorization: 'Bearer ' + key });
+    assert.equal(options.redirect, 'manual');
+    return Response.json({ data: [{ id: model }] }, { status });
+  });
+  assert.deepEqual(await listChannelModels({ endpoints, key, authHeader: 'x-api-key' }), [model]);
+  assert.equal(endpoints.anthropic, root + '/apps/anthropic');
+  status = 401;
+  await assert.rejects(listChannelModels({ endpoints, key }), /401/);
+});
+
+test('相似域名不使用百炼模型目录', async t => {
+  const base = 'https://token-plan.cn-beijing.maas.aliyuncs.com.invalid/apps/anthropic';
+  const urls = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    urls.push(url);
+    return new Response('', { status: 404 });
+  });
+  await assert.rejects(listChannelModels({ endpoints: { anthropic: base }, key: randomUUID() }), /404/);
+  assert.ok(urls.length && urls.every(url => url.startsWith(base + '/')));
+});

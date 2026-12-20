@@ -15,7 +15,7 @@ private enum class DeleteStep { Choose, Confirm }
 @Composable
 internal fun WorkspaceDeleteAction(graph: AppGraph, project: Project, noLiveThreads: Boolean) {
     var step by remember(project.id) { mutableStateOf<DeleteStep?>(null) }
-    SettingsChoice("删除工作区", false, { step = DeleteStep.Choose }, Modifier.fillMaxWidth())
+    SettingsChoice("删除工作区", false, { step = DeleteStep.Choose }, Modifier.fillMaxWidth(), destructive = true)
     val current = step ?: return
     val threads by graph.threads.threads.collectAsState()
     val count = threads.count { it.projectId == project.id }

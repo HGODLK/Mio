@@ -320,46 +320,49 @@ fun ChatPane(
                     .onSizeChanged { composerHeightPx = it.height }
                     .padding(bottom = 12.dp),
             ) {
-                if (thread.isDraft) DraftWorkspace(graph, thread, project.name)
-                ComposerPane(
-                    graph = graph,
-                    thread = thread,
-                    draft = if (childTarget == null) draft else mailbox?.draft.orEmpty(),
-                    child = selectedSubagent,
-                    childSending = mailbox?.busy == true,
-                    onDraftChange = {
-                        if (childTarget != null) graph.agent.childMessages.edit(childTarget, it)
-                        else { draft = it; ChatDraftMemory.put(thread.id, it) }
-                    },
-                    onCancelEdit = {
-                        graph.agent.cancelEdit(thread.id)
-                        draft = ""
-                        ChatDraftMemory.put(thread.id, "")
-                    },
-                    onSend = { images ->
-                        if (childTarget != null) return@ComposerPane graph.agent.childMessages.send(childTarget)
-                        val edit = editSession?.takeIf { it.threadId == thread.id }
-                        if (edit != null) {
-                            val text = draft.trim()
-                            if (text.isEmpty() && images.isEmpty() && edit.imageIds.isEmpty()) return@ComposerPane false
-                            val accepted = graph.agent.sendEdited(thread.id, text, images, graph.shell::showToast)
-                            if (accepted) { draft = ""; ChatDraftMemory.put(thread.id, "") }
-                            accepted
-                        } else {
-                            val text = draft.trim()
-                            if (text.isNotEmpty() || images.isNotEmpty()) {
-                                val accepted = graph.agent.send(thread.id, text, images)
-                                if (accepted && thread.messages.isEmpty()) {
-                                    graph.threads.thread(thread.id)?.messages?.firstOrNull()?.let { ChatAnimationMemory.expectFirst(thread.id, it.id) }
-                                }
+                AgentComposerGate(graph, thread) { locked ->
+                    if (thread.isDraft) DraftWorkspace(graph, thread, project.name)
+                    ComposerPane(
+                        locked = locked,
+                        graph = graph,
+                        thread = thread,
+                        draft = if (childTarget == null) draft else mailbox?.draft.orEmpty(),
+                        child = selectedSubagent,
+                        childSending = mailbox?.busy == true,
+                        onDraftChange = {
+                            if (childTarget != null) graph.agent.childMessages.edit(childTarget, it)
+                            else { draft = it; ChatDraftMemory.put(thread.id, it) }
+                        },
+                        onCancelEdit = {
+                            graph.agent.cancelEdit(thread.id)
+                            draft = ""
+                            ChatDraftMemory.put(thread.id, "")
+                        },
+                        onSend = { images ->
+                            if (childTarget != null) return@ComposerPane graph.agent.childMessages.send(childTarget)
+                            val edit = editSession?.takeIf { it.threadId == thread.id }
+                            if (edit != null) {
+                                val text = draft.trim()
+                                if (text.isEmpty() && images.isEmpty() && edit.imageIds.isEmpty()) return@ComposerPane false
+                                val accepted = graph.agent.sendEdited(thread.id, text, images, graph.shell::showToast)
                                 if (accepted) { draft = ""; ChatDraftMemory.put(thread.id, "") }
                                 accepted
-                            } else false
-                        }
-                    },
-                    backdropLayer = backdrop,
-                    backdropBounds = { backdropBounds },
-                )
+                            } else {
+                                val text = draft.trim()
+                                if (text.isNotEmpty() || images.isNotEmpty()) {
+                                    val accepted = graph.agent.send(thread.id, text, images)
+                                    if (accepted && thread.messages.isEmpty()) {
+                                        graph.threads.thread(thread.id)?.messages?.firstOrNull()?.let { ChatAnimationMemory.expectFirst(thread.id, it.id) }
+                                    }
+                                    if (accepted) { draft = ""; ChatDraftMemory.put(thread.id, "") }
+                                    accepted
+                                } else false
+                            }
+                        },
+                        backdropLayer = backdrop,
+                        backdropBounds = { backdropBounds },
+                    )
+                }
             }
         }
     }

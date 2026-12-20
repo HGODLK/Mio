@@ -5,6 +5,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MioLaunchTest {
+    @Test fun configurationButtonStaysBelowLettersAndWithinWindow() {
+        for ((width, height) in listOf(320f to 640f, 900f to 320f, 1280f to 800f, 600f to 240f)) {
+            val z = minOf(width / 245, height / 232, 2.12f)
+            val top = setupButtonTop(height, z)
+            assertTrue(top > height * .46f + 36 * z)
+            assertTrue(top + 46 <= height)
+        }
+    }
+
     @Test fun waveRejoinsLettersAtCycleBoundaryAndDuringExit() {
         for (i in 0..2) {
             assertEquals(0f, launchWave(0f, i, 0f), .0001f)

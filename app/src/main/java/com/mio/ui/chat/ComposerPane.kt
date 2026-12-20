@@ -133,6 +133,7 @@ private data class PendingImage(val id: String, val image: CompressedImage)
  */
 @Composable
 fun ComposerPane(
+    locked: Boolean = false,
     graph: AppGraph,
     thread: ChatThread,
     draft: String,
@@ -255,7 +256,7 @@ fun ComposerPane(
     }
     val shell by graph.shell.state.collectAsState()
     androidx.compose.runtime.LaunchedEffect(shell.composerFocus) {
-        if (shell.composerFocus > 0) inputFocus.requestFocus()
+        if (!locked && shell.composerFocus > 0) inputFocus.requestFocus()
     }
     val setupHint = when {
         thread.backend == AgentBackend.NONE -> "请在设置中选择后端"
@@ -275,6 +276,7 @@ fun ComposerPane(
         mention = androidx.compose.ui.text.TextRange(0)
     }
     fun submit() {
+        if (locked) return
         if (commands.isNotEmpty()) { choose(commands.getOrNull(commandIndex) ?: commands.first()); return }
         if (!canSend) return
         val images = pendingImages.map { AgentInputImage(it.image.mediaType, it.image.base64, it.image.name) }
@@ -324,7 +326,7 @@ fun ComposerPane(
                 } else false
             }
             .dragAndDropTarget(
-                shouldStartDragAndDrop = { event -> !imageBusy && imageUris(event.toAndroidDragEvent().clipData).isNotEmpty() },
+                shouldStartDragAndDrop = { event -> !locked && !imageBusy && imageUris(event.toAndroidDragEvent().clipData).isNotEmpty() },
                 target = dropTarget,
             ),
     ) {
@@ -411,6 +413,7 @@ fun ComposerPane(
                 if (child == null) imageMessage?.let { Text(it, color = palette.approval, fontSize = DeskType.caption, modifier = Modifier.padding(bottom = 6.dp)) }
 
                 BasicTextField(
+                    enabled = !locked,
                     value = displayField,
                     onValueChange = { next ->
                         field = next

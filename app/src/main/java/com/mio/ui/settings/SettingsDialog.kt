@@ -58,7 +58,7 @@ import kotlinx.coroutines.launch
  * 服务商编辑作为“模型服务”内的内嵌二级页，不叠加额外弹窗。
  */
 @Composable
-fun SettingsDialog(graph: AppGraph, onDismiss: () -> Unit) {
+fun SettingsDialog(graph: AppGraph, fromLaunch: Boolean = false, onDismiss: () -> Unit) {
     val palette = LocalDeskPalette.current
     val shell by graph.shell.state.collectAsState()
     val progress = remember { Animatable(0f) }
@@ -128,6 +128,8 @@ fun SettingsDialog(graph: AppGraph, onDismiss: () -> Unit) {
                     SideEffect { wideLayout.value = wide }
                     val cardWidth = if (wide) minOf(1040.dp, maxWidth * 0.92f) else maxWidth * 0.96f
                     val cardHeight = if (realHeight < 600.dp) maxHeight * 0.94f else maxHeight * 0.9f
+                    val launchOffset = com.mio.ui.startup.setupButtonTop(maxHeight.value,
+                        minOf(maxWidth.value / 245, maxHeight.value / 232, 2.12f)) + 23 - maxHeight.value / 2
                     val page = route.effectivePage(wide)
                     val selectedSection = page.section ?: SettingsCatalog.firstVisible()
 
@@ -178,7 +180,13 @@ fun SettingsDialog(graph: AppGraph, onDismiss: () -> Unit) {
                                 .graphicsLayer {
                                     val p = progress.value.coerceIn(0f, 1f)
                                     alpha = p
-                                    if (wide) {
+                                    if (fromLaunch) {
+                                        val startX = (228.dp.toPx() / size.width).coerceAtMost(1f)
+                                        val startY = (46.dp.toPx() / size.height).coerceAtMost(1f)
+                                        scaleX = startX + (1 - startX) * p
+                                        scaleY = startY + (1 - startY) * p
+                                        translationY = launchOffset.dp.toPx() * (1 - p)
+                                    } else if (wide) {
                                         // 平板侧栏底部的“设置”入口在左下角：从入口方向展开，关闭时原路收回去。
                                         transformOrigin = TransformOrigin(0f, 1f)
                                         val s = 0.74f + 0.26f * p

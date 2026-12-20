@@ -311,13 +311,21 @@ export async function listChannelModels({ endpoints, key, authHeader, headers: e
       if (!base.endsWith('/v1')) urls.push(base + '/v1/models');
       urls.push(base + '/models');
     }
+    // 百炼 Token Plan 的 Anthropic 入口只用于对话，模型目录在同一主机的兼容接口。
+    const catalog = protocol === 'anthropic' &&
+      /^https:\/\/token-plan\.cn-beijing\.maas\.aliyuncs\.com\/apps\/anthropic(?:\/v1)?$/i.test(base)
+      ? 'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/models' : null;
+    if (catalog) urls.unshift(catalog);
     const auths = authCandidates(protocol, defaultAuths, key, authHeader);
     for (const url of new Set(urls)) {
-      for (const auth of auths) {
+      for (const auth of url === catalog ? [bearer(key)] : auths) {
         const headers = extraHeaders ? { ...extraHeaders, ...auth } : auth;
         try {
           const response = await fetch(url, { headers, redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) });
           if (!response.ok) {
+            if (url === catalog && [401, 403, 429].includes(response.status)) {
+              throw new AgentError('models-unavailable', `HTTP ${response.status}`);
+            }
             failure ??= `HTTP ${response.status}`;
             if ([404, 405].includes(response.status)) break;
             if (response.status === 429) throw new AgentError('models-unavailable', 'HTTP 429');

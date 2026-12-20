@@ -261,7 +261,7 @@ private fun SelectedFileRow(entry: SelectedFileEntry, onRemove: () -> Unit) {
             )
         }
         Spacer(Modifier.width(8.dp))
-        SettingsChoice("移除", false, onRemove)
+        SettingsChoice("移除", false, onRemove, destructive = true)
     }
 }
 

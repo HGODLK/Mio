@@ -57,8 +57,9 @@ fun StartupGate(
             onRevealed()
         } else {
             exit.snapTo(0f)
-            if (state !is AgentInitializationState.Failed) lastStatus.value = state.launchLabel()
-            if (state == AgentInitializationState.ConfigurationRequired) onOpenSettings()
+            if (state !is AgentInitializationState.Failed && state != AgentInitializationState.ConfigurationRequired) {
+                lastStatus.value = state.launchLabel()
+            }
         }
     }
     Box(Modifier.fillMaxSize().then(if (revealed) Modifier else Modifier.background(launchBackground(light)))) {
@@ -77,11 +78,9 @@ fun StartupGate(
             }, contentAlignment = Alignment.Center) {
                 when (state) {
                     is AgentInitializationState.Failed -> InitErrorCard(state, onRetry, onOpenSettings, onViewLogs)
-                    AgentInitializationState.ConfigurationRequired -> Text(
-                        "配置 Agent 和模型服务", Modifier.clickable(onClick = onOpenSettings).padding(16.dp),
-                        color = LocalDeskPalette.current.accent,
-                    )
                     else -> MioLaunch(launchStart, light, lastStatus.value, { exit.value },
+                        configure = state == AgentInitializationState.ConfigurationRequired,
+                        onConfigure = onOpenSettings,
                         onCancel = if (slowHint && !ready) onCancel else null)
                 }
             }

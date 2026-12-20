@@ -79,10 +79,12 @@ internal fun SettingsChoice(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    destructive: Boolean = false,
 ) {
     val palette = LocalDeskPalette.current
     val background by animateColorAsState(
         targetValue = when {
+            destructive && enabled -> palette.danger.copy(alpha = .09f)
             selected && enabled -> palette.accent
             selected -> palette.accent.copy(alpha = 0.78f)
             else -> palette.high
@@ -94,6 +96,7 @@ internal fun SettingsChoice(
         targetValue = when {
             !enabled && selected -> palette.onAccent.copy(alpha = 0.95f)
             !enabled -> palette.textMuted.copy(alpha = 0.55f)
+            destructive -> palette.danger
             selected -> palette.onAccent
             else -> palette.textSecondary
         },

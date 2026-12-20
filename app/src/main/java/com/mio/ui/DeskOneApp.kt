@@ -156,7 +156,7 @@ fun DeskOneApp(container: AppContainer) {
                         }
                         // 初始化失败时工作台尚未挂载，设置仍要能盖在遮罩上打开；修复后关闭设置会自动重试。
                         if (startupSettingsOpen && !revealed) {
-                            SettingsDialog(graph = graph, onDismiss = {
+                            SettingsDialog(graph = graph, fromLaunch = initState == AgentInitializationState.ConfigurationRequired, onDismiss = {
                                 startupSettingsOpen = false
                                 graph.shell.closeSettings()
                                 graph.initialization.retry()

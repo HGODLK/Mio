@@ -153,8 +153,8 @@ internal fun ProviderEditor(
                         modifier = Modifier.weight(1f),
                     )
                     SettingsChoice("修改", false, { keyEditing = true; keyTouched = true; formError = null })
-                    Spacer(Modifier.width(6.dp))
-                    SettingsChoice("删除", false, { keyRemoved = true; keyEditing = false; keyInput = ""; keyTouched = false; formError = null })
+                    Spacer(Modifier.width(8.dp))
+                    SettingsChoice("删除", false, { keyRemoved = true; keyEditing = false; keyInput = ""; keyTouched = false; formError = null }, destructive = true)
                 }
             } else {
                 if (keyRemoved) {
@@ -205,7 +205,14 @@ internal fun ProviderEditor(
                             val choices = ids.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
                             if (choices.isEmpty()) discoveryStatus = "服务商没有返回模型"
                             else discovered = choices
-                        }.onFailure { discoveryStatus = "获取失败：${it.message ?: it.javaClass.simpleName}" }
+                        }.onFailure { discoveryStatus = when {
+                            it.message?.contains("HTTP 404") == true || it.message?.contains("HTTP 405") == true ->
+                                "未找到模型列表接口，可手动添加模型 ID"
+                            it.message?.contains("HTTP 401") == true -> "鉴权失败，请检查 API 密钥和服务地址"
+                            it.message?.contains("HTTP 403") == true -> "没有读取模型列表的权限"
+                            it.message?.contains("HTTP 429") == true -> "请求受限，请稍后重试或检查额度"
+                            else -> "获取失败，请检查网络和服务地址"
+                        } }
                     }
                 }, Modifier.weight(1f), enabled = !discovering)
                 SettingsChoice("+ 添加模型", false, {
@@ -270,7 +277,7 @@ internal fun ProviderEditor(
                         Text(if (expanded == index) "收起" else "编辑", color = palette.accent, fontSize = SettingsType.body)
                     }
                     SettingsReveal(visible = expanded == index, durationMillis = 220) {
-                        Column(Modifier.padding(top = 10.dp)) {
+                        Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             ProviderModelFields(model) { change -> updateModel(index, change) }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -292,7 +299,7 @@ internal fun ProviderEditor(
                                         else -> currentExpanded
                                     }
                                     formError = null
-                                })
+                                }, destructive = true)
                             }
                         }
                     }
