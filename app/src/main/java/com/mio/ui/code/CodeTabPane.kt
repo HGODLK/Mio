@@ -110,7 +110,7 @@ private fun FileEditorPane(graph: AppGraph, modifier: Modifier) {
     val syncStates by graph.workspaceManager.syncStates.collectAsState()
     val syncedAt = syncStates[state.projectId]?.lastSyncAt ?: 0L
     LaunchedEffect(state.projectId, syncedAt) {
-        if (syncedAt > 0L) graph.workspace.refresh()
+        graph.workspace.refreshAfterSync(state.projectId, syncedAt)
     }
     var notified by remember(state.projectId) { mutableStateOf<String?>(null) }
     // 新建、删除、改名、移动、保存与冲突结果同时给一条轻量提示，不必只盯顶部状态文字。

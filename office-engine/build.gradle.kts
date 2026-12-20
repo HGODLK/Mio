@@ -4,6 +4,7 @@ val abi = providers.gradleProperty("deskoneRuntimeAbi").orElse("arm64-v8a").get(
 val engine = layout.buildDirectory.dir("engine/$abi")
 val prepareEngine by tasks.registering(Exec::class) {
     inputs.file("prepare.py")
+    inputs.file("reader.js")
     outputs.dir(engine)
     commandLine("python", "prepare.py", abi, engine.get().asFile)
 }

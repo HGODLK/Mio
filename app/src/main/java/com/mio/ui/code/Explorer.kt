@@ -45,7 +45,7 @@ internal fun Explorer(graph: AppGraph, state: WorkspaceUiState, onOperation: (Fi
                       onDelete: (String) -> Unit, onImport: () -> Unit) {
     val palette = LocalDeskPalette.current
     val dirs = state.directoryChildren
-    var open by remember { mutableStateOf(emptySet<String>()) }
+    var open by remember(state.projectId) { mutableStateOf(emptySet<String>()) }
     var cursor by remember { mutableStateOf(state.selectedPath) }
     var menu by remember { mutableStateOf<Rect?>(null) }
     var deviceWorkspaceOpen by remember { mutableStateOf(false) }
@@ -55,25 +55,32 @@ internal fun Explorer(graph: AppGraph, state: WorkspaceUiState, onOperation: (Fi
     val hidden = com.mio.state.Preference.Hidden.enabled
     val ignoreBuild = com.mio.state.Preference.IgnoreBuild.enabled
     val compact = com.mio.state.Preference.Compact.enabled
-    val filtered = remember(dirs, hidden, ignoreBuild) {
-        if (hidden && !ignoreBuild) dirs else dirs.mapValues { (_, items) ->
-            items.filter { file ->
-                val name = file.relativePath.substringAfterLast('/')
-                (hidden || (!name.startsWith(".") && !com.mio.data.workspace.OfficeFileTypes.isLockFile(name))) &&
-                    (!ignoreBuild || !file.isDirectory || name !in setOf("build", "node_modules", "target", ".gradle"))
+    val filtered by androidx.compose.runtime.key(state.projectId) {
+        produceState(emptyMap<String, List<com.mio.core.model.WorkspaceFile>>(), dirs, hidden, ignoreBuild) {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                if (hidden && !ignoreBuild) dirs else dirs.mapValues { (_, items) ->
+                    items.filter { file ->
+                        val name = file.relativePath.substringAfterLast('/')
+                        (hidden || (!name.startsWith(".") && !com.mio.data.workspace.OfficeFileTypes.isLockFile(name))) &&
+                            (!ignoreBuild || !file.isDirectory || name !in setOf("build", "node_modules", "target", ".gradle"))
+                    }
+                }
             }
         }
     }
     val rows = remember(open, filtered, compact) { explorerRows(filtered, open, compact) }
     val current = rows.find { it.path == cursor }
-    val status = remember(state.git.files) {
-        buildMap<String, String> {
-            state.git.files.forEach { file ->
-                put(file.path, file.status.toString())
-                var dir = file.path.substringBeforeLast('/', "")
-                while (dir.isNotEmpty()) {
-                    put(dir, "●")
-                    dir = dir.substringBeforeLast('/', "")
+    val changes = state.git.files
+    val status by produceState(emptyMap<String, String>(), changes) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            buildMap<String, String> {
+                changes.forEach { file ->
+                    put(file.path, file.status.toString())
+                    var dir = file.path.substringBeforeLast('/', "")
+                    while (dir.isNotEmpty()) {
+                        put(dir, "●")
+                        dir = dir.substringBeforeLast('/', "")
+                    }
                 }
             }
         }
@@ -165,7 +172,7 @@ internal fun Explorer(graph: AppGraph, state: WorkspaceUiState, onOperation: (Fi
                 options.forEach { name -> PopupOption(name, null, false) { action(name) } }
             }
         }
-        if (rows.isEmpty()) Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (rows.isEmpty() && "" in filtered) Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(if (state.loading) "加载中…" else state.treeError ?: "空文件夹",
                 color = if (state.treeError == null) palette.textMuted else palette.danger, fontSize = DeskType.caption)
             if (state.treeError != null) {

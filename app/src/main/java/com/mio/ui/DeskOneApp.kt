@@ -134,6 +134,7 @@ fun DeskOneApp(container: AppContainer) {
                 DeskOneTheme(forceLight = themeSetting) {
                     Box(Modifier.fillMaxSize()) {
                         StartupGate(
+                            graph = graph,
                             launchStart = launchStart,
                             state = initState,
                             revealed = revealed,

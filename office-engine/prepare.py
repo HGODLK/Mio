@@ -110,6 +110,27 @@ body {overflow:hidden!important;user-select:none!important;-webkit-user-select:n
 with css.open("a", encoding="utf8") as sheet:
     sheet.write(style)
 
+# 放映层独立于连续预览层，画布按预览窗口的实际尺寸等比居中。
+with css.open("a", encoding="utf8") as sheet:
+    sheet.write("""
+html body.mio-playing #document-canvas { visibility:hidden!important }
+html body.mio-playing #presenter-container,html body.mio-playing #slideshow-container {
+  position:fixed!important;inset:0!important;width:100%!important;height:100%!important;
+  display:block!important;opacity:1!important;visibility:visible!important;transform:none!important;
+  overflow:hidden!important;background:#000!important;z-index:2147483646!important
+}
+html body.mio-playing #slideshow-canvas {
+  position:absolute!important;inset:0!important;width:100%!important;height:100%!important;
+  display:block!important;opacity:1!important;visibility:visible!important;transform:none!important;
+  object-fit:contain!important;object-position:center!important
+}
+""")
+shutil.copyfile("reader.js", css.parent / "mio-reader.js")
+html = css.parent / "cool.html"
+page = html.read_text(encoding="utf8")
+assert "</head>" in page
+html.write_text(page.replace("</head>", '<script src="mio-reader.js"></script></head>'), encoding="utf8")
+
 # 技能包独立压缩，运行时仅按任务解开所需目录。
 def artifact(name, url, checksum):
     target = cache / name

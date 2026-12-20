@@ -20,6 +20,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import androidx.core.view.descendants
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import androidx.lifecycle.LifecycleEventObserver
 import com.mio.MainActivity
 import com.mio.data.workspace.OfficeFileTypes
@@ -50,6 +52,38 @@ internal class OfficeHost(private val parent: MainActivity, private val close: (
 
     fun action(script: String) {
         page?.evaluateJavascript(script) { checkPage() }
+    }
+
+    fun select(type: String, point: androidx.compose.ui.geometry.Offset, count: Int) {
+        val web = page ?: return
+        if (web.width <= 0 || web.height <= 0) return
+        val x = (point.x / web.width).coerceIn(0f, 1f)
+        val y = (point.y / web.height).coerceIn(0f, 1f)
+        web.evaluateJavascript("window.mioControls.select('$type',$x,$y,$count)", null)
+    }
+
+    private var copying: kotlinx.coroutines.Job? = null
+    fun copySelection() {
+        val web = page ?: return
+        if (copying?.isActive == true) return
+        web.evaluateJavascript("window.mioControls.copy()", null)
+        copying = parent.lifecycleScope.launch {
+            var copied = false
+            repeat(24) {
+                kotlinx.coroutines.delay(85)
+                if (copied || !web.isAttachedToWindow) return@launch
+                web.evaluateJavascript("window.mioControls.take()") { raw ->
+                    if (!web.isAttachedToWindow || raw == null || raw == "null") return@evaluateJavascript
+                    val text = runCatching { org.json.JSONArray("[$raw]").getString(0) }.getOrNull().orEmpty()
+                    if (text.isNotEmpty()) {
+                        copied = true
+                        parent.getSystemService(android.content.ClipboardManager::class.java)
+                            .setPrimaryClip(android.content.ClipData.newPlainText("Mio", text))
+                    }
+                }
+            }
+            if (!copied) android.widget.Toast.makeText(parent, "未取得选中内容", android.widget.Toast.LENGTH_SHORT).show()
+        }
     }
 
     fun zoom(increase: Boolean) = action(if (increase) "app.dispatcher.dispatch('zoomin')" else "app.dispatcher.dispatch('zoomout')")
@@ -97,6 +131,7 @@ internal class OfficeHost(private val parent: MainActivity, private val close: (
     }
 
     fun release() {
+        copying?.cancel()
         if (parent.closeOfficeChild === childClose) parent.closeOfficeChild = null
         parent.lifecycle.removeObserver(observer)
         opened?.let(OfficeReadProvider::release)
@@ -126,7 +161,7 @@ internal fun OfficeSurface(binding: Pair<OfficeHost, File>, modifier: Modifier) 
         LaunchedEffect(host) {
             var checks = 0
             while (!host.failed) {
-                kotlinx.coroutines.delay(if (host.ready) 1200L else if (timedOut) 1800L else 250L)
+                kotlinx.coroutines.delay(if (host.ready) 400L else if (timedOut) 1800L else 250L)
                 host.checkPage()
                 if (!host.ready) {
                     loading = true

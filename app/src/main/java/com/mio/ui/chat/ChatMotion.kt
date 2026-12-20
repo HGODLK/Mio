@@ -9,6 +9,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
@@ -21,6 +22,8 @@ import kotlin.math.roundToInt
  */
 
 /** 对话入场与状态过渡统一使用的缓动：起步快、落位稳，不回弹。 */
+internal typealias FoldProgress = Animatable<Float, androidx.compose.animation.core.AnimationVector1D>
+
 internal val ChatMotionEase = DeskEase
 
 /** 新阶段 / 新块首次入场时长（毫秒），落在 220–280ms 区间。 */
@@ -74,10 +77,12 @@ internal fun ChatReveal(
     visible: Boolean,
     modifier: Modifier = Modifier,
     animateInitially: Boolean = false,
+    shared: FoldProgress? = null,
     content: @Composable () -> Unit,
 ) {
-    val progress = remember { Animatable(if (visible && !animateInitially) 1f else 0f) }
-    LaunchedEffect(visible) {
+    val local = remember(shared == null) { Animatable(if (visible && (!animateInitially || shared != null)) 1f else 0f) }
+    val progress = shared ?: local
+    if (shared == null) LaunchedEffect(visible) {
         val target = if (visible) 1f else 0f
         if (progress.value != target) {
             progress.animateTo(
@@ -89,7 +94,7 @@ internal fun ChatReveal(
             )
         }
     }
-    val mounted = remember { androidx.compose.runtime.derivedStateOf { progress.value > 0f } }
+    val mounted = remember(progress) { androidx.compose.runtime.derivedStateOf { progress.value > 0f } }
     if (!visible && !mounted.value) return
     Layout(
         content = {
@@ -134,6 +139,8 @@ internal fun ToolEntrance(added: Boolean, content: @Composable () -> Unit) {
 @Composable
 internal fun FoldedUnit(item: ChatItem, modifier: Modifier, content: @Composable () -> Unit) {
     if (item is ChatStageReasoningItem || item is ChatStageToolGroupItem) {
-        ChatReveal(item.foldMotion != false, modifier, animateInitially = item.foldMotion == true, content = content)
+        ChatReveal(item.foldMotion != false, modifier, animateInitially = item.foldMotion == true, shared = item.foldProgress) {
+            Box(Modifier.padding(top = item.topGap)) { content() }
+        }
     } else Box(modifier) { content() }
 }

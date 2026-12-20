@@ -95,6 +95,7 @@ internal sealed interface ChatItem {
     val contentType: String
     val topGap: Dp
     val foldMotion: Boolean? get() = null
+    val foldProgress: FoldProgress? get() = null
 
     /** 所属消息 id；历史分页条没有所属消息。 */
     val messageId: String?
@@ -165,6 +166,7 @@ internal data class ChatStageReasoningItem(
     val block: ReasoningBlock,
     override val topGap: Dp,
     override val foldMotion: Boolean? = null,
+    override val foldProgress: FoldProgress? = null,
 ) : ChatItem {
     override val key: String get() = ChatItemKeys.stage(messageId, block.id)
     override val contentType: String get() = "stage-reasoning"
@@ -181,6 +183,7 @@ internal data class ChatStageToolGroupItem(
     val gate: SafetyGateState?,
     override val topGap: Dp,
     override val foldMotion: Boolean? = null,
+    override val foldProgress: FoldProgress? = null,
     val captures: Map<String, List<BrowserCapture>> = emptyMap(),
 ) : ChatItem {
     // 组入场只播一次，新工具在组内自行展开。
@@ -303,6 +306,7 @@ internal fun buildChatListItems(
     overrideOf: (messageId: String, stageId: String) -> Boolean? = { _, _ -> null },
     everLiveOf: (messageId: String, stageId: String) -> Boolean = { _, _ -> false },
     motionOf: (String, String) -> Boolean? = { _, _ -> null },
+    progressOf: (String, String) -> FoldProgress? = { _, _ -> null },
     deliveryLookup: ((ChatMessage) -> Boolean)? = null,
     combine: Boolean = true,
     reasoningMode: Int = 0,
@@ -365,10 +369,11 @@ internal fun buildChatListItems(
                 gap = if (expanded) ChatItemSpacing.AfterStageHeaderExpanded else ChatItemSpacing.AfterStageHeaderCollapsed
             }
             val motion = motionOf(messageId, stage.id)
+            val progress = progressOf(messageId, stage.id)
             stage.units.forEachIndexed { unitIndex, unit ->
                 when (unit) {
                     is ChatStageUnit.Reasoning -> if (expanded || motion == false) {
-                        items += ChatStageReasoningItem(messageId = messageId, block = unit.block, topGap = gap, foldMotion = motion)
+                        items += ChatStageReasoningItem(messageId = messageId, block = unit.block, topGap = gap, foldMotion = motion, foldProgress = progress)
                         emitted = true
                         gap = ChatItemSpacing.AfterReasoning
                     }
@@ -376,7 +381,7 @@ internal fun buildChatListItems(
                         items += ChatStageToolGroupItem(
                             messageId = messageId,
                             groupId = unit.groupId,
-                            foldMotion = motion,
+                            foldMotion = motion, foldProgress = progress,
                             tools = unit.tools,
                             captures = unit.tools.mapNotNull { t -> byTool[t.id]?.let { t.id to it } }.toMap(),
                             viewedImages = unit.viewedImages,

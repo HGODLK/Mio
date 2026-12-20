@@ -117,6 +117,7 @@ internal fun SubagentConversation(
             historyBar = null,
             threadRunning = item.running,
             motionOf = { message, stage -> ChatStageFoldMemory.motion(foldKey, message, stage) },
+            progressOf = { message, stage -> ChatStageFoldMemory.progress(foldKey, message, stage) },
             overrideOf = { messageId, stageId -> ChatStageFoldMemory.override(foldKey, messageId, stageId) },
             everLiveOf = { messageId, stageId -> ChatStageFoldMemory.everLive(foldKey, messageId, stageId) },
             deliveryLookup = { false },
@@ -221,7 +222,7 @@ internal fun SubagentConversation(
                     threadId = thread.id,
                     foldKey = foldKey,
                     item = chatItem,
-                    modifier = Modifier.fillMaxWidth().padding(top = chatItem.topGap),
+                    modifier = Modifier.fillMaxWidth().padding(top = if (chatItem is ChatStageReasoningItem || chatItem is ChatStageToolGroupItem) 0.dp else chatItem.topGap),
                 )
             }
         }

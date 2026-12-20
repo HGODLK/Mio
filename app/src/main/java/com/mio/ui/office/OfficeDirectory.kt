@@ -1,5 +1,6 @@
 package com.mio.ui.office
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -33,10 +34,8 @@ internal fun OfficeDirectory(controller: com.mio.state.OfficeController, project
     var folder by remember(project) { mutableStateOf("") }
     var choosing by remember(project) { mutableStateOf(false) }
     var anchor by remember { mutableStateOf(Rect.Zero) }
-    AnchoredPopup(choosing, { choosing = false }, anchor, Modifier.width(254.dp), alignEnd = false) {
-        val tree by produceState<List<WorkspaceFile>?>(null, project) {
-            value = controller.treeFiles(project)
-        }
+    AnchoredPopup(choosing, { choosing = false }, anchor, Modifier.width(254.dp), alignEnd = false, dropDown = true) {
+        val tree by controller.folderTree.collectAsState()
         FolderTree(tree, folder) {
             folder = it
             query = ""
@@ -79,13 +78,12 @@ internal fun OfficeDirectory(controller: com.mio.state.OfficeController, project
 }
 
 @Composable
-private fun FolderTree(files: List<WorkspaceFile>?, current: String, choose: (String) -> Unit) {
+private fun FolderTree(tree: com.mio.state.OfficeController.Tree?, current: String, choose: (String) -> Unit) {
     var expanded by remember { mutableStateOf(officeFolders(listOf(current)).toSet() + current) }
     var selected by remember { mutableStateOf(current) }
     var query by remember { mutableStateOf("") }
-    val groups = remember(files) {
-        files.orEmpty().groupBy { it.relativePath.substringBeforeLast('/', "") }
-    }
+    val files = tree?.files
+    val groups = tree?.groups.orEmpty()
     val rows = remember(groups, expanded, query) {
         if (query.isBlank()) explorerRows(groups, expanded)
         else files.orEmpty().filter { it.isDirectory && it.relativePath.contains(query.trim(), true) }
@@ -93,7 +91,7 @@ private fun FolderTree(files: List<WorkspaceFile>?, current: String, choose: (St
     }
     val palette = LocalDeskPalette.current
     WindowGlass(shape = androidx.compose.foundation.shape.RoundedCornerShape(DeskGlassDefaults.MenuCornerRadius)) {
-        Column(Modifier.fillMaxWidth().padding(6.dp)) {
+        Column(Modifier.fillMaxWidth().animateContentSize(com.mio.motion.deskTween(210)).padding(6.dp)) {
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Text("工作区", fontSize = DeskType.caption, color = palette.textPrimary,
                     modifier = Modifier.weight(1f).clickable { selected = ""; query = "" }.padding(8.dp))

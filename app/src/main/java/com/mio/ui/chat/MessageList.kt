@@ -134,6 +134,7 @@ fun ChatMessageList(
             historyBar = historyBar,
             threadRunning = threadRunning,
             motionOf = { message, stage -> ChatStageFoldMemory.motion(threadId, message, stage) },
+            progressOf = { message, stage -> ChatStageFoldMemory.progress(threadId, message, stage) },
             overrideOf = { messageId, stageId -> ChatStageFoldMemory.override(threadId, messageId, stageId) },
             everLiveOf = { messageId, stageId -> ChatStageFoldMemory.everLive(threadId, messageId, stageId) },
             deliveryLookup = deliveryLookup,
@@ -336,10 +337,8 @@ fun ChatMessageList(
         foldGuardActive = true
         delay(FollowScrollFoldGuardMillis)
         foldGuardActive = false
-        if (follow && !listState.isScrollInProgress && listState.canScrollForward) {
-            withFrameNanos { }
-            if (follow && !listState.isScrollInProgress) startFollow()
-        }
+        // 手动展开是阅读行为，后续流式内容到来时再根据实际位置决定是否跟随。
+        if (listState.canScrollForward) follow = false
     }
 
     // ── 加载更早历史：顶部条状态、滚到顶自动加载、prepend 后恢复锚点 ──────────────────────────────
@@ -526,7 +525,7 @@ fun ChatMessageList(
                 ) { index, item ->
                     val itemModifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = if (index == 0) 0.dp else item.topGap)
+                        .padding(top = if (index == 0 || item is ChatStageReasoningItem || item is ChatStageToolGroupItem) 0.dp else item.topGap)
                         .animateItem(
                             // 所有消息单元自行从底部入场，只有历史分页栏单独淡入。
                             fadeInSpec = if (item.messageId == null) itemFadeIn else null,

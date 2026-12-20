@@ -27,8 +27,11 @@ internal const val CanvasProbe = """
 (() => {
   if (typeof app === 'undefined' || !app.map || !app.map._docLoaded) return null;
   const m = app.map, canvas = document.getElementById('document-canvas');
+  if (window.mioControls?.status()) return ["presentation",m.getCurrentPartNumber(),m.getNumberOfParts(),true,[]];
   if (!canvas || !canvas.clientWidth || !canvas.clientHeight ||
       canvas.style.visibility === 'hidden') return null;
+  window.mioControls?.markers();
+  if (document.body.classList.contains('mio-playing')) return null;
   const visible = e => e && e.getClientRects().length && getComputedStyle(e).visibility === 'visible';
   const root = document.getElementById('document-container');
   const rect = root?.getBoundingClientRect();
@@ -64,14 +67,14 @@ internal const val CanvasProbe = """
   }
   const kind=m.getDocType(), sheet=kind==='spreadsheet';
   return [kind,m.getCurrentPartNumber(),m.getNumberOfParts(),
-    !!document.getElementById('presenter-container'),sheet ? m._docLayer._partNames : []];
+    false,sheet ? m._docLayer._partNames : []];
 })()
 """
 
 @Composable
 internal fun ReaderInput(host: OfficeHost, modifier: Modifier) {
     var zoom by remember { mutableFloatStateOf(1f) }
-    Box(modifier.pointerInput(host) {
+    Box(modifier.readSelection(host).pointerInput(host) {
         detectTransformGestures { _, pan, scale, _ ->
             zoom *= scale
             if (zoom > 1.13f || zoom < .88f) {
@@ -102,12 +105,13 @@ internal fun ReaderBar(host: OfficeHost, info: CanvasInfo, images: List<String>,
         if (info.playing) {
             TextButton({ host.action("app.map.slideShowPresenter._slideShowNavigator.rewindEffect()") }) { Text("上一步") }
             TextButton({ host.action("app.map.slideShowPresenter._slideShowNavigator.dispatchEffect()") }) { Text("下一步") }
-            TextButton({ host.action("app.map.slideShowPresenter.endPresentation(true)") }) { Text("结束放映") }
+            TextButton({ host.action("window.mioControls.stop()") }) { Text("结束放映") }
             return@Row
         }
         val ppt = info.kind == "presentation"
         val sheet = info.kind == "spreadsheet"
-        if (ppt) TextButton({ host.action("app.dispatcher.dispatch('presentation-currentslide')") }) { Text("放映") }
+        if (sheet || info.kind == "text") TextButton({ host.copySelection() }) { Text("复制") }
+        if (ppt) TextButton({ host.action("window.mioControls.play()") }) { Text("放映") }
         if (ppt || sheet) {
             var selecting by remember { mutableStateOf(false) }
             TextButton({ host.part(info.index - 1) }, enabled = info.index > 0) { Text("‹") }

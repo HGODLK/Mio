@@ -21,6 +21,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.runtime.*
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
@@ -34,6 +38,7 @@ import com.mio.theme.LocalDeskPalette
 /** 仅就绪后挂载工作台，配置和失败恢复不依赖工作台。 */
 @Composable
 fun StartupGate(
+    graph: com.mio.AppGraph,
     launchStart: Long,
     state: AgentInitializationState,
     revealed: Boolean,
@@ -49,9 +54,26 @@ fun StartupGate(
     val ready = state is AgentInitializationState.Ready
     val exit = remember { Animatable(if (revealed) 815f else 0f) }
     val lastStatus = remember { mutableStateOf("正在初始化") }
-    LaunchedEffect(ready, state.takeUnless { ready }, revealed) {
+    val frame = remember(ready) { InitialFrame() }
+    var retry by remember { mutableIntStateOf(0) }
+    var timedOut by remember(ready, retry) { mutableStateOf(false) }
+    LaunchedEffect(ready, state.takeUnless { ready }, revealed, retry) {
         if (revealed) return@LaunchedEffect
         if (ready) {
+            lastStatus.value = "正在准备工作台"
+            val prepared = kotlinx.coroutines.withTimeoutOrNull(20000L) {
+                graph.workspace.state.first { it.projectId.isNotBlank() && !it.loading }
+                do {
+                    snapshotFlow { frame.drawn && frame.waiting == 0 }.first { it }
+                    withFrameNanos { }
+                    withFrameNanos { }
+                } while (frame.waiting > 0 || graph.workspace.state.value.loading)
+                true
+            }
+            if (prepared == null) {
+                timedOut = true
+                return@LaunchedEffect
+            }
             if (com.mio.motion.DeskMotionDurationScale.reduceMotion) exit.snapTo(815f)
             else exit.animateTo(815f, tween(815, easing = androidx.compose.animation.core.LinearEasing))
             onRevealed()
@@ -64,11 +86,16 @@ fun StartupGate(
     }
     Box(Modifier.fillMaxSize().then(if (revealed) Modifier else Modifier.background(launchBackground(light)))) {
         if (ready || revealed) {
-            Box(Modifier.fillMaxSize().graphicsLayer {
+            Box(Modifier.fillMaxSize().onPreviewKeyEvent { !revealed }.graphicsLayer {
                 val show = if (revealed) 1f else ease((exit.value - 355) / 460)
-                alpha = show
+                alpha = if (show == 0f) .001f else show
                 translationY = (1f - show) * 12.dp.toPx()
-            }) { content() }
+            }.drawWithContent {
+                drawContent()
+                if (!revealed && size.width > 0 && size.height > 0) frame.drawn = true
+            }) {
+                CompositionLocalProvider(LocalInitialFrame provides frame.takeUnless { revealed }) { content() }
+            }
         }
         if (!revealed) {
             Box(Modifier.fillMaxSize().pointerInput(Unit) {
@@ -76,7 +103,10 @@ fun StartupGate(
                     while (true) awaitPointerEvent().changes.forEach { it.consume() }
                 }
             }, contentAlignment = Alignment.Center) {
-                when (state) {
+                if (timedOut) {
+                    InitErrorCard(AgentInitializationState.Failed("工作台准备超时", true),
+                        { graph.workspace.refresh(); retry++ }, onOpenSettings, onViewLogs)
+                } else when (state) {
                     is AgentInitializationState.Failed -> InitErrorCard(state, onRetry, onOpenSettings, onViewLogs)
                     else -> MioLaunch(launchStart, light, lastStatus.value, { exit.value },
                         configure = state == AgentInitializationState.ConfigurationRequired,

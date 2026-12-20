@@ -70,6 +70,7 @@ class WorkspaceController(
         workbench?.selectWorkspace(project.id)
         currentProject = project
         loadedProjectId = null
+        refreshedSync = 0L
         val generation = ++projectGeneration
         documentGeneration++
         fileJob?.cancel()
@@ -81,8 +82,7 @@ class WorkspaceController(
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val rows = repository.listChildren(project)
-                    Triple(rows, runCatching { repository.changes(project) }.getOrElse { GitChangeSet() },
-                        repository.root(project).absolutePath)
+                    rows to repository.root(project).absolutePath
                 }
             }
             if (generation != projectGeneration || currentProject?.id != project.id) return@launch
@@ -96,13 +96,25 @@ class WorkspaceController(
             _state.update { it.copy(
                 projectId = project.id,
                 projectName = project.name,
-                rootPath = loaded.third,
+                rootPath = loaded.second,
                 directoryChildren = it.directoryChildren + ("" to loaded.first),
-                git = loaded.second,
                 loading = false,
             ) }
             if (_state.value.selectedPath == null) tabs.current?.let(::openFile)
+            val before = _state.value.git
+            val git = withContext(Dispatchers.IO) { runCatching { repository.changes(project) }.getOrNull() }
+            if (git != null && generation == projectGeneration && initialTree == directoryGeneration) {
+                _state.update { if (it.git === before) it.copy(git = git) else it }
+            }
         }
+    }
+
+    private var refreshedSync = 0L
+
+    fun refreshAfterSync(projectId: String, timestamp: Long) {
+        if (currentProject?.id != projectId || timestamp <= refreshedSync) return
+        refreshedSync = timestamp
+        refresh()
     }
 
     /** 展开目录时才读取单层；大目录不会在启动时被递归扫描。 */

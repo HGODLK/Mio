@@ -4,6 +4,12 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.toSize
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -108,14 +114,21 @@ fun SpreadsheetPreview(
     val totalWidth = widths.fold(rowHeaderWidth) { acc, width -> acc + width }
     // 单元格选中状态：点击切换选中/取消，选中框与底色用短时缓动过渡，重选中不重建网格。
     var selected by remember(rows) { mutableStateOf<Pair<Int, Int>?>(null) }
+    var origin by remember(rows) { mutableStateOf<Pair<Int,Int>?>(null) }
+    val bounds = remember(rows) { mutableMapOf<Pair<Int,Int>, Rect>() }
+    val range = selected?.let { CellRange(origin ?: it, it) }
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    fun copy() { range?.let { clipboard.setText(androidx.compose.ui.text.AnnotatedString(it.text(rows))) } }
     val selectedRef = selected
     val selectedText by animateColorAsState(if (selectedRef != null) palette.textPrimary else palette.textMuted, deskTween(140), label = "表格选中提示")
-    Column(modifier) {
+    Column(modifier.copyKeys(focus, ::copy)) {
         Row(
             Modifier.fillMaxWidth().height(26.dp).background(palette.low).padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
+                modifier = Modifier.weight(1f),
                 text = if (selectedRef != null) {
                     val (row, col) = selectedRef
                     val value = rows.getOrNull(row)?.getOrNull(col).orEmpty().ifBlank { "（空）" }
@@ -126,6 +139,8 @@ fun SpreadsheetPreview(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (selectedRef != null) Text("复制", color = palette.accent,
+                modifier = Modifier.clickable { copy() }.padding(horizontal = 8.dp), fontSize = DeskType.caption)
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             Box(Modifier.fillMaxSize().horizontalScroll(rememberScrollState())) {
@@ -156,7 +171,8 @@ fun SpreadsheetPreview(
                                 val isHeader = (headerRow && rowIndex == 0) || (rowIndex == 0 && columnWidths.isNotEmpty())
                                 val numeric = row.getOrNull(col)?.toDoubleOrNull() != null
                                 val cellRef = rowIndex to col
-                                val isSelected = selectedRef == cellRef
+                                DisposableEffect(bounds, cellRef) { onDispose { bounds.remove(cellRef) } }
+                                val isSelected = range?.contains(rowIndex, col) == true
                                 val baseBackground = if (isHeader) palette.high else if (rowIndex % 2 == 1) palette.low.copy(alpha = 0.42f) else Color.Transparent
                                 val cellBackground by animateColorAsState(if (isSelected) palette.accentSoft else baseBackground, deskTween(140), label = "单元格选中背景")
                                 val cellEdge by animateColorAsState(if (isSelected) palette.accent else palette.subtle, deskTween(140), label = "单元格选中边框")
@@ -165,7 +181,17 @@ fun SpreadsheetPreview(
                                     Modifier.width(width).height(34.dp)
                                         .background(cellBackground)
                                         .border(if (isSelected) 1.5.dp else 0.5.dp, cellEdge)
-                                        .clickable { selected = if (selectedRef == cellRef) null else cellRef }
+                                        .onGloballyPositioned { bounds[cellRef] = Rect(it.positionInRoot(), it.size.toSize()) }
+                                        .rangeInput(remember(bounds, cellRef) { Any() }, { _, _ ->
+                                            focus.requestFocus()
+                                            origin = cellRef
+                                            selected = cellRef
+                                        }, { delta ->
+                                            bounds[cellRef]?.let { start ->
+                                                bounds.entries.firstOrNull { it.value.contains(start.topLeft + delta) }
+                                                    ?.let { selected = it.key }
+                                            }
+                                        }, { _, _ -> })
                                         .padding(horizontal = 8.dp),
                                     contentAlignment = if (numeric) Alignment.CenterEnd else Alignment.CenterStart,
                                 ) {

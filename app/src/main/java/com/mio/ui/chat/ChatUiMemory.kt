@@ -129,25 +129,32 @@ internal object ChatStageFoldMemory {
     fun override(threadId: String, messageId: String, stageId: String): Boolean? =
         overrides[key(threadId, messageId, stageId)]
 
-    private val transitions = ConcurrentHashMap<String, Pair<Boolean, Any>>()
+    private class Fold(val expanded: Boolean, val progress: FoldProgress)
+    private val transitions = ConcurrentHashMap<String, Fold>()
 
     fun motion(thread: String, message: String, stage: String): Boolean? =
-        transitions[key(thread, message, stage)]?.first
+        transitions[key(thread, message, stage)]?.expanded
+
+    fun progress(thread: String, message: String, stage: String) =
+        transitions[key(thread, message, stage)]?.progress
 
     fun toggle(scope: kotlinx.coroutines.CoroutineScope, thread: String, item: ChatStageHeaderItem) {
         val id = key(thread, item.messageId, item.stageId)
-        val token = !item.expanded to Any()
+        val expand = !item.expanded
         if (!com.mio.motion.DeskMotionDurationScale.reduceMotion) {
+            val progress = transitions[id]?.progress ?: androidx.compose.animation.core.Animatable(if (expand) 0f else 1f)
+            val token = Fold(expand, progress)
             transitions[id] = token
             scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                 try {
-                    kotlinx.coroutines.delay(if (token.first) 270L else 210L)
+                    progress.animateTo(if (expand) 1f else 0f,
+                        com.mio.motion.deskTween(if (expand) ChatRevealEnterMillis else ChatRevealExitMillis))
                 } finally {
                     if (transitions.remove(id, token)) _revision.update { it + 1 }
                 }
             }
         }
-        setOverride(thread, item.messageId, item.stageId, token.first)
+        setOverride(thread, item.messageId, item.stageId, expand)
     }
 
     fun setOverride(threadId: String, messageId: String, stageId: String, expanded: Boolean) {

@@ -216,6 +216,7 @@ fun AnchoredPopup(
     anchorBounds: Rect,
     modifier: Modifier = Modifier,
     alignEnd: Boolean = true,
+    dropDown: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val progress = remember { Animatable(0f) }
@@ -249,8 +250,9 @@ fun AnchoredPopup(
             Box(modifier.graphicsLayer {
                 val p = progress.value
                 alpha = p
-                scaleX = scale.value
+                scaleX = if (dropDown) 1f else scale.value
                 scaleY = scaleX
+                if (dropDown) translationY = -10.dp.toPx() * (1f - p)
                 // 使用布局裁切后的真实弹层位置，窄窗和靠边菜单也从按钮处展开。
                 val x = (anchor.center.x - origin.x) / size.width.coerceAtLeast(1f)
                 val y = (anchor.center.y - origin.y) / size.height.coerceAtLeast(1f)

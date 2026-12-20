@@ -65,6 +65,7 @@ class OfficeController(
         listJob?.cancel()
         documentJob?.cancel()
         val savedPath = if (project.browserOnly) null else if (documents) documentPaths[project.id] else workbench.stateOf(project.id).officePath?.takeIf { OfficeFileTypes.isListed(it) && OfficeFileTypes.isOffice(it) }
+        tree.value = null
         _state.value = OfficeUiState(projectId = project.id, loading = true)
         launchList(project, projectId = project.id, preferred = savedPath, generation = ++listGeneration, silentMissing = true)
     }
@@ -87,8 +88,12 @@ class OfficeController(
     ) {
         listJob?.cancel()
         listJob = scope.launch {
-            val files = withContext(Dispatchers.IO) { officeFiles(project) }
+            val (index, files) = withContext(Dispatchers.IO) {
+                val index = Tree(repository.listFiles(project))
+                index to officeFiles(index.files)
+            }
             if (currentProject?.id != projectId || generation != listGeneration) return@launch
+            tree.value = index
             _state.update { it.copy(projectId = projectId, files = files) }
             val path = preferred?.takeIf { selected -> files.any { it.relativePath == selected } } ?: files.firstOrNull()?.relativePath
             if (path != null) {
@@ -215,20 +220,20 @@ class OfficeController(
         }
     }
 
-    internal suspend fun treeFiles(projectId: String): List<WorkspaceFile> {
-        val project = currentProject?.takeIf { it.id == projectId } ?: return emptyList()
-        return withContext(Dispatchers.IO) {
-            repository.listFiles(project)
-        }
+    internal class Tree(val files: List<WorkspaceFile>) {
+        val groups = files.groupBy { it.relativePath.substringBeforeLast('/', "") }
     }
+
+    private val tree = MutableStateFlow<Tree?>(null)
+    internal val folderTree = tree.asStateFlow()
 
     fun absoluteFile(path: String): File? {
         val project = currentProject ?: return null
         return runCatching { repository.safeFile(project, path) }.getOrNull()
     }
 
-    private fun officeFiles(project: Project): List<WorkspaceFile> =
-        OfficeFileTypes.filterListed(repository.listFiles(project)).filter { OfficeFileTypes.isOffice(it.relativePath) != documents }
+    private fun officeFiles(all: List<WorkspaceFile>): List<WorkspaceFile> =
+        OfficeFileTypes.filterListed(all).filter { OfficeFileTypes.isOffice(it.relativePath) != documents }
 
     /** 外部打开/分享的 MIME 统一由 OfficeFileTypes 提供，覆盖图片、音频与视频。 */
     private fun mimeTypeFor(path: String): String = OfficeFileTypes.mimeTypeOf(path)

@@ -120,6 +120,7 @@ fun ChatPane(
     val subagentState = subagentStates[selectedThreadId]
     val selectedSubagent = subagentState?.selectedItem
     var positioned by remember(selectedThreadId, selectedSubagent?.agentId) { mutableStateOf(false) }
+    com.mio.ui.startup.AwaitInitialLayout(selectedSubagent == null && thread != null && thread.messages.isNotEmpty() && !positioned)
     androidx.activity.compose.BackHandler(enabled = selectedSubagent != null && !shellState.sidebarOpen && !shellState.settingsOpen) {
         graph.agent.selectSubagent(selectedThreadId, null)
     }
