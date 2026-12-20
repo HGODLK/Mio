@@ -270,7 +270,7 @@ fun ChatPane(
                                 PanelButton(Icons.Rounded.Language, "浏览器", WorkbenchTab.BROWSER, WorkbenchTab.BROWSER in shellState.panes, WorkbenchTab.BROWSER) { graph.shell.togglePanel(it) }
                                 PanelButton(Icons.Rounded.Description, "文档", WorkbenchTab.DOCUMENTS, WorkbenchTab.DOCUMENTS in shellState.panes, WorkbenchTab.DOCUMENTS) { graph.shell.togglePanel(it) }
                                 PanelButton(Icons.Rounded.TableChart, "Office", WorkbenchTab.OFFICE, WorkbenchTab.OFFICE in shellState.panes, WorkbenchTab.OFFICE) { graph.shell.togglePanel(it) }
-                                DeskIconButton(Icons.Rounded.Usb, "USB 设备", { graph.agent.usb.visible.value = true })
+                                DeskIconButton(Icons.Rounded.Usb, "设备", { graph.agent.usb.visible.value = true })
                                 DeskIconButton(Icons.Rounded.Terminal, "终端", { graph.shell.toggleTerminalPanel() }, selected = shellState.terminalOpen)
                             }
                             if (showMaximize) {

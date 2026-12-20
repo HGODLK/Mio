@@ -29,6 +29,14 @@ val deskOneHostFiles = tasks.register<Sync>("deskOneHostFiles") {
     into(layout.buildDirectory.dir("generated/deskoneHost"))
 }
 
+val deviceTools by tasks.registering(Exec::class) {
+    val target = layout.buildDirectory.dir("generated/deviceAssets/"+runtimeAbi.get())
+    inputs.files(rootProject.files("runtime/device_tools.py","runtime/locks/devices.json","runtime/device_fd.c","runtime/desk-device.py"))
+    outputs.dir(target)
+    workingDir(rootProject.projectDir)
+    commandLine("python", "runtime/device_tools.py", runtimeAbi.get(), target.get().asFile)
+}
+
 android {
     namespace = "com.deskone"
     compileSdk = 37
@@ -49,6 +57,7 @@ android {
     sourceSets {
         getByName("main") {
             val abi = runtimeAbi.get()
+            assets.srcDir(layout.buildDirectory.dir("generated/deviceAssets/$abi").get().asFile)
             assets.srcDir(layout.buildDirectory.dir("generated/deskoneHost").get().asFile)
             assets.srcDir(layout.buildDirectory.dir("generated/officeAssets").get().asFile)
             assets.srcDir(File(runtimeOut, "$abi/assets"))
@@ -156,4 +165,4 @@ val buildOffice by tasks.registering(Exec::class) {
     outputs.dir(layout.buildDirectory.dir("generated/officeAssets"))
     commandLine("node", "build.mjs")
 }
-tasks.named("preBuild") { dependsOn(deskOneHostFiles, buildOffice) }
+tasks.named("preBuild") { dependsOn(deskOneHostFiles, buildOffice, deviceTools) }

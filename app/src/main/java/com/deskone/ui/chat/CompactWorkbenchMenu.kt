@@ -34,7 +34,7 @@ internal fun CompactWorkbenchMenu(graph: AppGraph, panes: List<WorkbenchTab>, te
                         graph.shell.togglePanel(tab)
                     }
                 }
-                PopupOption("USB 设备", null, false) {
+                PopupOption("设备", null, false) {
                     expanded = false
                     graph.agent.usb.visible.value = true
                 }

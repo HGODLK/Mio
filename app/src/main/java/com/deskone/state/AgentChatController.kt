@@ -1057,7 +1057,7 @@ class AgentChatController internal constructor(
     private suspend fun turnInstructions(thread: ChatThread, text: String): String {
         if (isNativeCommandText(text, thread.backend)) return ""
         return listOf(featureSettings.devicePathGuide(), featureSettings.promptInjection.value.effectivePerTurn,
-            library.injection(thread), library.officeHint(text, thread), usb.guide()).filter { it.isNotBlank() }.joinToString("\n")
+            library.injection(thread), library.officeHint(text, thread), usb.guide(text)).filter { it.isNotBlank() }.joinToString("\n")
     }
 
     fun send(threadId: String, rawText: String, images: List<AgentInputImage> = emptyList(), replaceMessageId: String? = null): Boolean {

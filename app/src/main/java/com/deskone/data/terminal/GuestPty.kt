@@ -547,8 +547,8 @@ class GuestPty(private val context: Context, private val scope: CoroutineScope) 
                 rootfs = root,
                 tmpDir = tmp.path,
                 manifest = manifest,
-                hostModules = listOf(com.deskone.engine.runtime.serialTool(context)),
-                overlayTargets = mapOf("desk-usb.py" to com.deskone.engine.runtime.SERIAL_TOOL),
+                hostModules = listOf(com.deskone.engine.runtime.serialTool(context), com.deskone.engine.runtime.deviceTools(context)),
+                overlayTargets = mapOf("desk-usb.py" to com.deskone.engine.runtime.SERIAL_TOOL, "device-tools" to com.deskone.engine.runtime.DEVICE_TOOLS),
                 extraEnv = mapOf(
                     "TERM" to "xterm-256color",
                     "COLORTERM" to "truecolor",

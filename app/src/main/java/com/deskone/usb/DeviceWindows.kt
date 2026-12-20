@@ -27,13 +27,24 @@ internal fun DeviceWindows(usb: UsbDevices) {
         val busy by usb.busy.collectAsState()
         LaunchedEffect(Unit) { usb.refresh() }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("USB 设备", Modifier.weight(1f), color = palette.textPrimary, style = MaterialTheme.typography.titleLarge)
-            TextButton(usb::refresh) { Text("刷新") }
+            Text("设备", Modifier.weight(1f), color = palette.textPrimary, style = MaterialTheme.typography.titleLarge)
+
             TextButton(close) { Text("完成") }
         }
-        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        var tab by remember { mutableIntStateOf(0) }
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+            listOf("USB","局域网","蓝牙").forEachIndexed { i, label ->
+                FilterChip(selected = tab == i, onClick = { tab = i }, label = { Text(label) })
+            }
+        }
+        Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(key(tab) { rememberScrollState() }), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            when (tab) {
+                1 -> { NetworkPanel(usb.network); return@Column }
+                2 -> { BluetoothPanel(usb.radio); return@Column }
+            }
+            UsbPanel(usb)
             if (message.isNotBlank()) Text(message, color = palette.danger)
-            if (devices.isEmpty()) Text("未发现串口设备。请用支持数据传输的 USB 线连接开发板。", color = palette.textSecondary)
+            if (devices.isNotEmpty()) Text("串口监视器", color = palette.textSecondary)
             for (device in devices) key(device.key) {
                 val session = sessions[device.key]
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -49,8 +60,8 @@ internal fun DeviceWindows(usb: UsbDevices) {
     request?.let { pending ->
         key(pending) {
             GlassPrompt({ pending.answer.complete(false) },
-                title = { Text("允许容器读写串口？") },
-                text = { Text(pending.session.label + "\n本次连接可以复位设备或烧录固件。请核对正在运行的命令，只允许你发起的操作。") },
+                title = { Text("允许容器访问设备？") },
+                text = { Text(pending.label + "\n请核对正在运行的命令，只允许你发起的操作。") },
                 confirmButton = { close -> TextButton({ pending.answer.complete(true); close() }) { Text("仅允许本次") } },
                 dismissButton = { close -> TextButton(close) { Text("拒绝") } })
         }
@@ -93,12 +104,15 @@ private fun SerialMonitor(session: SerialSession) {
             .background(palette.subtle, RoundedCornerShape(12.dp)).padding(10.dp).verticalScroll(scroll),
             fontFamily = MonoFamily, fontSize = DeskType.caption, color = palette.textPrimary)
     }
-    val command = session.command + " esptool flash-id"
+    val command = session.command + " monitor " + baud
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("容器检测 · 需安装 pyserial 和 esptool", Modifier.weight(1f), color = palette.textSecondary, fontSize = DeskType.detail)
+        Text("容器串口终端 · Ctrl+] 退出", Modifier.weight(1f), color = palette.textSecondary, fontSize = DeskType.detail)
         TextButton({ com.deskone.ui.chat.copyToClipboard(context, command) }) { Text("复制命令") }
     }
     SelectionContainer {
         Text(command, fontFamily = MonoFamily, color = palette.textPrimary, fontSize = DeskType.caption)
+    }
+    TextButton({ com.deskone.ui.chat.copyToClipboard(context, session.command + " pty " + baud) }) {
+        Text("复制虚拟串口命令")
     }
 }

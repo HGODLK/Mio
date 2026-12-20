@@ -18,7 +18,7 @@ internal class SerialSession(
     private val failed: (SerialSession) -> Unit,
 ) {
     val id = UUID.randomUUID().toString().replace("-", "")
-    val command = "python3 /opt/deskone/desk-usb.py $id"
+    val command = "desk-device serial $id"
     val speed = MutableStateFlow(baud)
     val active = MutableStateFlow(false)
     val monitor = MutableStateFlow("")

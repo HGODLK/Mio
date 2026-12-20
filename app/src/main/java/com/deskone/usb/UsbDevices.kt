@@ -13,7 +13,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 internal data class SerialDevice(val key: String, val label: String, val port: UsbSerialPort)
-internal class SerialApproval(val session: SerialSession) {
+internal class SerialApproval(val label: String, val session: SerialSession? = null) {
     val answer = CompletableDeferred<Boolean>()
 }
 
@@ -25,6 +25,7 @@ internal class UsbDevices(private val app: Context, private val scope: Coroutine
     val visible = MutableStateFlow(false)
     val message = MutableStateFlow("")
     val busy = MutableStateFlow<Set<String>>(emptySet())
+    private val deviceTerms = Regex("(?i)usb|ble\\b|蓝牙|串口|设备|局域网|调试|烧录|adb|fastboot|dfu|jtag|esp32|stm32|树莓派|开发板")
     private val gate = Mutex()
     private val manager = app.getSystemService(UsbManager::class.java)
     private val permission = app.packageName + ".USB_SERIAL_PERMISSION"
@@ -43,6 +44,16 @@ internal class UsbDevices(private val app: Context, private val scope: Coroutine
         }
     }
 
+    val radio = BluetoothLink(app, scope)
+    val network = LocalDevices(app, scope)
+    val raw = DeviceAccess(app, scope, radio, sessions) { label ->
+        gate.withLock {
+            val request = SerialApproval(label)
+            approval.value = request
+            try { withTimeoutOrNull(45000) { request.answer.await() } == true }
+            finally { approval.value = null }
+        }
+    }
     init {
         if (manager != null) {
             ContextCompat.registerReceiver(app, receiver, IntentFilter(permission).apply {
@@ -56,12 +67,17 @@ internal class UsbDevices(private val app: Context, private val scope: Coroutine
     }
 
     fun refresh() {
+        raw.refresh()
         val usb = manager ?: return
         scan?.cancel()
         scan = scope.launch {
             val found = withContext(Dispatchers.IO) {
                 runCatching {
-                    UsbSerialProber.getDefaultProber().findAllDrivers(usb).flatMap { driver ->
+                    val probe = UsbSerialProber.getDefaultProber()
+                    usb.deviceList.values.mapNotNull { device ->
+                        probe.probeDevice(device) ?: if (device.vendorId == 0x303a && device.productId == 0x1001)
+                            com.hoho.android.usbserial.driver.CdcAcmSerialDriver(device) else null
+                    }.flatMap { driver ->
                         driver.ports.map { port ->
                             val device = driver.device
                             val name = driver.javaClass.simpleName.removeSuffix("SerialDriver")
@@ -128,7 +144,7 @@ internal class UsbDevices(private val app: Context, private val scope: Coroutine
 
     private suspend fun confirm(session: SerialSession): Boolean = gate.withLock {
         if (session !in sessions.value.values) return false
-        val request = SerialApproval(session)
+        val request = SerialApproval(session.label, session)
         approval.value = request
         try { withTimeoutOrNull(45000) { request.answer.await() } == true }
         finally { approval.value = null }
@@ -145,7 +161,11 @@ internal class UsbDevices(private val app: Context, private val scope: Coroutine
         }
     }
 
-    fun guide(): String = sessions.value.values.joinToString("\n") {
-        "已映射 USB 串口 ${it.label}。用 ${it.command} esptool flash-id 检测，或在该命令后用脚本路径替代 esptool 及参数，脚本用 serial.serial_for_url(os.environ['DESKONE_SERIAL'])。需要 Python、pyserial，烧录需 esptool。每次连接由用户确认，写入前说明目标、固件和地址。"
+    fun guide(text: String): String = buildString {
+        if (sessions.value.isEmpty() && radio.connected.value.isEmpty() && !deviceTerms.containsMatchIn(text)) return@buildString
+        append("设备调试任务用 desk-device list 查看，USB 授权后用 desk-device usb ID lsusb 或将 lsusb 替换为 dfu-util、fastboot、adb、pyusb 脚本。无线调试使用 adb。蓝牙用 desk-device ble list/read/write/notify 或 spp。写入、刷机或擦除前先与用户核对目标和操作。")
+        for (session in sessions.value.values) {
+            append("\n已连接串口 ${session.label}。用 ${session.command} pty 波特率 创建虚拟串口，或传入脚本路径，脚本内 serial.serial_for_url(os.environ['DESKONE_SERIAL'])。")
+        }
     }
 }
