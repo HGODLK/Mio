@@ -92,6 +92,8 @@ fun OfficeTabPane(graph: AppGraph, modifier: Modifier = Modifier, documents: Boo
     val controller = if (documents) graph.documents else graph.office
     val palette = LocalDeskPalette.current
     val state by controller.state.collectAsState()
+    val source = state.selectedPath?.takeIf { it.substringAfterLast('.').lowercase() in setOf("docx", "xlsx", "pptx") }
+    var original by remember(state.projectId, source) { mutableStateOf(true) }
     Column(modifier.background(palette.base)) {
         Row(Modifier.fillMaxWidth().height(42.dp).padding(start = 10.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -102,6 +104,8 @@ fun OfficeTabPane(graph: AppGraph, modifier: Modifier = Modifier, documents: Boo
             state.statusMessage?.let {
                 Text(it, color = palette.textMuted, fontSize = DeskType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 170.dp).padding(horizontal = 4.dp))
             }
+            if (source != null) Text(if (original) "基础预览" else "原版排版", color = palette.accent, fontSize = DeskType.caption,
+                modifier = Modifier.clickable { original = !original }.padding(6.dp))
             DeskIconButton(Icons.Rounded.Refresh, "刷新文档列表", { controller.refresh() }, size = 30.dp, iconSize = 16.dp)
             Box(
                 Modifier.clip(RoundedCornerShape(8.dp)).background(palette.high).clickable { controller.openInAdjacentWindow() }.padding(horizontal = 9.dp, vertical = 6.dp),
@@ -127,7 +131,9 @@ fun OfficeTabPane(graph: AppGraph, modifier: Modifier = Modifier, documents: Boo
                         Modifier.fillMaxSize(),
                     )
                     else -> Box(Modifier.fillMaxSize()) {
-                        DocumentPreview(graph, state.document!!, state.selectedPath.orEmpty(), Modifier.fillMaxSize())
+                        val file = source?.let { controller.absoluteFile(it) }
+                        if (original && file != null) LocalOfficeView(file, Modifier.fillMaxSize())
+                        else DocumentPreview(graph, state.document!!, state.selectedPath.orEmpty(), Modifier.fillMaxSize())
                     }
                 }
             }

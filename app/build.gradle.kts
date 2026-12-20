@@ -50,6 +50,7 @@ android {
         getByName("main") {
             val abi = runtimeAbi.get()
             assets.srcDir(layout.buildDirectory.dir("generated/deskoneHost").get().asFile)
+            assets.srcDir(layout.buildDirectory.dir("generated/officeAssets").get().asFile)
             assets.srcDir(File(runtimeOut, "$abi/assets"))
             jniLibs.srcDir(File(runtimeOut, "$abi/jniLibs"))
         }
@@ -138,4 +139,19 @@ dependencies {
     testImplementation("net.sf.kxml:kxml2:2.3.0")
 }
 
-tasks.named("preBuild") { dependsOn(deskOneHostFiles) }
+val officeWeb = rootProject.file("office-web")
+val installOffice by tasks.registering(Exec::class) {
+    workingDir(officeWeb)
+    inputs.files(officeWeb.resolve("package.json"), officeWeb.resolve("package-lock.json"))
+    outputs.file(officeWeb.resolve("node_modules/.package-lock.json"))
+    val npm = if (System.getProperty("os.name").startsWith("Windows")) "npm.cmd" else "npm"
+    commandLine(npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund")
+}
+val buildOffice by tasks.registering(Exec::class) {
+    dependsOn(installOffice)
+    workingDir(officeWeb)
+    inputs.files(officeWeb.resolve("package-lock.json"), officeWeb.resolve("index.html"), officeWeb.resolve("build.mjs"))
+    outputs.dir(layout.buildDirectory.dir("generated/officeAssets"))
+    commandLine("node", "build.mjs")
+}
+tasks.named("preBuild") { dependsOn(deskOneHostFiles, buildOffice) }

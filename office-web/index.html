@@ -1,0 +1,34 @@
+<!doctype html><html lang="zh"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; media-src blob: data:; connect-src 'self'; worker-src 'self' blob:">
+<style>*{box-sizing:border-box}body{margin:0;background:#eee;color:#333;font:14px sans-serif;display:flex;flex-direction:column;height:100dvh}header{padding:5px;background:white;display:flex;align-items:center;gap:5px;overflow:auto;flex-shrink:0}button{border:0;border-radius:8px;padding:8px 12px;background:#e7edf4;white-space:nowrap}main{flex:1;min-height:0;overflow:hidden;position:relative}canvas{display:block}#status{margin:auto}</style>
+<header id="tools"><span id="status">本地排版中…</span></header><main id="host"></main>
+<script type="module">
+const host=document.querySelector('main'), bar=document.querySelector('header'), status=document.querySelector('#status');
+function button(label,action){const el=document.createElement('button');el.textContent=label;el.onclick=action;bar.append(el)}
+function fail(){status.textContent='无法载入，请切换到基础预览'}
+try{
+ const kind=location.hash.slice(1);
+ const file=await (await fetch('/source',{cache:'no-store'})).arrayBuffer();
+ if(kind==='pptx'){
+  const {createPptxViewer}=await import('./slides.js');
+  const view=createPptxViewer(host,{source:file,editable:false,readOnly:true,locale:'zh-CN',showToolbar:true,
+   onError:fail,onLoad:({slideCount})=>{status.textContent=slideCount+' 页';button('放映',()=>view.enterPresentation())}});
+ }else if(kind==='docx'){
+  const {DocxViewer}=await import('./engine/docx.mjs');
+  const canvas=document.createElement('canvas');host.append(canvas);
+  const doc=new DocxViewer(canvas,{cjkFallback:'sc'});
+  await doc.load(file);
+  status.textContent=doc.pageCount+' 页';
+  button('上一页',()=>doc.prevPage());button('下一页',()=>doc.nextPage());
+  button('适宽',()=>doc.fitWidth());button('整页',()=>doc.fitPage());
+  button('−',()=>doc.setScale(Math.max(.25,doc.getScale()/1.2)));
+  button('＋',()=>doc.setScale(Math.min(4,doc.getScale()*1.2)));
+  doc.fitWidth();
+ }else{
+  const {XlsxViewer}=await import('./engine/xlsx.mjs');
+  const sheet=new XlsxViewer(host,{cjkFallback:'sc'});
+  await sheet.load(file);bar.hidden=true;bar.style.display='none';
+ }
+}catch{fail()}
+</script></html>
