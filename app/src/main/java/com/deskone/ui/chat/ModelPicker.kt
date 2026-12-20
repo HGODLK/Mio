@@ -54,12 +54,14 @@ internal fun AgentModelPicker(
     setupHint: String?,
     busy: Boolean,
     replyUsage: ReplyUsage? = null,
+    trigger: Int = 0,
 ) {
     val palette = LocalDeskPalette.current
     var expanded by remember(thread.id, thread.backend) { mutableStateOf(false) }
     var anchor by remember { mutableStateOf(Rect.Zero) }
     val providers by graph.providers.providers.collectAsState()
     val channels by graph.agent.channels.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(trigger) { if (trigger > 0) expanded = true }
     var search by remember(expanded) { mutableStateOf("") }
     var confirm by remember(thread.id) { mutableStateOf<Pair<ProviderChoice, ProviderModelChoice>?>(null) }
     var page by remember(expanded) { mutableIntStateOf(0) }

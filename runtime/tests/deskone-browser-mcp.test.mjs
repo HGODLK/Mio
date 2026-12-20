@@ -81,7 +81,7 @@ test('initialize 与 tools/list 暴露完整 viewport 参数和截图坐标协�
   assert.equal(init.result.serverInfo.name, 'deskone_browser');
 
   const listed = await server.request(2, 'tools/list', {});
-  assert.equal(listed.result.tools.length, 1);
+  assert.deepEqual(listed.result.tools.map(item => item.name), ['browser', 'mcp_list', 'mcp_call']);
   const tool = listed.result.tools[0];
   assert.equal(tool.name, 'browser');
   const schema = tool.inputSchema;
@@ -243,4 +243,14 @@ test('旧版仅返回 image 的回复仍按单张图片兼容处理且未知方�
   assert.deepEqual(reply.result.content, [{ type: 'image', mimeType: 'image/png', data: 'AAAA' }]);
   const unknown = await server.request(41, 'no/such/method', {});
   assert.equal(unknown.error.code, -32601);
+});
+
+test('绑定工具通过当前会话转发，参数不能替换分派动作', async t => {
+  const server = startServer(t);
+  const args = { server: 'local', tool: 'lookup', arguments: { query: '示例' } };
+  const pending = server.request(61, 'tools/call', { name: 'mcp_call', arguments: args });
+  const request = await readRequest(server.dir);
+  assert.deepEqual(request.payload.args, { ...args, action: 'mcp_call' });
+  writeFileSync(request.path.replace(/\.req$/, '.out'), JSON.stringify({ result: 'ok' }));
+  assert.equal((await pending).result.content[0].text, 'ok');
 });

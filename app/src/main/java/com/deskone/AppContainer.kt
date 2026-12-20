@@ -40,6 +40,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 data class BootstrapState(val ready: Boolean = false, val error: String? = null)
 
 data class AppGraph(
+    val library: com.deskone.tools.Library,
     val shell: ShellController,
     val settings: SettingsController,
     val features: FeatureSettingsController,
@@ -112,7 +113,9 @@ class AppContainer(private val app: Application) {
                 val engineHost = EngineHost(app, scope)
                 val settingsController = SettingsController(app, preferences, engineHost, scope)
                 val featureSettings = FeatureSettingsController(app, preferences, engineHost, scope)
+                val library = com.deskone.tools.Library(app, secrets, workspaceRepository, scope)
                 val agentController = AgentChatController(
+                    library = library,
                     scope = scope,
                     threads = threadRepository,
                     engineHost = engineHost,
@@ -170,6 +173,7 @@ class AppContainer(private val app: Application) {
                 settingsController.refreshMemory()
 
                 graph = AppGraph(
+                    library = library,
                     shell = shell,
                     settings = settingsController,
                     features = featureSettings,

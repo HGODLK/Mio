@@ -242,6 +242,7 @@ private fun DeskOneReady(graph: AppGraph, lightTheme: Boolean, mode: DeskLayoutM
         }) {
             SidebarOverlay(graph, progress = drawer, onDismiss = { graph.shell.setSidebar(false) })
             DeskToast(shell.toast)
+            com.deskone.tools.ToolApproval(graph)
             if (shell.reviewOpen) com.deskone.ui.git.ChangeReviewDialog(graph)
             if (shell.filesOpen) FileChooser(graph, { graph.shell.setFiles(false) })
             if (shell.commandsOpen) CommandPalette(graph)

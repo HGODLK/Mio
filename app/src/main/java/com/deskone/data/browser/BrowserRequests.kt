@@ -98,7 +98,6 @@ class BrowserRequests(
     private suspend fun respond(graph: AppGraph, file: File, payload: JSONObject): JSONObject {
         val args = payload.getJSONObject("args")
         val action = args.getString("action")
-        val label = BrowserPilot.labels[action] ?: error("未知浏览器操作")
         val key = payload.getString("key")
         val id = graph.agent.threadCapabilities.value.entries.firstOrNull { it.value.browserKey == key }?.key
             ?: error("会话已失效")
@@ -107,6 +106,14 @@ class BrowserRequests(
         }
         val expires = payload.getLong("expires")
         check(expires > System.currentTimeMillis())
+        if (action == "mcp_list" || action == "mcp_call") {
+            val thread = graph.threads.thread(id) ?: error("会话已关闭")
+            return graph.library.mcp.respond(thread, args) {
+                graph.threads.selectedThreadId.value == id && id in graph.agent.runningThreads.value &&
+                    graph.agent.threadCapabilities.value[id]?.browserKey == key && expires > System.currentTimeMillis()
+            }
+        }
+        val label = BrowserPilot.labels[action] ?: error("未知浏览器操作")
         if (pilot == null) {
             val gate = CompletableDeferred<Boolean>()
             decision = gate
@@ -153,7 +160,7 @@ class BrowserRequests(
                 if (action == "screenshot" && reply.has("image")) {
                     // 成功截图（整张或局部）同步一份给 App 侧聊天数据通路；采集失败绝不影响 Agent 收到的原回复。
                     try {
-                        withContext(Dispatchers.Default) { captureStore.recordReply(id, reply) }
+                        withContext(Dispatchers.Default) { captureStore.recordReply(id, reply) }?.let { graph.library.artifacts.capture(id,it.png) }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {

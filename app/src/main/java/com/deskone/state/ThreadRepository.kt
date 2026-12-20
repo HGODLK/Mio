@@ -145,6 +145,23 @@ class ThreadRepository(
         return checkNotNull(thread(branch.id))
     }
 
+    internal fun cleanContext(source: ChatThread, history: String): ChatThread {
+        val next = ChatThread(id = "draft-" + UUID.randomUUID(), projectId = source.projectId,
+            title = source.title + " · 精选上下文", backend = source.backend, modelSource = source.modelSource,
+            modelChannelId = source.modelChannelId, modelChannelName = source.modelChannelName,
+            editContext = history.takeIf { it.isNotEmpty() }?.let { "以下为用户保留的历史记录\n$it\n\n" })
+        _threads.update { listOf(next) + it }
+        selectThread(next.id)
+        return next
+    }
+
+    internal fun restoreHistory(rows: List<ChatThread>) {
+        val known = _threads.value.map { it.id }.toSet()
+        val extra = rows.distinctBy { it.id }.filter { it.id !in known && it.messages.isNotEmpty() && project(it.projectId) != null }
+        _threads.update { it + extra }
+        flushPersist()
+    }
+
     fun newThread(backend: AgentBackend = prefs.agentBackend): ChatThread {
         return newInProject(_selectedProjectId.value, backend)
     }

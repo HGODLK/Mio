@@ -98,6 +98,7 @@ class AgentChatController internal constructor(
     val modelSources: ModelSourceStore,
     val preparedManager: PreparedSessionManager,
     val modelSwitch: ModelSwitchCoordinator,
+    private val library: com.deskone.tools.Library,
 ) {
     enum class HostPhase { DISCONNECTED, CONNECTING, CONNECTED, FAILED }
     data class HostState(val phase: HostPhase = HostPhase.DISCONNECTED, val error: String? = null)
@@ -558,6 +559,7 @@ class AgentChatController internal constructor(
     }
 
     private fun updateThread(threadId: String, transcript: AgentTranscript) {
+        library.usage.update { it + (threadId to (transcript.contextUsed to transcript.contextMax)) }
         val thread = threads.thread(threadId) ?: return
         val prefix = thread.editContext
         // 主机窗口 = 当前 transcript 已折叠出的消息；旧版 Claude 过时提示不算有效窗口内容（老数据在线打开时一并清掉）。
@@ -679,6 +681,7 @@ class AgentChatController internal constructor(
     }
 
     private fun setThreadRunning(threadId: String, running: Boolean) {
+        if (!running && threadId in _runningThreads.value) library.artifacts.finish(threadId)
         _runningThreads.update { current -> if (running) current + threadId else current - threadId }
     }
 
@@ -1095,6 +1098,7 @@ class AgentChatController internal constructor(
         if (images.isNotEmpty()) retryImages = optimistic.id to images
         _activeThreadId.value = threadId
         setThreadRunning(threadId, true)
+        if (!steering) threads.project(thread.projectId)?.let { library.artifacts.begin(thread, it, text) }
         threads.appendMessage(threadId, optimistic)
         if (images.isNotEmpty()) scope.launch {
             runCatching { sentImages.persist(optimistic.imageIds) }.onFailure { _notice.value = "图片未能保存到本地历史" }
@@ -1115,10 +1119,13 @@ class AgentChatController internal constructor(
                 // 编辑分支只在首次提交时附加上下文，界面单独显示本条提示词。
                 // 逐轮前置提示词只在提交给后端时注入；本地气泡与落盘历史保存的仍是用户输入的原话。
                 // 斜杠 / ! 命令保持裸文本，避免注入块破坏后端命令路由（/compact、/review、!bash 等）。
-                val perTurnPrompt = if (isNativeCommandText(text, thread.backend)) "" else featureSettings.promptInjection.value.effectivePerTurn
+                val perTurnPrompt = if (isNativeCommandText(text, thread.backend)) "" else listOf(
+                    featureSettings.promptInjection.value.effectivePerTurn, library.injection(thread)
+                ).filter { it.isNotBlank() }.joinToString("\n")
                 val outbound = applyPerTurnInjection(prefix + text, perTurnPrompt)
                 val receipt = opened.submit(runtime.key, outbound, clientMessageId, placement = if (steering) "steer" else "turn", images = images)
                 if (receipt.accepted) {
+                    library.rememberRequest(thread, text)
                     if (retryImages?.first == optimistic.id) retryImages = null
                     runtime.lastOutcome = "accepted"
                     updateUserMessage(threadId, optimistic.id) {

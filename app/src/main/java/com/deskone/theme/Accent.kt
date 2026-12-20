@@ -45,8 +45,7 @@ internal fun AccentChoices() {
     Row(Modifier.fillMaxWidth()) {
         Accent.entries.forEach { option ->
             Column(Modifier.weight(1f).clickable {
-                choice.value = option
-                context.getSharedPreferences("appearance", 0).edit().putString("accent", option.name).apply()
+                restoreAccent(context, option.name)
             }.padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(Modifier.size(30.dp).background(option.day, CircleShape), contentAlignment = Alignment.Center) {
                     if (current == option) Text("✓", color = Color.White)
@@ -55,4 +54,13 @@ internal fun AccentChoices() {
             }
         }
     }
+}
+
+internal fun savedAccent(context: android.content.Context): String =
+    context.getSharedPreferences("appearance", 0).getString("accent", null) ?: Accent.Blue.name
+
+internal fun restoreAccent(context: android.content.Context, name: String) {
+    val option = Accent.entries.find { it.name == name } ?: return
+    choice.value = option
+    context.getSharedPreferences("appearance", 0).edit().putString("accent", option.name).apply()
 }

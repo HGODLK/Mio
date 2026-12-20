@@ -3,4 +3,5 @@
     <files-path name="workspace" path="workspaces/" />
     <files-path name="runtime_workspace" path="runtime/rootfs/root/workspace/" />
     <files-path name="runtime_workspaces" path="runtime/rootfs/root/workspaces/" />
+    <files-path name="deliveries" path="deliveries/" />
 </paths>

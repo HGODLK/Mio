@@ -7,6 +7,12 @@ const key = process.argv[2];
 const dir = process.env.DESKONE_BROWSER_DIR || '/tmp/deskone-browser';
 const send = value => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...value }) + '\n');
 const calls = new Map();
+const registry = { name: 'mcp_list', description: '列出本项目与当前 Agent 已绑定的外部 MCP 工具及参数定义。',
+  inputSchema: { type: 'object', properties: {} } };
+const invoke = { name: 'mcp_call', description: '使用 mcp_list 返回的服务器 id、工具名和参数调用外部工具。',
+  inputSchema: { type: 'object', required: ['server', 'tool', 'arguments'], properties: {
+    server: { type: 'string' }, tool: { type: 'string' }, arguments: { type: 'object' },
+  } } };
 const tool = {
   name: 'browser',
   description: [
@@ -87,8 +93,10 @@ createInterface({ input: process.stdin }).on('line', line => {
   const { id, method, params } = message;
   if (method === 'initialize') send({ id, result: { protocolVersion: params.protocolVersion,
     capabilities: { tools: {} }, serverInfo: { name: 'deskone_browser', version: '1.1.0' } } });
-  else if (method === 'tools/list') send({ id, result: { tools: [tool] } });
-  else if (method === 'tools/call' && params?.name === tool.name) void call(id, params.arguments);
+  else if (method === 'tools/list') send({ id, result: { tools: [tool, registry, invoke] } });
+  else if (method === 'tools/call' && [registry.name, invoke.name].includes(params?.name))
+    void call(id, { ...params.arguments, action: params.name });
+  else if (method === 'tools/call' && params?.name === tool.name && !params.arguments?.action?.startsWith?.('mcp_')) void call(id, params.arguments);
   else if (method === 'notifications/cancelled') calls.get(params.requestId)?.abort();
   else if (method === 'ping') send({ id, result: {} });
   else if (id !== undefined) send({ id, error: { code: -32601, message: 'Unknown method' } });

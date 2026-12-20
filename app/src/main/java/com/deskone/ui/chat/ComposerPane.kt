@@ -114,6 +114,7 @@ import com.deskone.state.VisualPolicy
 import com.deskone.state.platformModes
 import com.deskone.theme.DeskType
 import com.deskone.theme.LocalDeskPalette
+import com.deskone.tools.Page
 import com.deskone.ui.components.AnchoredPopup
 import com.deskone.ui.components.DeskBackdropGlass
 import com.deskone.ui.components.DeskGlassDefaults
@@ -262,7 +263,16 @@ fun ComposerPane(
     }
     val canSend = if (child != null) draft.isNotBlank() && !childSending && !busyOptions else setupHint == null && caps != null && !busyOptions && !imageBusy &&
         (draft.isNotBlank() || pendingImages.isNotEmpty() || editingThis?.imageIds?.isNotEmpty() == true) && supportsOrNoImages(pendingImages.size, supportsImages)
+    val actions = remember(thread.id) { ComposerActions(graph) }
+    val commands = shortcuts(graph, thread, if (child == null) draft else "")
+    actions.panel?.let { p ->
+        com.deskone.tools.Toolkit(graph, thread, p, { onDraftChange(draft + it) }) { actions.panel = null }
+    }
+    fun choose(item: Shortcut) = actions.choose(item, thread, caps, setupHint, busyOptions, onDraftChange) {
+        mention = androidx.compose.ui.text.TextRange(0)
+    }
     fun submit() {
+        if (commands.isNotEmpty()) { choose(commands.first()); return }
         if (!canSend) return
         val images = pendingImages.map { AgentInputImage(it.image.mediaType, it.image.base64, it.image.name) }
         if (onSend(images)) {
@@ -291,6 +301,7 @@ fun ComposerPane(
                 target = dropTarget,
             ),
     ) {
+        SlashMenu(commands, ::choose)
         // 模型切换：输入框上方 2dp 细进度条；完成或失败后底部控制区用 160ms 淡入恢复。
         AnimatedVisibility(visible = switching, enter = fadeIn(deskTween(100)), exit = fadeOut(deskTween(160))) {
             Box(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 4.dp)) {
@@ -413,6 +424,7 @@ fun ComposerPane(
                     }
                     AnchoredPopup(expanded = addExpanded, onDismiss = { addExpanded = false }, anchorBounds = plusAnchor, alignEnd = false, modifier = Modifier.width(210.dp)) {
                         PopupCard {
+                            PopupOption("工具与资料库", "上下文、MCP、备份与产物", false) { actions.panel = Page.HOME; addExpanded = false }
                             PopupOption("引用文件", null, false) { mention = displayField.selection; addExpanded = false }
                             val imageDisabledReason = when {
                                 !supportsImages -> "当前模型不支持图片"
@@ -433,7 +445,7 @@ fun ComposerPane(
                     }
                     Spacer(Modifier.width(4.dp))
                     Box(Modifier.weight(0.42f), contentAlignment = Alignment.CenterStart) {
-                        if (setupHint == null) PermissionModeChip(graph, thread, caps, busyOptions)
+                        if (setupHint == null) PermissionModeChip(graph, thread, caps, busyOptions, actions.openPermission)
                         else Text("前往设置", Modifier.clip(RoundedCornerShape(10.dp)).clickable {
                             graph.shell.openSettings(SettingsSection.MODELS)
                         }.padding(7.dp), color = palette.accent, fontSize = DeskType.detail, maxLines = 1)
@@ -444,7 +456,7 @@ fun ComposerPane(
                                 CircularProgressIndicator(color = palette.accent, strokeWidth = 1.5.dp, modifier = Modifier.size(13.dp))
                                 Spacer(Modifier.width(5.dp))
                             }
-                            AgentModelPicker(graph, thread, caps, setupHint, busyOptions, replyUsage = replyUsage)
+                            AgentModelPicker(graph, thread, caps, setupHint, busyOptions, replyUsage = replyUsage, trigger = actions.openModel)
                         }
                     }
                     Spacer(Modifier.width(6.dp))
@@ -502,7 +514,7 @@ internal fun SendActionButton(streaming: Boolean, enabled: Boolean, onStop: () -
 }
 
 @Composable
-private fun PermissionModeChip(graph: AppGraph, thread: ChatThread, caps: AgentSessionCapabilities?, busy: Boolean) {
+private fun PermissionModeChip(graph: AppGraph, thread: ChatThread, caps: AgentSessionCapabilities?, busy: Boolean, trigger: Int) {
     val palette = LocalDeskPalette.current
     var expanded by remember { mutableStateOf(false) }
     var anchor by remember { mutableStateOf(Rect.Zero) }
@@ -519,6 +531,7 @@ private fun PermissionModeChip(graph: AppGraph, thread: ChatThread, caps: AgentS
     }
     val icon = if (caps.mode?.contains("bypass", ignoreCase = true) == true || caps.mode in setOf("full-access", "danger-full-access")) Icons.Rounded.LockOpen else Icons.Rounded.Shield
     val enabled = modes.isNotEmpty() && !busy
+    androidx.compose.runtime.LaunchedEffect(trigger) { if (trigger > 0 && enabled) expanded = true }
 
     Box(Modifier.onGloballyPositioned { anchor = it.boundsInWindow() }) {
         Row(
