@@ -265,4 +265,25 @@ class SubagentManagerTest {
         assertEquals(2500L, subagentDurationMs(finished, 99_000L))
         assertEquals(4000L, subagentDurationMs(running, 6000L))
     }
+
+    @Test fun 继续派发给已完成子代理时按实际执行信号恢复状态() {
+        val manager = SubagentManager()
+        fun send(e: JSONObject) = manager.applyEvents("t", listOf(e))
+        fun item() = manager.states.value.getValue("t").items.single()
+        send(event("subagent.start").put("agentId", "a").put("parentCallId", "c").put("parentAgentId", "main"))
+        send(event("tool.result", 1100).put("callId", "c"))
+        assertTrue(item().running)
+        send(event("subagent.end", 2000).put("agentId", "a").put("status", "completed"))
+        send(event("subagent.progress", 2100).put("agentId", "a").put("usage", JSONObject().put("total", 21)))
+        send(event("assistant.delta", 1600).put("parentCallId", "c"))
+        assertEquals(SubagentStatus.COMPLETED, item().status)
+        send(event("subagent.progress", 3000).put("agentId", "a"))
+        assertTrue(item().running)
+        assertEquals(0L, item().endedAtMs)
+        send(event("subagent.end", 4000).put("agentId", "a").put("status", "completed"))
+        send(event("tool.call", 5000).put("parentCallId", "c").put("callId", "read").put("name", "read"))
+        send(event("subagent.end", 4000).put("agentId", "a").put("status", "completed"))
+        assertTrue(item().running)
+        assertEquals(1, manager.states.value.getValue("t").runningCount)
+    }
 }

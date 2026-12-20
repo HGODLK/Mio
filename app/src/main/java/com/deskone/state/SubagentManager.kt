@@ -62,6 +62,7 @@ internal class SubagentManager {
         var durationMs: Long? = null
         var startedAtMs: Long = 0L
         var endedAtMs: Long = 0L
+        var lastActivityMs: Long = 0L
         /** 是否见过 subagent.start / progress / end；仅由 lane 普通事件创建时是占位 lane。 */
         var lifecycleSeen: Boolean = false
         /** 父工具调用结果先把 lane 置为结束；之后若又收到 progress 则恢复运行态（后台子代理）。 */
@@ -213,6 +214,10 @@ internal class SubagentManager {
     private fun routeToLane(thread: ThreadLanes, parentCallId: String, event: JSONObject): Boolean {
         val lane = laneForLaneId(thread, parentCallId, event)
         if (lane.startedAtMs == 0L) lane.startedAtMs = timeOf(event)
+        when (jsonStr(event, "type")) {
+            "assistant.attempt.start", "assistant.delta", "tool.call", "tool.progress", "tool.output", "turn.start" ->
+                resumeLane(lane, event)
+        }
         if (jsonStr(event, "type") == "tool.call") {
             jsonStr(event, "callId")?.let { thread.toolCallLane[it] = lane.laneId }
         }
@@ -246,17 +251,32 @@ internal class SubagentManager {
         if (lane.startedAtMs == 0L) lane.startedAtMs = at
     }
 
+    /** 同一子代理可以继续接收任务，后续执行不一定再发 start。 */
+    private fun resumeLane(lane: Lane, event: JSONObject) {
+        val time = jsonLong(event, "time")
+        if (time != null && time < lane.endedAtMs) return
+        if (time != null) lane.lastActivityMs = maxOf(lane.lastActivityMs, time)
+        if (lane.status == SubagentStatus.RUNNING) return
+        if (!lane.endedByToolResult) {
+            lane.startedAtMs = timeOf(event)
+            lane.durationMs = null
+            lane.summary = null
+            lane.lastTool = null
+        }
+        lane.lifecycleSeen = true
+        lane.status = SubagentStatus.RUNNING
+        lane.endedAtMs = 0L
+        lane.endedByToolResult = false
+    }
+
     private fun subagentProgress(thread: ThreadLanes, event: JSONObject): Boolean {
         val agentId = jsonStr(event, "agentId") ?: return false
         val lane = laneForAgentOrCreate(thread, agentId)
         lane.lifecycleSeen = true
         if (lane.startedAtMs == 0L) lane.startedAtMs = timeOf(event)
-        if (lane.endedByToolResult) {
-            // 父工具调用先返回不代表后台子代理已结束；还能收到进度就恢复运行态。
-            lane.status = SubagentStatus.RUNNING
-            lane.endedAtMs = 0L
-            lane.endedByToolResult = false
-        }
+        // 单独补报的 token 数量不能把已结束的任务重新点亮。
+        val usageOnly = event.has("usage") && !event.has("summary") && !event.has("lastTool")
+        if (!usageOnly || lane.endedByToolResult) resumeLane(lane, event)
         jsonStr(event, "summary")?.let { lane.summary = it }
         jsonStr(event, "lastTool")?.let { lane.lastTool = it }
         event.optJSONObject("usage")?.let { applyUsage(lane, it) }
@@ -267,6 +287,7 @@ internal class SubagentManager {
         val agentId = jsonStr(event, "agentId") ?: return false
         val lane = laneForAgentOrCreate(thread, agentId)
         lane.lifecycleSeen = true
+        if ((jsonLong(event, "time") ?: Long.MAX_VALUE) < lane.lastActivityMs) return false
         lane.status = subagentStatusOf(jsonStr(event, "status"))
         lane.endedByToolResult = false
         jsonStr(event, "summary")?.let { lane.summary = it }
@@ -280,7 +301,9 @@ internal class SubagentManager {
     private fun toolResultSettled(thread: ThreadLanes, event: JSONObject): Boolean {
         val callId = jsonStr(event, "callId") ?: return false
         val lane = thread.lanes[callId] ?: return false
-        if (lane.status != SubagentStatus.RUNNING || lane.background) return false
+        // 有独立父会话标识的子线程以自身生命周期为准，派发工具返回只代表已提交。
+        if (lane.status != SubagentStatus.RUNNING || lane.background ||
+            (lane.parentAgentId != null && !event.optBoolean("isError", false))) return false
         lane.status = if (event.optBoolean("isError", false)) SubagentStatus.FAILED else SubagentStatus.COMPLETED
         lane.endedAtMs = timeOf(event)
         if (lane.agentId == "agy:$callId") lane.summary = (jsonStr(event, "errorText") ?: jsonStr(event, "text"))?.take(4000)
@@ -294,6 +317,7 @@ internal class SubagentManager {
         val callId = jsonStr(request, "callId")
         val agentId = resolveRequestAgentId(thread, request, callId) ?: return false
         val lane = laneForAgentOrCreate(thread, agentId)
+        resumeLane(lane, event)
         val toolName = jsonStr(request, "toolName") ?: "tool"
         val argsJson = request.optJSONObject("input")?.toString() ?: "{}"
         val view = runCatching { DshToolPresenter.describe(toolName, argsJson) }.getOrNull()
@@ -321,6 +345,7 @@ internal class SubagentManager {
         val lane = laneForAgentOrCreate(thread, agentId)
         val questions = request.optJSONArray("questions") ?: JSONArray()
         val question = (0 until questions.length()).mapNotNull { questions.optJSONObject(it) }.firstOrNull() ?: return false
+        resumeLane(lane, event)
         val rawOptions = question.optJSONArray("options") ?: JSONArray()
         val options = (0 until rawOptions.length()).mapNotNull { index ->
             val option = rawOptions.optJSONObject(index) ?: return@mapNotNull null
