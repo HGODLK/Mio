@@ -2,19 +2,13 @@ package com.mio.state
 
 import com.mio.engine.runtime.PhoneStorage
 import java.io.File
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
-/** 只暴露已授权的挂载点和匹配的共享目录，不把私人文件清单放入提示词。 */
-internal suspend fun FeatureSettingsController.devicePathGuide(): String {
-    if (!fullAccessActive() || runtimeRestartPending.value) return ""
-    val guide = withContext(Dispatchers.IO) {
-        val root = File(PhoneStorage.hostRoot())
-        if (!root.canRead()) return@withContext ""
-        val shared = root.listFiles()?.filter { it.isDirectory }?.map { it.name }.orEmpty()
-        devicePathHint(root.path, shared)
-    }
-    return if (fullAccessActive() && !runtimeRestartPending.value) guide else ""
+/** 主机启动时仅在全盘挂载模式下生成原生提示，不将文件清单拼入消息。 */
+internal fun devicePathGuide(): String {
+    val root = File(PhoneStorage.hostRoot())
+    if (!root.canRead()) return ""
+    val shared = root.listFiles()?.filter { it.isDirectory }?.map { it.name }.orEmpty()
+    return devicePathHint(root.path, shared)
 }
 
 internal fun devicePathHint(root: String, names: List<String>): String {

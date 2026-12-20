@@ -548,7 +548,9 @@ class GuestPty(private val context: Context, private val scope: CoroutineScope) 
                 tmpDir = tmp.path,
                 manifest = manifest,
                 phoneStorageBinds = if (com.mio.data.workspace.directAllowed(context))
-                    com.mio.engine.runtime.PhoneStorage.binds() else emptyList(),
+                    com.mio.engine.runtime.PhoneStorage.binds()
+                else if (com.mio.data.workspace.workspaceGranted(context) &&
+                    com.mio.data.workspace.readableWorkspace(directory)) listOf(directory) else emptyList(),
                 hostModules = listOf(com.mio.engine.runtime.serialTool(context), com.mio.engine.runtime.deviceTools(context)),
                 overlayTargets = mapOf("desk-usb.py" to com.mio.engine.runtime.SERIAL_TOOL, "device-tools" to com.mio.engine.runtime.DEVICE_TOOLS),
                 extraEnv = mapOf(

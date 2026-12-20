@@ -117,6 +117,7 @@ class AppContainer(private val app: Application) {
                 val featureSettings = FeatureSettingsController(app, preferences, engineHost, scope)
                 val library = com.mio.tools.Library(app, secrets, workspaceRepository, scope)
                 val agentController = AgentChatController(
+                    claudeProjects = com.mio.engine.files.GuestFiles.rootfs(app).resolve("root/.claude/projects"),
                     activeBackend = settingsController.agentBackend,
                     usb = com.mio.usb.UsbDevices(app, scope),
                     library = library,
@@ -140,12 +141,11 @@ class AppContainer(private val app: Application) {
                 val providerController = ProviderController(app, scope, agentController, engineHost, secrets)
                 val workspaceManager = WorkspaceManagerController(app, workspaceRepository, threadRepository, scope, workbench)
                 scope.launch {
-                    kotlinx.coroutines.flow.combine(featureSettings.fileAccessMode, featureSettings.fullAccessGranted) { _, _ ->
-                        featureSettings.fullAccessActive()
-                    }.collect { enabled ->
+                    featureSettings.fullAccessGranted.collect { enabled ->
                         if (enabled) threadRepository.setProjects(workspaceRepository.enableDirectAccess())
                     }
                 }
+                featureSettings.observeWorkspaceMount(threadRepository)
                 val initializationController = AgentInitializationController(
                     scope = scope,
                     engineHost = engineHost,

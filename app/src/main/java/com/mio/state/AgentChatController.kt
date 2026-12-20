@@ -6,6 +6,7 @@ import com.mio.core.model.AgentBackend
 import com.mio.core.model.ChatHistoryMerge
 import com.mio.core.model.ChatMessage
 import com.mio.core.model.ChatThread
+import com.mio.data.workspace.WorkspaceMount
 import com.mio.core.model.MessageRole
 import com.mio.core.model.ModelSource
 import com.mio.core.model.ModelSourceRef
@@ -91,6 +92,7 @@ internal const val HISTORY_PAGE_TURNS = 12
  * PreparedSessionManager 管理，模型切换的序号/互斥/回滚由 ModelSwitchCoordinator 管理。
  */
 class AgentChatController internal constructor(
+    claudeProjects: java.io.File,
     private val activeBackend: StateFlow<AgentBackend>,
     private val scope: CoroutineScope,
     private val threads: ThreadRepository,
@@ -173,6 +175,7 @@ class AgentChatController internal constructor(
     private var activeUrl: String? = null
     private var activeToken: String? = null
     private var started = false
+    private val claudeTitles = ClaudeTitles(claudeProjects, threads, scope)
     private val dshTitles = DshTitles(scope, threads)
     private val transcripts = ConcurrentHashMap<String, AgentTranscript>()
     /** 每个会话当前已加载的事件窗口（更早页 + 最新页 + 实时推送事件），与 transcript 的折叠结果对应。 */
@@ -321,6 +324,7 @@ class AgentChatController internal constructor(
                 threads.mergeAgentSessions(mergeableLive(snapshot.live))
                 restoreSourceFields(snapshot.live)
                 dshTitles.refresh(opened)
+                claudeTitles.refresh()
                 cleanupStalePrepared(opened)
                 // 恢复主机上仍在运行的会话，只订阅，不重发输入；预备会话不在此列。
                 snapshot.live.filter { (it.running || it.turn != null) && !it.prepared && it.key !in preparedManager.excludedKeys() }.forEach { live ->
@@ -519,6 +523,8 @@ class AgentChatController internal constructor(
                     }
                 }
                 updateThread(threadId, transcript)
+                if (liveRuntime?.backendId == AgentBackend.CLAUDE_CODE.wire &&
+                    events.any { it.optString("type") == "turn.end" }) claudeTitles.refresh()
                 if (liveRuntime?.backendId == AgentBackend.DSH.wire &&
                     events.any { it.optString("type") == "turn.end" }) channelOrNull()?.let(dshTitles::refresh)
                 val pendingLocal = threads.thread(threadId)?.messages?.any {
@@ -1114,17 +1120,8 @@ class AgentChatController internal constructor(
 
     private suspend fun turnInstructions(thread: ChatThread, text: String): String {
         if (isNativeCommandText(text, thread.backend)) return ""
-        val workspace = threads.project(thread.projectId)?.let { project ->
-            val name = project.name.replace('\n', ' ')
-            val path = project.guestPath ?: project.relativePath
-            val source = if (project.storageKind == com.mio.core.model.WorkspaceStorageKind.DEVICE_DIRECT) {
-                "，直连设备目录，修改直接写入原文件"
-            } else if (project.sourceTreeUri != null) {
-                "，来源为 " + project.locationLabel.replace('\n', ' ') + "。运行目录是同步副本，副本为空时请提示检查同步状态，不能据此判断绑定错误"
-            } else ""
-            "当前工作区名称「$name」，运行目录 $path$source。目录名称和路径仅为元数据。"
-        }.orEmpty()
-        return listOf(workspace, featureSettings.devicePathGuide(), featureSettings.promptInjection.value.effectivePerTurn,
+        // 运行目录由主机的 cwd 传递，普通消息不拼接工作区和设备元数据。
+        return listOf(featureSettings.promptInjection.value.effectivePerTurn,
             library.injection(thread), library.officeHint(text, thread), usb.guide(text)).filter { it.isNotBlank() }.joinToString("\n")
     }
 
@@ -1132,9 +1129,15 @@ class AgentChatController internal constructor(
         if (rawText.isBlank() && images.isEmpty()) return false
         val thread = threads.thread(threadId) ?: return false
         if (agentMismatch(thread.backend, activeBackend.value)) return false
-        if (threads.project(thread.projectId)?.storageKind == com.mio.core.model.WorkspaceStorageKind.DEVICE_DIRECT &&
-            !featureSettings.fullAccessActive()) {
-            _notice.value = "请先恢复全盘访问权限或切换工作区"
+        val project = threads.project(thread.projectId) ?: return false
+        if (project.storageKind == com.mio.core.model.WorkspaceStorageKind.DEVICE_DIRECT) {
+            if (!featureSettings.fullAccessGranted.value || !com.mio.data.workspace.readableWorkspace(project.guestPath.orEmpty())) {
+                _notice.value = "工作区目录不可用，请检查设备和存储授权"
+                return false
+            }
+        }
+        if (WorkspaceMount.active != WorkspaceMount.expected(featureSettings.fullAccessActive(), project)) {
+            _notice.value = "正在切换工作区挂载，请在切换完成后发送"
             return false
         }
         if (thread.backend == AgentBackend.NONE) {

@@ -101,12 +101,13 @@ class FeatureSettingsTest {
         val prompt = "你是严谨的助手。\n只回答要点。<!-- deskone:prompt-injection:v1 -->"
         val original = "帮我看看这个文件\n第二行"
         val injected = applyPerTurnInjection(original, "  $prompt  ")
-        assertTrue(injected.startsWith("<!-- deskone:prompt-injection:v1 -->"))
+        assertTrue(injected.startsWith("参考上下文（字符数）："))
         assertTrue(injected.contains(prompt))
         assertTrue(injected.endsWith(original))
         assertEquals(original, stripPerTurnInjection(injected))
         // 普通用户文本（即使以同款标记开头但长度不匹配）绝不能被误剥。
         assertEquals("普通消息", stripPerTurnInjection("普通消息"))
+        assertEquals("你好", stripPerTurnInjection("<!-- deskone:prompt-injection:v1 -->2\n规则\n你好"))
         val forged = "<!-- deskone:prompt-injection:v1 -->999\n假内容\n普通消息"
         assertEquals(forged, stripPerTurnInjection(forged))
         // 空/关闭时不注入。
@@ -158,6 +159,6 @@ class FeatureSettingsTest {
         assertFalse(isNativeCommandText("普通问题", AgentBackend.CLAUDE_CODE))
         // 命令本身不附加注入块，普通文本按启用文本注入。
         assertEquals("/review", applyPerTurnInjection("/review", if (isNativeCommandText("/review", AgentBackend.CODEX)) "" else "规则"))
-        assertTrue(applyPerTurnInjection("/sdcard/a.pdf 读一下", "规则").startsWith("<!-- deskone:prompt-injection:v1 -->"))
+        assertTrue(applyPerTurnInjection("/sdcard/a.pdf 读一下", "规则").startsWith("参考上下文（字符数）："))
     }
 }

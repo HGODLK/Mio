@@ -7,7 +7,8 @@ import com.mio.core.model.AgentBackend
  * 用固定标记 + 字符长度封装注入块；主机回显/历史回放时按长度剥掉，不依赖当前设置（用户之后改提示词也能正确剥离旧消息）。
  */
 
-private const val InjectionMarker = "<!-- deskone:prompt-injection:v1 -->"
+private const val InjectionMarker = "参考上下文（字符数）："
+private const val LegacyMarker = "<!-- deskone:prompt-injection:v1 -->"
 /** 常见顶级目录名；"/sdcard 里的照片整理一下" 这类以目录开头的普通提问不能当斜杠命令而跳过注入。 */
 private val TopLevelDirectoryNames = setOf(
     "sdcard", "storage", "tmp", "root", "home", "etc", "var", "usr", "proc", "sys", "dev", "data",
@@ -23,12 +24,15 @@ internal fun applyPerTurnInjection(text: String, prompt: String): String {
 
 /** 剥离消息开头的逐轮注入块；不是注入格式的普通文本（包括用户自己写的同款标记但长度不对）原样返回。 */
 internal fun stripPerTurnInjection(text: String): String {
-    if (!text.startsWith(InjectionMarker)) return text
-    val lengthStart = InjectionMarker.length
+    val lengthStart = when {
+        text.startsWith(InjectionMarker) -> InjectionMarker.length
+        text.startsWith(LegacyMarker) -> LegacyMarker.length
+        else -> return text
+    }
     val lineEnd = text.indexOf('\n', lengthStart)
     if (lineEnd <= lengthStart) return text
     val declared = text.substring(lengthStart, lineEnd).toIntOrNull() ?: return text
-    if (declared < 0) return text
+    if (declared < 0 || declared >= text.length - lineEnd) return text
     val promptStart = lineEnd + 1
     val promptEnd = promptStart + declared
     if (promptEnd >= text.length || text[promptEnd] != '\n') return text

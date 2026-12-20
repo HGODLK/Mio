@@ -48,7 +48,7 @@ class WorkspaceRepository(private val context: Context) {
                 )
             }
         }.getOrDefault(emptyList())
-        val enabled = directAllowed(context)
+        val enabled = workspaceGranted(context)
         val resolved = saved.map { it.directIfAccessible(enabled, context) }
         // 迁移后记住直连状态。设备离线时不允许回到旧副本继续双向同步。
         if (resolved != saved) persist(resolved)
@@ -90,7 +90,7 @@ class WorkspaceRepository(private val context: Context) {
             storageKind = WorkspaceStorageKind.SAF_WORKING_COPY, sourceTreeUri = treeUri.toString(),
             locationLabel = kind,
         )
-        val resolved = project.directIfAccessible(directAllowed(context), context)
+        val resolved = project.directIfAccessible(workspaceGranted(context), context)
         if (resolved.storageKind != WorkspaceStorageKind.DEVICE_DIRECT) root(resolved).mkdirs()
         persist(projects + resolved)
         return resolved
@@ -118,7 +118,7 @@ class WorkspaceRepository(private val context: Context) {
             sourceTreeUri = DeviceWorkspaceSource.encode(source.path),
             locationLabel = "设备文件夹 ${DevicePathPolicy.normalize(source.path)}",
         )
-        val resolved = project.directIfAccessible(directAllowed(context), context)
+        val resolved = project.directIfAccessible(workspaceGranted(context), context)
         if (resolved.storageKind != WorkspaceStorageKind.DEVICE_DIRECT) {
             check(root(resolved).mkdirs() || root(resolved).isDirectory) { "无法创建工作副本目录，请检查运行环境" }
         }
@@ -160,7 +160,7 @@ class WorkspaceRepository(private val context: Context) {
 
     @Synchronized
     fun enableDirectAccess(): List<Project> {
-        if (!directAllowed(context)) return projects
+        if (!workspaceGranted(context)) return projects
         val next = projects.map { it.directIfAccessible(true, context) }
         if (next != projects) persist(next)
         return projects
@@ -176,7 +176,7 @@ class WorkspaceRepository(private val context: Context) {
         if (project.storageKind == WorkspaceStorageKind.DEVICE_DIRECT) {
             val file = File(guest).canonicalFile
             val allowed = if (project.browserOnly) com.mio.data.storage.DeviceStorageAccess(context).refresh().granted
-                else directAllowed(context)
+                else workspaceGranted(context)
             require(allowed && file.path == guest && DevicePathPolicy.isDirectPath(guest) && file.isDirectory && file.canRead()) {
                 "设备目录不可用，请检查存储设备和全盘访问权限"
             }

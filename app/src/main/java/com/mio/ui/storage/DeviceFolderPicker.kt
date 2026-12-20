@@ -467,7 +467,7 @@ internal fun DeviceFolderPicker(
             }
             Text(
                 if (onBrowse != null) "仅切换文件树目录，编辑将直接写入原文件。"
-                else "开启全盘访问后，可直连的目录会直接修改原文件。其他目录使用同步副本。",
+                else "可直连的工作区会直接修改所选目录中的原文件，其他目录使用同步副本。",
                 color = palette.textSecondary, fontSize = DeskType.detail, lineHeight = 20.sp,
             )
 

@@ -2,6 +2,7 @@ package com.mio.state
 
 import android.content.ContentResolver
 import android.content.Context
+import com.mio.data.workspace.WorkspaceMount
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -86,7 +87,23 @@ class FeatureSettingsController(
     private val _runtimeRestartPending = MutableStateFlow(false)
     val runtimeRestartPending: StateFlow<Boolean> = _runtimeRestartPending.asStateFlow()
 
-    /** 由 AppContainer 在 AgentChatController 建好后注入：有回复在跑时先不重启主机，等回合结束后自动应用。 */
+    /** 仅当实际挂载目录变化时重启，运行中的任务结束后再切换。 */
+    internal fun observeWorkspaceMount(threads: ThreadRepository) {
+        scope.launch {
+            kotlinx.coroutines.flow.combine(threads.selectedProjectId, threads.projects, fileAccessMode,
+                fullAccessGranted, engineHost.status) { id, projects, mode, granted, status ->
+                if (status.phase != "running") return@combine false
+                val desired = WorkspaceMount.expected(granted && mode == AgentFileAccessMode.FULL_DEVICE,
+                    projects.find { granted && it.id == id })
+                val active = WorkspaceMount.active
+                desired != active && (active.path != null || desired.path == null ||
+                    kotlinx.coroutines.withContext(Dispatchers.IO) { com.mio.data.workspace.readableWorkspace(desired.path) })
+            }.distinctUntilChanged().collect { changed ->
+                if (changed && !_runtimeRestartPending.value) requestRuntimeRestart(150L)
+            }
+        }
+    }
+
     var runtimeBusy: () -> Boolean = { false }
     private var restartDebounce: Job? = null
     private val guestCopyMutex = Mutex()

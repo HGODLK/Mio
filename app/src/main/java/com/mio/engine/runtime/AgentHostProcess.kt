@@ -2,6 +2,7 @@
 package com.mio.engine.runtime
 
 import android.content.Context
+import com.mio.data.workspace.WorkspaceMount
 import android.os.Build
 import android.os.Process as AndroidProcess
 import android.system.Os
@@ -49,19 +50,23 @@ class AgentHostProcess(
         // Android 10 及以下旧存储模型会把 Android/data、Android/obb 一并暴露，故全盘读取只对 Android 11+ 开放。
         val granted = PhoneStorage.supportsFullRead(Build.VERSION.SDK_INT) && PhoneStorage.isGranted(context)
         val bindPhoneStorage = PhoneStorage.shouldBind(prefs.agentFileAccessMode, granted)
-        val phoneStorageBinds = PhoneStorage.bindsFor(prefs.agentFileAccessMode, granted) {
-            // 已有后端会话可能仍记着旧 cwd，映射到同一真实目录，保留原副本不做覆盖。
-            PhoneStorage.binds() + com.mio.data.workspace.WorkspaceRepository(context).projects.mapNotNull { project ->
-                val path = project.guestPath ?: return@mapNotNull null
-                if (project.storageKind != com.mio.core.model.WorkspaceStorageKind.DEVICE_DIRECT ||
-                    !project.id.matches(Regex("[a-zA-Z0-9_-]+")) || !com.mio.data.storage.DevicePathPolicy.isDirectPath(path) ||
-                    ':' in path || !runCatching { java.io.File(path).let { it.canonicalPath == path && it.isDirectory && it.canRead() } }.getOrDefault(false)) return@mapNotNull null
-                path + ":/root/workspaces/" + project.id
-            }
-        }
+        val projects = com.mio.data.workspace.WorkspaceRepository(context).projects
+        val selectedId = prefs.selectedProjectId
+        val scoped = if (granted) com.mio.data.workspace.workspaceBinds(
+            projects, selectedId, bindPhoneStorage,
+        ) else emptyList()
+        WorkspaceMount.active = WorkspaceMount.expected(bindPhoneStorage,
+            projects.find { it.id == selectedId && it.guestPath in scoped })
+        val phoneStorageBinds = (if (bindPhoneStorage) PhoneStorage.binds() else emptyList()) + scoped
         // `/root/手机存储` 快捷方式与本次挂载条件保持一致：仅全盘读取且已授权时存在，否则移除。
         PhoneStorage.syncShortcut(rootfs, bindPhoneStorage)
         val nativePrompt = prefs.promptInjection.effectiveNative
+        val environmentGuide = when {
+            bindPhoneStorage -> com.mio.state.devicePathGuide()
+            scoped.isNotEmpty() -> "当前工作目录直连所选工作区，修改会直接写入原文件。"
+            else -> ""
+        }
+        val hostPrompt = listOf(nativePrompt, environmentGuide).filter { it.isNotBlank() }.joinToString("\n")
         // 规则目录异常不能阻断其他后端启动，也不记录规则正文。
         runCatching { syncAgyRule(rootfs, nativePrompt) }.onFailure {
             android.util.Log.w("DeskOne", "Antigravity 全局规则同步失败")
@@ -98,7 +103,7 @@ class AgentHostProcess(
             rootfs = rootfs,
             tmpDir = tmp.absolutePath,
             manifest = manifest,
-            extraEnv = AgentHostLaunch.launchExtraEnv(extraEnv, nativePrompt),
+            extraEnv = AgentHostLaunch.launchExtraEnv(extraEnv, hostPrompt),
             hostModules = modules + vendorOverlay + serial + tools + listOfNotNull(office),
             overlayTargets = targets,
             phoneStorageBinds = phoneStorageBinds,
