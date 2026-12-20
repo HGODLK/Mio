@@ -22,11 +22,11 @@ Mio 是面向手机和平板的 Kotlin + Jetpack Compose Agent 工作台，基�
 
 | 路径 | 说明 |
 | --- | --- |
-| `app/src/main/java/com/deskone/dsh/` | agent-host 连接与通道：Bearer、`ready`、请求/推送、安装/登录/服务商 op、事件折叠与工具展示 |
-| `app/src/main/java/com/deskone/engine/runtime/` | agent-host PRoot 启动、健康检查、前台服务、rootfs 安装/升级；另有通用后台资源代码 |
-| `app/src/main/java/com/deskone/state/` | 轻量控制器：`AgentChatController`（唯一会话入口）、`ProviderController`（服务商与密钥暂存）、`ToolchainController`、设置与线程 |
-| `app/src/main/java/com/deskone/ui/` | Compose 界面；`DeskGlass` 毛玻璃及最多两层模糊预算；聊天/设置/侧栏/工作台 |
-| `app/src/main/java/com/deskone/data/` | 图片压缩与 EXIF、工作区 Git/文件、终端、浏览器 |
+| `app/src/main/java/com/mio/dsh/` | agent-host 连接与通道：Bearer、`ready`、请求/推送、安装/登录/服务商 op、事件折叠与工具展示 |
+| `app/src/main/java/com/mio/engine/runtime/` | agent-host PRoot 启动、健康检查、前台服务、rootfs 安装/升级；另有通用后台资源代码 |
+| `app/src/main/java/com/mio/state/` | 轻量控制器：`AgentChatController`（唯一会话入口）、`ProviderController`（服务商与密钥暂存）、`ToolchainController`、设置与线程 |
+| `app/src/main/java/com/mio/ui/` | Compose 界面；`DeskGlass` 毛玻璃及最多两层模糊预算；聊天/设置/侧栏/工作台 |
+| `app/src/main/java/com/mio/data/` | 图片压缩与 EXIF、工作区 Git/文件、终端、浏览器 |
 | `runtime/` | Mio 自有构建脚本、锁文件、独立 agent-host（含 AGPL 原许可） |
 
 - **模型与 Agent**：设置 → 模型与 Agent 四个 Agent 各一行；展示安装版本、登录状态和 `install-progress`。Codex 设备码、Claude Code / agy 粘贴码登录，网页走系统 `ACTION_VIEW`；agy 不接服务商。主机不支持卸载这些 Agent 或登出它们，因此不伪装成功，登出仅不可用显示。DSH 以 `dsh --profile acp` 运行，账号入口由服务商/API Key 替代。

@@ -42,7 +42,7 @@ with zipfile.ZipFile(apk) as z:
             z.extract(name, out)
 # 文档指定字体优先，最后才匹配更纱黑体。
 fonts = out / "assets/unpack/etc/fonts/fonts.conf"
-config = fonts.read_text(encoding="utf8").replace("/data/data/com.collabora.libreoffice/fontconfig", "/data/data/io.github.shuyunr.deskone/fontconfig")
+config = fonts.read_text(encoding="utf8").replace("/data/data/com.collabora.libreoffice/fontconfig", "/data/data/io.github.shuyunr.mio/fontconfig")
 config = config.replace("</fontconfig>", """<dir prefix="relative">../../user/fonts</dir>
 <match target="pattern"><edit name="family" mode="append_last"><string>Sarasa UI SC</string></edit></match>
 </fontconfig>""")

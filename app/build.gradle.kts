@@ -38,11 +38,11 @@ val deviceTools by tasks.registering(Exec::class) {
 }
 
 android {
-    namespace = "com.deskone"
+    namespace = "com.mio"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "io.github.shuyunr.deskone"
+        applicationId = "io.github.shuyunr.mio"
         minSdk = 26
         targetSdk = 37
         versionCode = 1
