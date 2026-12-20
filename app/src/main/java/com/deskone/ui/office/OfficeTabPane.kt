@@ -88,35 +88,30 @@ import java.util.Date
 import java.util.Locale
 
 @Composable
-fun OfficeTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
+fun OfficeTabPane(graph: AppGraph, modifier: Modifier = Modifier, documents: Boolean = false) {
+    val controller = if (documents) graph.documents else graph.office
     val palette = LocalDeskPalette.current
-    val state by graph.office.state.collectAsState()
+    val state by controller.state.collectAsState()
     Column(modifier.background(palette.base)) {
         Row(Modifier.fillMaxWidth().height(42.dp).padding(start = 10.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                state.selectedPath ?: "文档工作台",
+                state.selectedPath ?: if (documents) "文档" else "Office",
                 color = palette.textPrimary, fontSize = DeskType.detail, fontWeight = FontWeight.Medium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
             )
             state.statusMessage?.let {
                 Text(it, color = palette.textMuted, fontSize = DeskType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 170.dp).padding(horizontal = 4.dp))
             }
-            DeskIconButton(Icons.Rounded.Refresh, "刷新文档列表", { graph.office.refresh() }, size = 30.dp, iconSize = 16.dp)
+            DeskIconButton(Icons.Rounded.Refresh, "刷新文档列表", { controller.refresh() }, size = 30.dp, iconSize = 16.dp)
             Box(
-                Modifier.clip(RoundedCornerShape(8.dp)).background(palette.high).clickable { graph.office.openInAdjacentWindow() }.padding(horizontal = 9.dp, vertical = 6.dp),
+                Modifier.clip(RoundedCornerShape(8.dp)).background(palette.high).clickable { controller.openInAdjacentWindow() }.padding(horizontal = 9.dp, vertical = 6.dp),
             ) {
                 Text("分屏精修", color = palette.textPrimary, fontSize = DeskType.caption, fontWeight = FontWeight.Medium)
             }
         }
         DeskDivider()
         Row(Modifier.weight(1f).fillMaxWidth()) {
-            Column(Modifier.width(200.dp).fillMaxHeight().background(palette.low).verticalScroll(rememberScrollState()).padding(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("工作区文档", color = palette.textMuted, fontSize = DeskType.caption, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp))
-                if (state.files.isEmpty()) {
-                    Text("当前工作区没有可预览的文档", color = palette.textMuted, fontSize = DeskType.caption, lineHeight = 18.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp))
-                }
-                state.files.forEach { file -> OfficeFileRow(file, file.relativePath == state.selectedPath) { graph.office.selectFile(file.relativePath) } }
-            }
+            OfficeDirectory(state.projectId, state.files, state.selectedPath, controller::selectFile)
             Box(Modifier.width(1.dp).fillMaxHeight().background(palette.subtle))
             Box(Modifier.weight(1f).fillMaxHeight().retainedSwitch(state.selectedPath, !state.loading)) {
                 when {
@@ -125,7 +120,7 @@ fun OfficeTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
                         Spacer(Modifier.height(10.dp))
                         Text("正在解析文档…", color = palette.textSecondary, fontSize = DeskType.detail)
                         Spacer(Modifier.height(8.dp))
-                        Text("取消", color = palette.accent, fontSize = DeskType.caption, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { graph.office.cancelLoading() }.padding(horizontal = 12.dp, vertical = 6.dp))
+                        Text("取消", color = palette.accent, fontSize = DeskType.caption, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { controller.cancelLoading() }.padding(horizontal = 12.dp, vertical = 6.dp))
                     }
                     state.document == null -> EmptyHint(
                         if (state.files.isEmpty()) "当前工作区没有可预览的文档" else "选择文件开始预览",
@@ -141,7 +136,7 @@ fun OfficeTabPane(graph: AppGraph, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun OfficeFileRow(file: WorkspaceFile, selected: Boolean, onClick: () -> Unit) {
+internal fun OfficeFileRow(file: WorkspaceFile, selected: Boolean, onClick: () -> Unit) {
     val palette = LocalDeskPalette.current
     val ext = file.relativePath.substringAfterLast('.', "").uppercase()
     val background by animateColorAsState(if (selected) palette.high else Color.Transparent, deskTween(160), label = "文档选中背景")
@@ -267,9 +262,17 @@ private fun DocxDocumentPreview(blocks: List<DocxBlock>, modifier: Modifier) {
                 blocks.forEach { block ->
                     when (block) {
                         is DocxBlock.Paragraph -> Text(
-                            block.text, color = ink,
-                            fontSize = if (block.heading) 19.sp else 13.sp,
-                            lineHeight = if (block.heading) 27.sp else 21.sp,
+                            block.text, color = block.color?.let { Color(it) } ?: ink,
+                            modifier = Modifier.fillMaxWidth(),
+                            fontFamily = officeFont(block.font),
+                            textAlign = when (block.align) {
+                                "center" -> androidx.compose.ui.text.style.TextAlign.Center
+                                "right", "end" -> androidx.compose.ui.text.style.TextAlign.End
+                                "both" -> androidx.compose.ui.text.style.TextAlign.Justify
+                                else -> androidx.compose.ui.text.style.TextAlign.Start
+                            },
+                            fontSize = block.sizePt?.times(1.2f)?.sp ?: if (block.heading) 19.sp else 13.sp,
+                            lineHeight = block.sizePt?.times(1.7f)?.sp ?: if (block.heading) 27.sp else 21.sp,
                             fontWeight = if (block.heading || block.bold) FontWeight.Bold else FontWeight.Normal,
                             fontStyle = if (block.italic) FontStyle.Italic else FontStyle.Normal,
                         )

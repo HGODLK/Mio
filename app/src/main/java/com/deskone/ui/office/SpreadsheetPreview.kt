@@ -119,8 +119,8 @@ fun SpreadsheetPreview(
                 text = if (selectedRef != null) {
                     val (row, col) = selectedRef
                     val value = rows.getOrNull(row)?.getOrNull(col).orEmpty().ifBlank { "（空）" }
-                    "已选 ${columnName(col)}$row · $value"
-                } else "点击单元格可选中并查看内容",
+                    "已选 ${columnName(col)}${row + 1} · $value"
+                } else "${rows.size} 行 × $columnCount 列 · 点击查看内容",
                 color = selectedText,
                 fontSize = DeskType.caption,
                 maxLines = 1,
@@ -134,7 +134,7 @@ fun SpreadsheetPreview(
                     Box(Modifier.width(rowHeaderWidth).fillMaxHeight().border(0.5.dp, palette.subtle))
                     widths.forEachIndexed { index, width ->
                         Box(Modifier.width(width).fillMaxHeight().border(0.5.dp, palette.subtle).background(palette.low), contentAlignment = Alignment.Center) {
-                            Text(columnName(index), color = palette.textMuted, fontSize = DeskType.caption, fontFamily = MonoFamily)
+                            Text(columnName(index), color = if (selectedRef?.second == index) palette.accent else palette.textMuted, fontSize = DeskType.caption, fontFamily = MonoFamily)
                         }
                     }
                 }
@@ -142,7 +142,7 @@ fun SpreadsheetPreview(
                     itemsIndexed(rows, key = { index, _ -> index }) { rowIndex, row ->
                         Row(Modifier.fillMaxWidth()) {
                             Box(Modifier.width(rowHeaderWidth).height(34.dp).border(0.5.dp, palette.subtle).background(palette.low), contentAlignment = Alignment.Center) {
-                                Text("${rowIndex + 1}", color = palette.textMuted, fontSize = DeskType.micro, fontFamily = MonoFamily)
+                                Text("${rowIndex + 1}", color = if (selectedRef?.first == rowIndex) palette.accent else palette.textMuted, fontSize = DeskType.micro, fontFamily = MonoFamily)
                             }
                             var col = 0
                             while (col < columnCount) {
@@ -154,6 +154,7 @@ fun SpreadsheetPreview(
                                 val colSpan = (span?.colSpan ?: 1).coerceAtMost(columnCount - col)
                                 val width = widths.subList(col, col + colSpan).fold(0.dp) { acc, w -> acc + w }
                                 val isHeader = (headerRow && rowIndex == 0) || (rowIndex == 0 && columnWidths.isNotEmpty())
+                                val numeric = row.getOrNull(col)?.toDoubleOrNull() != null
                                 val cellRef = rowIndex to col
                                 val isSelected = selectedRef == cellRef
                                 val baseBackground = if (isHeader) palette.high else if (rowIndex % 2 == 1) palette.low.copy(alpha = 0.42f) else Color.Transparent
@@ -166,11 +167,12 @@ fun SpreadsheetPreview(
                                         .border(if (isSelected) 1.5.dp else 0.5.dp, cellEdge)
                                         .clickable { selected = if (selectedRef == cellRef) null else cellRef }
                                         .padding(horizontal = 8.dp),
-                                    contentAlignment = Alignment.CenterStart,
+                                    contentAlignment = if (numeric) Alignment.CenterEnd else Alignment.CenterStart,
                                 ) {
                                     Text(
                                         text = row.getOrNull(col).orEmpty(),
                                         color = cellText,
+                                        fontFamily = if (numeric) MonoFamily else null,
                                         fontSize = DeskType.detail,
                                         fontWeight = if (isHeader || isSelected) FontWeight.SemiBold else FontWeight.Normal,
                                         maxLines = 2,

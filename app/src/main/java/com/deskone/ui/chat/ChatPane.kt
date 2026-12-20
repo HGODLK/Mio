@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.ui.graphics.Color
@@ -207,7 +208,7 @@ fun ChatPane(
             ) {
                 Column(Modifier.fillMaxWidth()) {
                     BoxWithConstraints(Modifier.fillMaxWidth()) {
-                        val compactTools = maxWidth < 520.dp
+                        val compactTools = maxWidth < 568.dp
                         Row(
                             modifier = Modifier.fillMaxWidth().height(mode.topBarHeight).padding(horizontal = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -253,7 +254,8 @@ fun ChatPane(
                             } else {
                                 PanelButton(Icons.Rounded.FolderOpen, "文件", WorkbenchTab.CODE, WorkbenchTab.CODE in shellState.panes, WorkbenchTab.CODE) { graph.shell.togglePanel(it) }
                                 PanelButton(Icons.Rounded.Language, "浏览器", WorkbenchTab.BROWSER, WorkbenchTab.BROWSER in shellState.panes, WorkbenchTab.BROWSER) { graph.shell.togglePanel(it) }
-                                PanelButton(Icons.Rounded.Description, "文档", WorkbenchTab.OFFICE, WorkbenchTab.OFFICE in shellState.panes, WorkbenchTab.OFFICE) { graph.shell.togglePanel(it) }
+                                PanelButton(Icons.Rounded.Description, "文档", WorkbenchTab.DOCUMENTS, WorkbenchTab.DOCUMENTS in shellState.panes, WorkbenchTab.DOCUMENTS) { graph.shell.togglePanel(it) }
+                                PanelButton(Icons.Rounded.TableChart, "Office", WorkbenchTab.OFFICE, WorkbenchTab.OFFICE in shellState.panes, WorkbenchTab.OFFICE) { graph.shell.togglePanel(it) }
                                 DeskIconButton(Icons.Rounded.Terminal, "终端", { graph.shell.toggleTerminalPanel() }, selected = shellState.terminalOpen)
                             }
                             if (showMaximize) {
@@ -350,8 +352,9 @@ fun ChatPane(
  */
 internal fun openWorkspaceFile(graph: AppGraph, path: String) {
     if (OfficeFileTypes.isListed(path)) {
-        graph.shell.selectTab(WorkbenchTab.OFFICE)
-        graph.office.openPath(path)
+        val office = OfficeFileTypes.isOffice(path)
+        graph.shell.selectTab(if (office) WorkbenchTab.OFFICE else WorkbenchTab.DOCUMENTS)
+        (if (office) graph.office else graph.documents).openPath(path)
     } else {
         graph.shell.selectTab(WorkbenchTab.CODE)
         graph.workspace.openFile(path)

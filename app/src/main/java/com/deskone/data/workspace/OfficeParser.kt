@@ -20,6 +20,11 @@ enum class OfficeFileKind {
  * 音视频只做分类与 MIME 映射，实际能否解码由系统 MediaPlayer 决定（不支持的编码会返回可读错误）。
  */
 object OfficeFileTypes {
+    fun isOffice(path: String) = when (kindOf(path)) {
+        OfficeFileKind.CSV, OfficeFileKind.SPREADSHEET, OfficeFileKind.DOCX, OfficeFileKind.PPTX, OfficeFileKind.LEGACY_OFFICE -> true
+        else -> false
+    }
+
     val IMAGE_EXTENSIONS: Set<String> = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp")
 
     /** 系统 MediaPlayer 可尝试解码的常见音频扩展名。 */
@@ -347,6 +352,13 @@ object OfficeParser {
             val cell = StringBuilder()
             val paragraph = StringBuilder()
             var paragraphStyle = ""
+            var font: String? = null
+            var size: Float? = null
+            var align: String? = null
+            var color: Int? = null
+            fun attr(name: String) = (0 until parser.attributeCount).firstOrNull {
+                parser.getAttributeName(it).substringAfter(':') == name
+            }?.let { parser.getAttributeValue(it) }
             var paragraphBold = false
             var paragraphItalic = false
             var paragraphList = false
@@ -362,7 +374,12 @@ object OfficeParser {
                         "tbl" -> rows.clear()
                         "tr" -> row = mutableListOf()
                         "tc" -> { cell.clear(); inCell = true }
-                        "p" -> { paragraph.clear(); paragraphStyle = ""; paragraphBold = false; paragraphItalic = false; paragraphList = false; inParagraph = true }
+                        "p" -> { paragraph.clear(); font = null; size = null; align = null; color = null; paragraphStyle = ""; paragraphBold = false; paragraphItalic = false; paragraphList = false; inParagraph = true }
+                        "rFonts" -> if (font == null) font = attr("eastAsia") ?: attr("ascii")
+                        "sz" -> if (size == null) size = attr("val")?.toFloatOrNull()?.takeIf { it.isFinite() }?.div(2f)?.coerceIn(8f, 48f)
+                        "jc" -> align = attr("val")
+                        "color" -> if (color == null) color = attr("val")?.takeIf { it.length == 6 }?.toIntOrNull(16)?.or(0xff000000.toInt())
+                        "br" -> if (inRun) paragraph.append('\n')
                         "numPr" -> paragraphList = true
                         "pStyle" -> {
                             val count = parser.attributeCount
@@ -391,7 +408,7 @@ object OfficeParser {
                             } else {
                                 if (text.isNotEmpty()) {
                                     val heading = paragraphStyle.contains("Title", true) || paragraphStyle.contains("Heading", true)
-                                    blocks += DocxBlock.Paragraph(if (paragraphList) "• $text" else text, heading, paragraphBold, paragraphItalic)
+                                    blocks += DocxBlock.Paragraph(if (paragraphList) "• $text" else text, heading, paragraphBold, paragraphItalic, font, size, align, color)
                                 }
                                 val rel = pendingImage
                                 if (rel != null) {

@@ -154,7 +154,7 @@ object PptxParser {
         return result
     }
 
-    private class MutableShape(val id: String) {
+    private class MutableShape(var id: String) {
         var x = 0f; var y = 0f; var w = 0f; var h = 0f; var rotation = 0f
         var preset = "rect"; var fill: Int? = null; var line: Int? = null
         val paragraphs = ArrayList<PptxParagraph>()
@@ -169,7 +169,7 @@ object PptxParser {
         var color: Int? = null, var font: String? = null,
     )
 
-    private class MutablePicture(val id: String) { var x = 0f; var y = 0f; var w = 0f; var h = 0f; var rotation = 0f; var relId: String? = null; var alt = "" }
+    private class MutablePicture(var id: String) { var x = 0f; var y = 0f; var w = 0f; var h = 0f; var rotation = 0f; var relId: String? = null; var alt = "" }
 
     private fun parseSlide(
         zip: ZipFile,
@@ -183,6 +183,8 @@ object PptxParser {
         val parser = xml(zip.getInputStream(entry))
         var bg: Int? = null
         val elements = ArrayList<PptxElement>()
+        val entries = linkedSetOf<String>()
+        var entranceDepth = -1
         var shape: MutableShape? = null
         var picture: MutablePicture? = null
         var inBg = false
@@ -275,7 +277,7 @@ object PptxParser {
                             run.italic = parser.getAttributeValue(null, "i") == "1" || parser.getAttributeValue(null, "i") == "true"
                         }
                     }
-                    "latin" -> shape?.currentRun?.let { run -> parser.getAttributeValue(null, "typeface")?.let { run.font = it } }
+                    "latin", "ea" -> shape?.currentRun?.let { run -> parser.getAttributeValue(null, "typeface")?.let { run.font = it } }
                     "t" -> if (shape != null) inText = true
                     "br" -> shape?.currentRun?.let { it.text += "\n" }
                     "blip" -> if (picture != null) {
@@ -284,13 +286,19 @@ object PptxParser {
                             if (name == "r:embed" || name.substringAfter(':') == "embed") parser.getAttributeValue(i) else null
                         }
                     }
-                    "cNvPr" -> if (picture != null) picture!!.alt = parser.getAttributeValue(null, "descr") ?: parser.getAttributeValue(null, "title") ?: ""
+                    "cNvPr" -> {
+                        parser.getAttributeValue(null, "id")?.let { id -> picture?.id = id; shape?.id = id }
+                        picture?.alt = parser.getAttributeValue(null, "descr") ?: parser.getAttributeValue(null, "title") ?: ""
+                    }
+                    "cTn" -> if (parser.getAttributeValue(null, "presetClass") == "entr") entranceDepth = parser.depth
+                    "spTgt" -> if (entranceDepth > 0) parser.getAttributeValue(null, "spid")?.let { entries.add(it) }
                 }
             } else if (event == XmlPullParser.TEXT) {
                 if (inText && inRPr.not() && shape?.currentRun != null) shape!!.currentRun!!.text += parser.text.orEmpty()
                 if (inText && shape?.currentRun == null && shape != null) shape!!.currentRun = MutableRun(text = parser.text.orEmpty())
             } else if (event == XmlPullParser.END_TAG) {
                 when (local) {
+                    "cTn" -> if (parser.depth == entranceDepth) entranceDepth = -1
                     "t" -> inText = false
                     "rPr" -> inRPr = false
                     "r" -> if (shape != null && shape!!.currentRun != null) {
@@ -340,7 +348,7 @@ object PptxParser {
                 depth--
             }
         }
-        return PptxSlide(index, bg, elements)
+        return PptxSlide(index, bg, elements, entranceOrder = entries.toList())
     }
 
     private fun parseHex(value: String?): Int? {

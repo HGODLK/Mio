@@ -48,6 +48,7 @@ internal fun ToolPane(
     when (tab) {
         WorkbenchTab.CODE -> CodeTabPane(graph, Modifier.fillMaxSize())
         WorkbenchTab.BROWSER -> BrowserTabPane(graph, Modifier.fillMaxSize())
+        WorkbenchTab.DOCUMENTS -> OfficeTabPane(graph, Modifier.fillMaxSize(), documents = true)
         WorkbenchTab.OFFICE -> OfficeTabPane(graph, Modifier.fillMaxSize())
         WorkbenchTab.TERMINAL -> TerminalDrawer(
             graph = graph,

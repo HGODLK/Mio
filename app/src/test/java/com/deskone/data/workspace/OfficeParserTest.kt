@@ -15,6 +15,13 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 class OfficeParserTest {
+    @Test fun 文档和办公文件分组并保留多级父目录() {
+        assertTrue(OfficeFileTypes.isOffice("预算.XLSX"))
+        assertTrue(!OfficeFileTypes.isOffice("说明.md"))
+        assertTrue(!OfficeFileTypes.isOffice("参考.pdf"))
+        assertEquals(listOf("a", "a/b"), com.deskone.ui.office.officeFolders(listOf("a/b/表格.xlsx", "a/报告.docx", "模板.pptx")))
+    }
+
     @get:Rule val temp = TemporaryFolder()
 
     private fun zip(file: File, entries: Map<String, ByteArray>) {
@@ -36,7 +43,7 @@ class OfficeParserTest {
         val file = File(temp.root, "高效沟通的艺术.pptx")
         val presentation = """<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/></p:presentation>"""
         val presRels = """<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>"""
-        val slide = """<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val="112233"/></a:solidFill></p:bgPr></p:bg><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="标题"/></p:nvSpPr><p:spPr><a:xfrm><a:off x="1219200" y="685800"/><a:ext cx="6096000" cy="1371600"/></a:xfrm><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></p:spPr><p:txBody><a:bodyPr/><a:p><a:pPr algn="ctr"/><a:r><a:rPr sz="3600" b="1"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill><a:latin typeface="Arial"/></a:rPr><a:t>高效沟通</a:t></a:r></a:p></p:txBody></p:sp><p:pic><p:nvPicPr><p:cNvPr id="3" name="图片" descr="封面图"/></p:nvPicPr><p:blipFill><a:blip r:embed="rId1"/></p:blipFill><p:spPr><a:xfrm><a:off x="6096000" y="2743200"/><a:ext cx="3048000" cy="3048000"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr></p:pic></p:spTree></p:cSld></p:sld>"""
+        val slide = """<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val="112233"/></a:solidFill></p:bgPr></p:bg><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="标题"/></p:nvSpPr><p:spPr><a:xfrm><a:off x="1219200" y="685800"/><a:ext cx="6096000" cy="1371600"/></a:xfrm><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></p:spPr><p:txBody><a:bodyPr/><a:p><a:pPr algn="ctr"/><a:r><a:rPr sz="3600" b="1"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill><a:latin typeface="Arial"/></a:rPr><a:t>高效沟通</a:t></a:r></a:p></p:txBody></p:sp><p:pic><p:nvPicPr><p:cNvPr id="3" name="图片" descr="封面图"/></p:nvPicPr><p:blipFill><a:blip r:embed="rId1"/></p:blipFill><p:spPr><a:xfrm><a:off x="6096000" y="2743200"/><a:ext cx="3048000" cy="3048000"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr></p:pic></p:spTree></p:cSld><p:timing><p:cTn presetClass="entr"><p:spTgt spid="2"/></p:cTn><p:cTn presetClass="exit"><p:spTgt spid="3"/></p:cTn></p:timing></p:sld>"""
         val slideRels = """<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.png"/></Relationships>"""
         zip(file, mapOf(
             "ppt/presentation.xml" to presentation, "ppt/_rels/presentation.xml.rels" to presRels,
@@ -53,6 +60,8 @@ class OfficeParserTest {
         assertEquals(6858000L, presentation.heightEmu)
         assertEquals(1, presentation.slides.size)
         val slide = presentation.slides.single()
+        assertEquals(listOf("2"), slide.entranceOrder)
+        assertEquals("2", slide.elements.first().id)
         assertEquals(0xFF112233.toInt(), slide.backgroundArgb)
         val shape = slide.elements.filterIsInstance<PptxElement.Shape>().single()
         assertEquals("rect", shape.preset)
@@ -87,12 +96,14 @@ class OfficeParserTest {
 
     @Test fun docxReadsParagraphsStylesTablesListsAndImages() {
         val file = File(temp.root, "合同.docx")
-        val document = """<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>标题</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val="0"/></w:numPr></w:pPr><w:r><w:t>条目</w:t></w:r></w:p><w:p><w:r><w:drawing><a:blip r:embed="rId1"/></w:drawing></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>A1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>B1</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>"""
+        val document = """<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:rPr><w:b/><w:rFonts w:eastAsia="宋体"/><w:sz w:val="32"/></w:rPr><w:t>标题</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val="0"/></w:numPr></w:pPr><w:r><w:t>条目</w:t></w:r></w:p><w:p><w:r><w:drawing><a:blip r:embed="rId1"/></w:drawing></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>A1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>B1</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>"""
         val rels = """<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/></Relationships>"""
         zip(file, mapOf("word/document.xml" to document, "word/_rels/document.xml.rels" to rels), mapOf("word/media/image1.png" to png()))
         val blocks = (OfficeParser.parse(file) as OfficeDocument.Docx).blocks
         val heading = blocks.filterIsInstance<DocxBlock.Paragraph>().first()
         assertTrue(heading.heading); assertTrue(heading.bold)
+        assertEquals("宋体", heading.font)
+        assertEquals(16f, heading.sizePt)
         assertEquals("标题", heading.text)
         assertTrue(blocks.filterIsInstance<DocxBlock.Paragraph>().any { it.text == "• 条目" })
         assertTrue(blocks.filterIsInstance<DocxBlock.Image>().single().bytes.isNotEmpty())

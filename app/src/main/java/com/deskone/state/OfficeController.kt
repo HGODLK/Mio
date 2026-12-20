@@ -37,6 +37,7 @@ class OfficeController(
     private val repository: WorkspaceRepository,
     private val scope: CoroutineScope,
     private val workbench: WorkspaceWorkbenchController,
+    private val documents: Boolean = false,
 ) {
     private val _state = MutableStateFlow(OfficeUiState())
     val state: StateFlow<OfficeUiState> = _state.asStateFlow()
@@ -46,10 +47,15 @@ class OfficeController(
     private var listJob: Job? = null
     private var documentJob: Job? = null
 
+    private val documentPaths = mutableMapOf<String, String>()
+    private fun rememberPath(projectId: String, path: String) {
+        if (documents) documentPaths[projectId] = path else workbench.rememberOffice(projectId, path)
+    }
+
     fun setProject(project: Project) {
         val previousId = _state.value.projectId
         if (previousId.isNotBlank() && previousId != project.id) {
-            _state.value.selectedPath?.let { path -> workbench.rememberOffice(previousId, path) }
+            _state.value.selectedPath?.let { path -> rememberPath(previousId, path) }
         }
         workbench.selectWorkspace(project.id)
         currentProject = project
@@ -57,7 +63,7 @@ class OfficeController(
         documentGeneration++
         listJob?.cancel()
         documentJob?.cancel()
-        val savedPath = workbench.stateOf(project.id).officePath
+        val savedPath = if (documents) documentPaths[project.id] else workbench.stateOf(project.id).officePath?.takeIf(OfficeFileTypes::isOffice)
         _state.value = OfficeUiState(projectId = project.id, loading = true)
         launchList(project, projectId = project.id, preferred = savedPath, generation = ++listGeneration, silentMissing = true)
     }
@@ -107,7 +113,7 @@ class OfficeController(
         if (!OfficeFileTypes.isListed(path)) return
         val project = currentProject ?: return
         val projectId = project.id
-        workbench.rememberOffice(projectId, path)
+        rememberPath(projectId, path)
         val generation = ++documentGeneration
         documentJob?.cancel()
         _state.update { it.copy(selectedPath = path, document = null, loading = true, statusMessage = null) }
@@ -211,7 +217,7 @@ class OfficeController(
     }
 
     private fun officeFiles(project: Project): List<WorkspaceFile> =
-        OfficeFileTypes.filterListed(repository.listFiles(project))
+        OfficeFileTypes.filterListed(repository.listFiles(project)).filter { OfficeFileTypes.isOffice(it.relativePath) != documents }
 
     /** 外部打开/分享的 MIME 统一由 OfficeFileTypes 提供，覆盖图片、音频与视频。 */
     private fun mimeTypeFor(path: String): String = OfficeFileTypes.mimeTypeOf(path)

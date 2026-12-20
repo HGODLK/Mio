@@ -46,6 +46,7 @@ data class AppGraph(
     val threads: ThreadRepository,
     val workspace: WorkspaceController,
     val office: OfficeController,
+    val documents: OfficeController,
     val terminal: TerminalController,
     val pty: GuestPty,
     val agent: AgentChatController,
@@ -105,6 +106,7 @@ class AppContainer(private val app: Application) {
                 )
                 val workspaceController = WorkspaceController(workspaceRepository, scope, workbench)
                 val officeController = OfficeController(app, workspaceRepository, scope, workbench)
+                val documents = OfficeController(app, workspaceRepository, scope, workbench, documents = true)
                 val pty = GuestPty(app, scope)
                 val terminalController = TerminalController(workspaceRepository, scope)
                 val engineHost = EngineHost(app, scope)
@@ -146,6 +148,7 @@ class AppContainer(private val app: Application) {
                 threadRepository.onProjectChanged = { project ->
                     workspaceController.setProject(project)
                     officeController.setProject(project)
+                    documents.setProject(project)
                     terminalController.setProject(project)
                     pty.select(project)
                 }
@@ -154,12 +157,14 @@ class AppContainer(private val app: Application) {
                     if (threadRepository.selectedProjectId.value == projectId) {
                         workspaceController.refresh()
                         officeController.refresh()
+                        documents.refresh()
                     }
                     threadRepository.project(projectId)?.let(workspaceManager::sync)
                 }
                 val initialProject = threadRepository.currentProject()
                 workspaceController.setProject(initialProject)
                 officeController.setProject(initialProject)
+                documents.setProject(initialProject)
                 terminalController.setProject(initialProject)
                 pty.select(initialProject)
                 settingsController.refreshMemory()
@@ -171,6 +176,7 @@ class AppContainer(private val app: Application) {
                     threads = threadRepository,
                     workspace = workspaceController,
                     office = officeController,
+                    documents = documents,
                     terminal = terminalController,
                     pty = pty,
                     agent = agentController,

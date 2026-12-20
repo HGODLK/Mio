@@ -109,7 +109,7 @@ fun PptxPreview(presentation: PptxPresentation, modifier: Modifier = Modifier) {
                 Icon(Icons.Rounded.Fullscreen, contentDescription = "全屏预览", tint = palette.textSecondary, modifier = Modifier.size(26.dp).clip(CircleShape).clickable { fullscreen = true }.padding(4.dp))
             }
             Text(
-                "预览范围：幻灯片纯色背景、文字、基础形状与图片；复杂动画、SmartArt、图表、母版继承和嵌入对象请用外部 Office 查看。" +
+                "预览范围：幻灯片纯色背景、文字、基础形状、图片及按顺序淡入的入场对象；复杂动画、SmartArt、图表、母版继承和嵌入对象请用外部 Office 查看。" +
                     if (presentation.warnings.isNotEmpty()) "（${presentation.warnings.joinToString("；")}）" else "",
                 color = palette.textMuted, fontSize = DeskType.micro, lineHeight = 16.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
             )
@@ -118,7 +118,9 @@ fun PptxPreview(presentation: PptxPresentation, modifier: Modifier = Modifier) {
                 val width = if (availableAspect > aspect) maxHeight * aspect else maxWidth
                 val height = if (availableAspect > aspect) maxHeight else maxWidth / aspect
                 Box(Modifier.width(width).height(height).border(1.dp, palette.subtle).background(Color.White).officePageFlip(page)) {
-                    PptxSlideView(draft, aspect, slideWidthPt, Modifier.fillMaxSize())
+                    androidx.compose.animation.Crossfade(draft, animationSpec = deskTween(240), label = "翻页") {
+                        PptxSlideView(it, aspect, slideWidthPt, Modifier.fillMaxSize(), play = true)
+                    }
                 }
             }
         }
@@ -130,7 +132,9 @@ fun PptxPreview(presentation: PptxPresentation, modifier: Modifier = Modifier) {
                 val width = if (availableAspect > aspect) maxHeight * aspect else maxWidth
                 val height = if (availableAspect > aspect) maxHeight else maxWidth / aspect
                 Box(Modifier.width(width).height(height).align(Alignment.Center).officePageFlip(page)) {
-                    PptxSlideView(draft, aspect, slideWidthPt, Modifier.fillMaxSize())
+                    androidx.compose.animation.Crossfade(draft, animationSpec = deskTween(240), label = "翻页") {
+                        PptxSlideView(it, aspect, slideWidthPt, Modifier.fillMaxSize(), play = true)
+                    }
                 }
                 Row(Modifier.align(Alignment.TopEnd).padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("${page + 1}/${presentation.slides.size}", color = Color.White, fontSize = DeskType.detail, modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.45f)).padding(horizontal = 10.dp, vertical = 7.dp))
@@ -146,7 +150,7 @@ fun PptxPreview(presentation: PptxPresentation, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun PptxSlideView(slide: PptxSlide, aspect: Float, slideWidthPt: Float, modifier: Modifier = Modifier) {
+private fun PptxSlideView(slide: PptxSlide, aspect: Float, slideWidthPt: Float, modifier: Modifier = Modifier, play: Boolean = false) {
     val density = LocalDensity.current
     BoxWithConstraints(modifier.background(Color(slide.backgroundArgb ?: 0xFFFFFFFF.toInt()))) {
         val widthDp = maxWidth
@@ -159,7 +163,7 @@ private fun PptxSlideView(slide: PptxSlide, aspect: Float, slideWidthPt: Float, 
             val w = widthDp * element.width.coerceAtLeast(0f)
             val h = heightDp * element.height.coerceAtLeast(0f)
             if (w > 0.dp && h > 0.dp) {
-                val base = Modifier.offset(x = x, y = y).size(w.coerceAtMost(widthDp * 2f), h.coerceAtMost(heightDp * 2f))
+                val base = Modifier.slideEntrance(if (play) slide.entranceOrder.indexOf(element.id) else -1).offset(x = x, y = y).size(w.coerceAtMost(widthDp * 2f), h.coerceAtMost(heightDp * 2f))
                     .graphicsLayer { rotationZ = element.rotation }
                 when (element) {
                     is PptxElement.Shape -> {
@@ -207,11 +211,7 @@ private fun PptxParagraphView(paragraph: PptxParagraph, pxPerPt: Float, density:
         if (paragraph.bullet) append("• ")
         paragraph.runs.forEach { run ->
             val color = run.colorArgb?.let { Color(it) } ?: Color(0xFF232323)
-            val family = when {
-                run.fontFamily?.contains("Mono", true) == true -> FontFamily.Monospace
-                run.fontFamily?.contains("Serif", true) == true -> FontFamily.Serif
-                else -> FontFamily.SansSerif
-            }
+            val family = officeFont(run.fontFamily)
             withStyle(
                 SpanStyle(
                     color = color,

@@ -91,9 +91,8 @@ internal fun Explorer(graph: AppGraph, state: WorkspaceUiState, onOperation: (Fi
         if (!row.folder) {
             // 图片与音视频走文档工作台端内预览，其余文件仍进入代码编辑器。
             val kind = OfficeFileTypes.kindOf(row.path)
-            if (kind == OfficeFileKind.IMAGE || kind == OfficeFileKind.AUDIO || kind == OfficeFileKind.VIDEO) {
-                graph.shell.selectTab(WorkbenchTab.OFFICE)
-                graph.office.openPath(row.path)
+            if (kind == OfficeFileKind.IMAGE || kind == OfficeFileKind.AUDIO || kind == OfficeFileKind.VIDEO || kind == OfficeFileKind.PDF || OfficeFileTypes.isOffice(row.path)) {
+                com.deskone.ui.chat.openWorkspaceFile(graph, row.path)
             } else {
                 graph.workspace.openFile(row.path)
             }

@@ -88,7 +88,7 @@ data class SheetPreview(
 )
 
 sealed interface DocxBlock {
-    data class Paragraph(val text: String, val heading: Boolean = false, val bold: Boolean = false, val italic: Boolean = false) : DocxBlock
+    data class Paragraph(val text: String, val heading: Boolean = false, val bold: Boolean = false, val italic: Boolean = false, val font: String? = null, val sizePt: Float? = null, val align: String? = null, val color: Int? = null) : DocxBlock
     data class Table(val rows: List<List<String>>) : DocxBlock
     data class Image(val bytes: ByteArray, val alt: String = "") : DocxBlock
 }
@@ -148,6 +148,7 @@ data class PptxSlide(
     val backgroundArgb: Int?,
     val elements: List<PptxElement>,
     val notes: String = "",
+    val entranceOrder: List<String> = emptyList(),
 )
 
 data class PptxPresentation(

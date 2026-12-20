@@ -53,7 +53,7 @@ internal enum class DesktopCommand(val title: String, val key: Int, val shortcut
             SIDE -> shell.toggleSidebar()
             FILES -> shell.togglePanel(WorkbenchTab.CODE)
             WEB -> shell.togglePanel(WorkbenchTab.BROWSER)
-            DOCS -> shell.togglePanel(WorkbenchTab.OFFICE)
+            DOCS -> shell.togglePanel(WorkbenchTab.DOCUMENTS)
             TERMINAL -> shell.toggleTerminalPanel()
             SETTINGS -> shell.openSettings()
         }
