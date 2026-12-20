@@ -1,5 +1,7 @@
 package com.deskone.ui.settings
 
+import androidx.compose.material.icons.rounded.Description
+
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -63,6 +65,7 @@ internal fun settingsSectionIcon(section: SettingsSection): ImageVector = when (
     SettingsSection.MODELS -> Icons.Rounded.AutoAwesome
     SettingsSection.AGENTS -> Icons.Rounded.SmartToy
     SettingsSection.PERSONALIZATION -> Icons.Rounded.EditNote
+    SettingsSection.OFFICE -> Icons.Rounded.Description
     SettingsSection.FILES -> Icons.Rounded.FolderOpen
     SettingsSection.RUNTIME -> Icons.Rounded.Terminal
     SettingsSection.ABOUT -> Icons.Rounded.Info

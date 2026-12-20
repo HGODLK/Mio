@@ -81,7 +81,7 @@ object OfficeFileTypes {
     fun filterListed(files: List<WorkspaceFile>): List<WorkspaceFile> =
         files.filter { !it.isDirectory && isListed(it.relativePath) }
 
-    /** 供“分屏精修”、分享等外部 Intent 使用的 MIME；未知类型保持通配符以沿用系统选择器行为。 */
+    /** 供“用…打开”、分享等外部 Intent 使用的 MIME；未知类型保持通配符以沿用系统选择器行为。 */
     fun mimeTypeOf(path: String): String = when (extensionOf(path)) {
         "md", "markdown" -> "text/markdown"
         "txt", "log", "kt", "kts", "java", "py", "ts", "sh" -> "text/plain"
@@ -172,7 +172,7 @@ object OfficeParser {
                     mimeType = OfficeFileTypes.mimeTypeOf(file.name),
                     sizeBytes = file.length(),
                 )
-                OfficeFileKind.LEGACY_OFFICE -> OfficeDocument.Unsupported(file.name, "旧版 Office 格式（.$ext）无法端内还原，请用“分屏精修”交给外部 Office 应用打开")
+                OfficeFileKind.LEGACY_OFFICE -> OfficeDocument.Unsupported(file.name, "旧版 Office 格式（.$ext）无法端内还原，请用“用…打开”交给外部 Office 应用打开")
                 OfficeFileKind.UNSUPPORTED -> OfficeDocument.Unsupported(file.name, unsupportedMessage(ext))
             }
         }.getOrElse { error ->
@@ -184,7 +184,7 @@ object OfficeParser {
     private fun unsupportedMessage(ext: String): String = when (ext) {
         "" -> "无法识别文件格式（缺少扩展名），该文件类型暂不支持端内预览"
         "svg", "tif", "tiff", "heic", "heif", "avif", "ico", "psd", "raw", "dng" ->
-            "暂不支持 .$ext 图片的端内预览（支持 PNG、JPEG、WebP、GIF、BMP），可用“分屏精修”交给外部应用打开"
+            "暂不支持 .$ext 图片的端内预览（支持 PNG、JPEG、WebP、GIF、BMP），可用“用…打开”交给外部应用打开"
         else -> "该文件类型暂不支持端内预览（.$ext）"
     }
 

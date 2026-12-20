@@ -268,7 +268,7 @@ private fun EditorPane(graph: AppGraph, modifier: Modifier = Modifier) {
             )
         ) {
             if (!state.editorEditable) {
-                EmptyHint("二进制文件，请在 Office Tab 预览或分屏精修", Modifier.fillMaxSize())
+                EmptyHint("二进制文件，请在 Office Tab 预览或用…打开", Modifier.fillMaxSize())
             } else when (mode) {
                 EditorMode.DIFF -> DiffFullList(diff, Modifier.fillMaxSize())
                 EditorMode.EDIT -> if (showFold) {

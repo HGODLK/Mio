@@ -14,7 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.CropSquare
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -263,8 +263,8 @@ internal fun PaneGrid(graph: AppGraph, mode: DeskLayoutMode) {
                                     Text("⠿  " + tab.label, Modifier.weight(1f).then(drag).padding(5.dp), fontSize = DeskType.detail, color = palette.textSecondary)
                                     if (panes.size > 1) {
                                         DeskIconButton(
-                                            icon = if (maximizedHere) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                                            contentDescription = if (maximizedHere) "还原窗口" else "最大化窗口",
+                                            icon = if (maximizedHere) Icons.Rounded.FullscreenExit else Icons.Rounded.CropSquare,
+                                            contentDescription = if (maximizedHere) "还原窗口" else "窗口全屏",
                                             onClick = { graph.shell.toggleMaximized(tab) },
                                             size = 26.dp,
                                         )

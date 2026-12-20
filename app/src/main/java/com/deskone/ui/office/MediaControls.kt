@@ -189,7 +189,7 @@ internal fun MediaErrorNotice(message: String, onRetry: () -> Unit, modifier: Mo
                 .padding(horizontal = 14.dp, vertical = 6.dp),
         )
         Text(
-            "也可用上方“分屏精修”交给外部应用打开",
+            "也可用上方“用…打开”交给外部应用打开",
             color = palette.textMuted,
             fontSize = DeskType.micro,
             textAlign = TextAlign.Center,

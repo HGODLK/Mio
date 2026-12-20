@@ -59,6 +59,14 @@ internal fun OfficeFullscreenGate(
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         // Dialog 是独立窗口，自带 AndroidComposeView 会重置 LocalDensity；在内容最外层补回整体界面缩放。
+        val view = androidx.compose.ui.platform.LocalView.current
+        androidx.compose.runtime.DisposableEffect(view) {
+            val window = (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+            val bars = window?.let { androidx.core.view.WindowCompat.getInsetsController(it, view) }
+            bars?.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            bars?.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            onDispose { bars?.show(androidx.core.view.WindowInsetsCompat.Type.systemBars()) }
+        }
         ProvideUiScaleDensity {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = progress.value))) {
                 Box(

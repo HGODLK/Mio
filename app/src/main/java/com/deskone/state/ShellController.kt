@@ -19,6 +19,7 @@ enum class SettingsSection(val label: String) {
     MODELS("模型服务"),
     AGENTS("Agent"),
     PERSONALIZATION("个性化"),
+    OFFICE("Office"),
     FILES("文件与权限"),
     RUNTIME("运行环境"),
     ABOUT("关于"),

@@ -375,6 +375,7 @@ private fun SettingsPageFrame(
                         )
                         SettingsSection.AGENTS -> AgentSettingsSection(graph, scrollMemory.stateFor(section, null)) { onDetail(SubagentDetail) }
                         SettingsSection.PERSONALIZATION -> PersonalizationSettingsSection(graph, scrollMemory.stateFor(section, null))
+                        SettingsSection.OFFICE -> OfficeSettingsSection(graph.office, scrollMemory.stateFor(section, null))
                         SettingsSection.FILES -> FileAccessSettingsSection(graph, scrollMemory.stateFor(section, null))
                         SettingsSection.RUNTIME -> RuntimeSettingsSection(
                             graph = graph,

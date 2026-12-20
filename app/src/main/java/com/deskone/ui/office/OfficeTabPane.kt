@@ -31,7 +31,6 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -102,31 +101,24 @@ fun OfficeTabPane(graph: AppGraph, modifier: Modifier = Modifier, documents: Boo
     }
     androidx.compose.runtime.SideEffect { lastIndex[0] = selectedIndex }
     var original by remember(state.projectId, source) { mutableStateOf(true) }
-    Column(modifier.background(palette.base)) {
-        Row(Modifier.fillMaxWidth().height(42.dp).padding(start = 10.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                state.selectedPath ?: if (documents) "文档" else "Office",
-                color = palette.textPrimary, fontSize = DeskType.detail, fontWeight = FontWeight.Medium,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
-            )
-            state.statusMessage?.let {
-                Text(it, color = palette.textMuted, fontSize = DeskType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 170.dp).padding(horizontal = 4.dp))
-            }
-            if (source != null) Text(if (original) "基础预览" else "原版排版", color = palette.accent, fontSize = DeskType.caption,
-                modifier = Modifier.clickable { original = !original }.padding(6.dp))
-            DeskIconButton(Icons.Rounded.Refresh, "刷新文档列表", { controller.refresh() }, size = 30.dp, iconSize = 16.dp)
-            Box(
-                Modifier.clip(RoundedCornerShape(8.dp)).background(palette.high).clickable { controller.openInAdjacentWindow() }.padding(horizontal = 9.dp, vertical = 6.dp),
-            ) {
-                Text("分屏精修", color = palette.textPrimary, fontSize = DeskType.caption, fontWeight = FontWeight.Medium)
-            }
+    var immersive by remember(state.selectedPath, state.projectId) { mutableStateOf(false) }
+    val file = remember(source, state.projectId, state.loading) { source?.let { controller.absoluteFile(it) } }
+    if (immersive) OfficeFullscreenGate(onExited = { immersive = false }) { close ->
+        Box(Modifier.fillMaxSize().background(palette.base)) {
+            if (original && file != null) LocalOfficeView(file, Modifier.fillMaxSize())
+            else state.document?.let { DocumentPreview(graph, it, state.selectedPath.orEmpty(), Modifier.fillMaxSize()) }
+            DeskIconButton(Icons.Rounded.Close, "退出完全全屏", close, Modifier.align(Alignment.TopEnd))
         }
+    }
+    Column(modifier.background(palette.base)) {
+        OfficeToolbar(controller, state, documents, source != null, original, file != null,
+            togglePreview = { original = !original }, enterFullscreen = { immersive = true })
         DeskDivider()
         Row(Modifier.weight(1f).fillMaxWidth()) {
-            OfficeDirectory(controller, state.projectId, state.files, state.selectedPath, controller::selectFile)
+            OfficeDirectory(controller, state.projectId, state.files, state.selectedPath, controller::openSelection)
             Box(Modifier.width(1.dp).fillMaxHeight().background(palette.subtle))
-            val file = remember(source, state.projectId, state.loading) { source?.let { controller.absoluteFile(it) } }
-            if (original && file != null) {
+            if (immersive) Spacer(Modifier.weight(1f))
+            else if (original && file != null) {
                 LocalOfficeView(file, Modifier.weight(1f).fillMaxHeight())
             } else Box(Modifier.weight(1f).fillMaxHeight().retainedSwitch(state.selectedPath, !state.loading, direction)) {
                 when {
@@ -218,7 +210,7 @@ private fun DocumentPreview(graph: AppGraph, document: OfficeDocument, path: Str
             if (ext in setOf("doc", "xls", "ppt", "pptx", "docx", "xlsx", "pdf") || mediaKind) {
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    if (mediaKind) "可用上方“分屏精修”交给外部媒体应用打开" else "可用上方“分屏精修”交给外部 Office 应用打开",
+                    if (mediaKind) "可用上方“用…打开”交给外部媒体应用打开" else "可用上方“用…打开”交给外部 Office 应用打开",
                     color = palette.accent,
                     fontSize = DeskType.caption,
                 )

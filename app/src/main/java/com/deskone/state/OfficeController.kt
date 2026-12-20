@@ -135,11 +135,25 @@ class OfficeController(
     /** 从聊天文件卡片打开：立即选中并解析，同时刷新文档列表。 */
     fun openPath(path: String) {
         val project = currentProject ?: return
-        selectFile(path)
+        openSelection(path)
         launchList(project, project.id, preferred = path, generation = ++listGeneration, reloadSelected = false)
     }
 
-    fun openInAdjacentWindow() {
+    private val options = context.getSharedPreferences("office", Context.MODE_PRIVATE)
+    private val _preferCollabora = MutableStateFlow(options.getBoolean("collabora", true))
+    val preferCollabora = _preferCollabora.asStateFlow()
+
+    fun preferCollabora(enabled: Boolean) {
+        _preferCollabora.value = enabled
+        options.edit().putBoolean("collabora", enabled).apply()
+    }
+
+    fun openSelection(path: String) {
+        selectFile(path)
+        if (!documents && preferCollabora.value && supportsCollabora(path)) launchViewer(true)
+    }
+
+    fun launchViewer(embedded: Boolean) {
         val project = currentProject ?: return
         val path = _state.value.selectedPath ?: run {
             _state.update { it.copy(statusMessage = "请先选择要精修的文件") }
@@ -159,17 +173,10 @@ class OfficeController(
         val intent = Intent(Intent.ACTION_VIEW)
             .setDataAndType(uri, mimeTypeFor(path))
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            .addFlags(Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
-            .addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
-        if (intent.resolveActivity(context.packageManager) == null) {
-            val kind = OfficeFileTypes.kindOf(path)
-            val hint = if (kind == OfficeFileKind.AUDIO || kind == OfficeFileKind.VIDEO) "可安装系统文件管理器或对应播放器" else "可安装 WPS / Collabora"
-            _state.update { it.copy(statusMessage = "未找到可打开 ${file.name} 的应用（$hint）") }
-            return
-        }
-        runCatching { context.startActivity(intent) }
-            .onSuccess { _state.update { it.copy(statusMessage = "已通过系统分屏 Intent 打开 ${file.name}") } }
+        val target = if (embedded) {
+            intent.setClassName(context, "org.libreoffice.androidlib.LOActivity")
+        } else Intent.createChooser(intent, "用…打开")
+        runCatching { context.startActivity(target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             .onFailure { error -> _state.update { it.copy(statusMessage = "打开失败：${error.message}") } }
     }
 
@@ -229,3 +236,6 @@ class OfficeController(
     /** 外部打开/分享的 MIME 统一由 OfficeFileTypes 提供，覆盖图片、音频与视频。 */
     private fun mimeTypeFor(path: String): String = OfficeFileTypes.mimeTypeOf(path)
 }
+
+internal fun supportsCollabora(path: String) = OfficeFileTypes.extensionOf(path) in
+    setOf("docx", "xlsx", "pptx", "doc", "xls", "ppt", "odt", "ods", "odp")

@@ -17,6 +17,7 @@ class SettingsCatalogTest {
                 SettingsSection.MODELS,
                 SettingsSection.AGENTS,
                 SettingsSection.PERSONALIZATION,
+                SettingsSection.OFFICE,
                 SettingsSection.FILES,
                 SettingsSection.RUNTIME,
                 SettingsSection.ABOUT,
@@ -24,7 +25,7 @@ class SettingsCatalogTest {
             SettingsCatalog.visibleSections,
         )
         assertEquals(
-            listOf("外观", "模型服务", "Agent", "个性化", "文件与权限", "运行环境", "关于"),
+            listOf("外观", "模型服务", "Agent", "个性化", "Office", "文件与权限", "运行环境", "关于"),
             SettingsCatalog.visibleSections.map { it.label },
         )
         // 通用当前没有任何功能项，不展示；以后增加通用搜索项会自动出现。

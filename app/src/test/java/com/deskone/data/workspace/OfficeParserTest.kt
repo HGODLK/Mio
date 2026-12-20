@@ -128,7 +128,7 @@ class OfficeParserTest {
         val old = File(temp.root, "旧版.xls").apply { writeBytes(byteArrayOf(1, 2, 3)) }
         val unsupported = OfficeParser.parse(old) as OfficeDocument.Unsupported
         assertTrue(unsupported.message.contains("旧版 Office"))
-        assertTrue(unsupported.message.contains("分屏精修"))
+        assertTrue(unsupported.message.contains("用…打开"))
     }
 
     @Test fun corruptPptxAndEmptyFilesReturnExplicitReasonsNotCrash() {

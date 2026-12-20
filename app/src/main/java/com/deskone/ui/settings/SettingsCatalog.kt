@@ -40,6 +40,7 @@ internal fun settingsSectionDescription(section: SettingsSection): String = when
     SettingsSection.MODELS -> "服务商、API 密钥与模型列表"
     SettingsSection.AGENTS -> "Agent 后端、账号登录与工具链"
     SettingsSection.PERSONALIZATION -> "逐轮前置注入与原生系统提示词"
+    SettingsSection.OFFICE -> "文档、表格和演示文稿的打开方式"
     SettingsSection.FILES -> "读取范围与全局文件白名单"
     SettingsSection.RUNTIME -> "Agent 主机、内存与技术日志"
     SettingsSection.ABOUT -> "版本、诊断入口与开源许可"
@@ -54,6 +55,9 @@ internal const val SubagentDetail = "subagents"
 
 internal object SettingsCatalog {
     val entries: List<SettingsSearchEntry> = listOf(
+        SettingsSearchEntry(id = "office-engine", section = SettingsSection.OFFICE,
+            title = "默认使用 Collabora", description = "在独立窗口打开 Office 文件",
+            keywords = listOf("Word", "Excel", "PPT", "表格", "放映", "排版")),
         SettingsSearchEntry(
             id = "theme",
             section = SettingsSection.APPEARANCE,
