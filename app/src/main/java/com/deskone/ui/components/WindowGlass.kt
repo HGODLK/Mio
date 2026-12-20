@@ -1,6 +1,8 @@
 package com.deskone.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
@@ -73,8 +75,12 @@ internal fun WindowGlass(
         blurRadius = DeskGlassDefaults.BlurRadius,
         containerColor = DeskGlassDefaults.containerColor(tone, light, readabilityBoost),
         fallbackColor = DeskGlassDefaults.fallbackColor(light),
-        border = BorderStroke(DeskGlassDefaults.BorderWidth, DeskGlassDefaults.borderColor(light)),
-        shadowElevation = 0.dp,
+        border = BorderStroke(DeskGlassDefaults.BorderWidth, Brush.verticalGradient(listOf(
+            Color.White.copy(alpha = if (light) .85f else .26f),
+            DeskGlassDefaults.borderColor(light),
+            Color.White.copy(alpha = if (light) .52f else .12f),
+        ))),
+        shadowElevation = 12.dp,
         priority = priority,
         screenCoordinates = true,
         content = content,
@@ -99,5 +105,14 @@ internal fun GlassPrompt(
                 confirmButton()
             }
         }
+    }
+}
+
+/** 系统默认变暗与自绘遮罩叠加会让玻璃看起来像实心白纸。 */
+@Composable
+internal fun FloatingWindowDim() {
+    val parent = androidx.compose.ui.platform.LocalView.current.parent
+    SideEffect {
+        (parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.setDimAmount(0f)
     }
 }

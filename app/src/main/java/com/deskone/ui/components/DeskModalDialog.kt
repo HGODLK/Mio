@@ -57,7 +57,8 @@ fun DeskModalDialog(
     Dialog(onDismissRequest = requestClose, properties = properties) {
         // Dialog 是独立窗口，自带 AndroidComposeView 会重置 LocalDensity；在内容最外层补回整体界面缩放。
         ProvideUiScaleDensity {
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.14f)).clickable(interactionSource = null, indication = null, onClick = requestClose), contentAlignment = Alignment.Center) {
+            com.deskone.ui.components.FloatingWindowDim()
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.06f)).clickable(interactionSource = null, indication = null, onClick = requestClose), contentAlignment = Alignment.Center) {
                 com.deskone.ui.components.WindowGlass(
                     modifier = modifier.graphicsLayer { val p = progress.value.coerceIn(0f, 1f); alpha = p
                         scaleX = 0.92f + 0.08f * p

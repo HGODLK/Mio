@@ -119,6 +119,7 @@ fun SettingsDialog(graph: AppGraph, onDismiss: () -> Unit) {
         // Dialog 是独立窗口，自带 AndroidComposeView 会重置 LocalDensity；在内容最外层补回整体界面缩放。
         androidx.compose.runtime.CompositionLocalProvider(LocalSettingsSearchTarget provides search) {
             ProvideUiScaleDensity {
+                com.deskone.ui.components.FloatingWindowDim()
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     // 设置弹窗自身的宽窄阈值也按真实窗口尺寸判定：界面放大后不能突然从双栏切成单栏。
                     val scalePercent = LocalUiScalePercent.current
@@ -167,7 +168,7 @@ fun SettingsDialog(graph: AppGraph, onDismiss: () -> Unit) {
                         Box(
                             Modifier
                                 .fillMaxSize()
-                                .background(Color.Black.copy(alpha = 0.14f))
+                                .background(Color.Black.copy(alpha = 0.06f))
                                 .clickable(interactionSource = null, indication = null, onClick = { requestClose() }),
                         )
                         WindowGlass(
