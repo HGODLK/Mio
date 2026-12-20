@@ -66,13 +66,14 @@ internal fun FileSymbol(path: String, size: Dp = 16.dp, directory: Boolean = fal
     val key = symbolKey(path, directory)
     val dark = LocalDeskPalette.current.base.luminance() < 0.4f
     val px = with(LocalDensity.current) { size.roundToPx().coerceAtLeast(1) }
-    val icon = remember(key, px, dark) {
-        Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888).also {
-            SymbolPainter(Canvas(it), dark).draw(key)
-        }.asImageBitmap()
-    }
+    val icon = remember(key, px, dark) { fileSymbolBitmap(key, px, dark) }
     Image(icon, null, Modifier.size(size))
 }
+
+internal fun fileSymbolBitmap(key: String, px: Int, dark: Boolean) =
+    Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888).also {
+        SymbolPainter(Canvas(it), dark).draw(key)
+    }.asImageBitmap()
 
 /** 在 24 单位的矢量坐标系中绘制，按显示密度生成图标。 */
 internal class SymbolPainter(val c: Canvas, val dark: Boolean) {

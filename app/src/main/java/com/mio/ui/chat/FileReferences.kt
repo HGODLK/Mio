@@ -1,6 +1,15 @@
 package com.mio.ui.chat
 
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.dp
+import com.mio.theme.LocalDeskPalette
+import com.mio.ui.components.fileSymbolBitmap
+import com.mio.ui.components.symbolKey
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.TextDecoration
@@ -43,7 +52,9 @@ internal class FileReferences(private val color: Color) : VisualTransformation {
                 val start = length
                 val end = it.range.last + 1
                 val name = it.value.drop(1).trim('"').substringAfterLast('/')
-                append("📄 ")
+                // 全角空位与文件名绑定，绘制位置跟随文本排版、换行和滚动。
+                append("\u3000\u2060\u00a0")
+                addStringAnnotation("file-icon", it.value.drop(1).trim('"'), start, start + 1)
                 withStyle(SpanStyle(color = color, textDecoration = TextDecoration.Underline)) { append(name) }
                 for (i in start + 1..length) back.add(if (i - start < length - i) pos else end)
                 for (i in pos + 1..end) forward[i] = if (i - pos < end - i) start else length
@@ -55,5 +66,27 @@ internal class FileReferences(private val color: Color) : VisualTransformation {
             override fun originalToTransformed(offset: Int) = forward[offset]
             override fun transformedToOriginal(offset: Int) = back[offset]
         })
+    }
+}
+
+@Composable
+internal fun referenceIcons(layout: State<TextLayoutResult?>): Modifier {
+    val dark = LocalDeskPalette.current.base.luminance() < .4f
+    val cache = remember(dark) { android.util.LruCache<Pair<String, Int>, androidx.compose.ui.graphics.ImageBitmap>(32) }
+    return Modifier.drawWithCache {
+        val result = layout.value
+        val text = result?.layoutInput?.text
+        val icons = if (result == null || text == null) emptyList() else
+            text.getStringAnnotations("file-icon", 0, text.length).map { tag ->
+                val slot = result.getBoundingBox(tag.start)
+                val size = minOf(slot.width, slot.height, 18.dp.toPx()).toInt().coerceAtLeast(1)
+                val key = symbolKey(tag.item) to size
+                val image = cache.get(key) ?: fileSymbolBitmap(key.first, size, dark).also { cache.put(key, it) }
+                image to (slot.center - Offset(size / 2f, size / 2f))
+            }
+        onDrawWithContent {
+            drawContent()
+            icons.forEach { (image, origin) -> drawImage(image, origin) }
+        }
     }
 }

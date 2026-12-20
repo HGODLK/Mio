@@ -33,6 +33,9 @@ class MioInteractionsTest {
     @Test fun 引用只显示文件名且退格删除整个路径() {
         val raw = "参考 @\"src/a b.kt\" @README.md"
         val shown = FileReferences(Color.Blue).filter(AnnotatedString(raw))
+        val icons = shown.text.getStringAnnotations("file-icon", 0, shown.text.length)
+        assertEquals(listOf("src/a b.kt", "README.md"), icons.map { it.item })
+        assertFalse(shown.text.text.contains("📄"))
         assertFalse(shown.text.text.contains("src/"))
         assertTrue(shown.text.text.contains("a b.kt"))
         val offset = shown.offsetMapping

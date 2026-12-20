@@ -423,8 +423,10 @@ fun ComposerPane(
                 if (pendingImages.isNotEmpty() && !supportsImages) Text("当前模型不支持图片，已选图片不允许发送，请先移除。", color = palette.danger, fontSize = DeskType.caption, modifier = Modifier.padding(bottom = 6.dp))
                 if (child == null) imageMessage?.let { Text(it, color = palette.approval, fontSize = DeskType.caption, modifier = Modifier.padding(bottom = 6.dp)) }
 
+                val referenceLayout = remember(thread.id) { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
                 BasicTextField(
                     enabled = !locked,
+                    onTextLayout = { referenceLayout.value = it },
                     value = displayField,
                     visualTransformation = remember(palette.accent) { FileReferences(palette.accent) },
                     onValueChange = { incoming ->
@@ -440,10 +442,10 @@ fun ComposerPane(
                     },
                     textStyle = TextStyle(fontFamily = com.mio.theme.SarasaUi, color = palette.textPrimary, fontSize = DeskType.body, lineHeight = 22.sp),
                     cursorBrush = SolidColor(palette.accent),
-                    maxLines = 8,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = { submit() }),
-                    modifier = Modifier.focusRequester(inputFocus).fillMaxWidth().heightIn(min = 24.dp, max = 176.dp).animateContentSize(deskTween(210)),
+                    modifier = Modifier.focusRequester(inputFocus).fillMaxWidth().heightIn(min = 24.dp, max = 176.dp).animateContentSize(deskTween(210))
+                        .verticalScroll(rememberScrollState()).then(referenceIcons(referenceLayout)),
                     decorationBox = { inner ->
                         Box {
                             if (draft.isEmpty()) {
