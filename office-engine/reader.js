@@ -1,10 +1,52 @@
 // 宿主只发送选区、复制和演示操作，不向引擎转发键盘输入。
 (() => {
     let saved, request, text = null;
+    // 解码完成顺序可能不同于叠放顺序。引擎遇到编号 0 会重置整页，
+    // 因此按已接收数量调用原处理器，再用原始编号排列它生成的图层。
+    const installed = new WeakSet();
+    function installLayerOrder() {
+        const proto = window.SlideShow?.LayerDrawing?.prototype;
+        if (!proto || installed.has(proto)) return;
+        const receive = proto.handleDrawPageLayerMsg;
+        const finish = proto.cacheAndNotify;
+        if (!receive || !finish || !proto.composeLayers) return;
+        installed.add(proto);
+        // 跟随引擎的页面数组生命周期，缓存失效或重新放映时不复用旧图层。
+        const indices = new WeakMap();
+        const reordered = new WeakSet();
+        proto.handleDrawPageLayerMsg = function(info, img) {
+            const {slideHash, index} = info;
+            if (!Number.isInteger(index) || index < 0) return receive.call(this, info, img);
+            const count = this.cachedDrawPages.get(slideHash)?.length ?? 0;
+            receive.call(this, index === count ? info : {...info, index: count}, img);
+            const layers = this.cachedDrawPages.get(slideHash);
+            if (!layers || layers.length !== count + 1) return;
+            const layer = layers[count];
+            indices.set(layer, index);
+            if (!count || indices.get(layers[count - 1]) < index) return;
+            layers.pop();
+            let at = count;
+            while (at && indices.get(layers[at - 1]) >= index) at--;
+            layers.splice(at, indices.get(layers[at]) === index ? 1 : 0, layer);
+            reordered.add(layers);
+        };
+        proto.cacheAndNotify = function() {
+            const hash = this.requestedSlideHash;
+            const layers = this.cachedDrawPages.get(hash);
+            // 修正乱序到达时的首帧，后续动画仍由引擎逐元素合成。
+            if (layers && reordered.delete(layers) && this.offscreenCanvas) {
+                this.slideCache.invalidate(hash);
+                this.composeLayers(hash);
+            }
+            return finish.call(this);
+        };
+    }
+
     const controls = window.mioControls = {
         play() {
             const m = app.map;
             if (saved || !m.slideShowPresenter) return;
+            installLayerOrder();
             const rect = app.activeDocument.activeLayout.viewedRectangle;
             saved = {part:m.getCurrentPartNumber(), x:rect.pX1, y:rect.pY1, time:Date.now()};
             // 始终在当前画布启动，避免演讲者控制台或独立窗口接管。
