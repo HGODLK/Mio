@@ -525,7 +525,7 @@ fun ChatMessageList(
                 ) { index, item ->
                     val itemModifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = if (index == 0 || item is ChatStageReasoningItem || item is ChatStageToolGroupItem) 0.dp else item.topGap)
+                        .chatItemGap(listItems, index, first = index == 0)
                         .animateItem(
                             // 所有消息单元自行从底部入场，只有历史分页栏单独淡入。
                             fadeInSpec = if (item.messageId == null) itemFadeIn else null,

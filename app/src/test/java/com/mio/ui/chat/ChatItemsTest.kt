@@ -139,6 +139,24 @@ class ChatItemsTest {
         assertTrue(closing.items.any { it is ChatStageToolGroupItem && it.foldMotion == false })
         assertTrue(closed.items.none { it is ChatStageReasoningItem || it is ChatStageToolGroupItem })
         assertEquals(keysOf(opening), keysOf(closing))
+        assertEquals(opening.items.map { it.topGap }, closing.items.map { it.topGap })
+        val finalGaps = closing.items.indices.filter { closing.items[it].foldMotion == null }
+            .map { closing.items.collapsedTopGap(it) }
+        assertEquals(closed.items.map { it.topGap }, finalGaps)
+    }
+
+    @Test fun foldingEndsAtSettledSpacingForReportsAndCards() {
+        val reasoning = reasoning("r:1:0")
+        val report = text("t:1:1", "汇报")
+        for (blocks in listOf(listOf(reasoning, report), listOf(reasoning, toolBlock("c1"), approvalBlock(), report),
+            listOf(reasoning, errorBlock(), report))) {
+            val messages = listOf(assistant("a1", blocks))
+            val closing = buildChatListItems(messages, overrideOf = { _, _ -> false }, motionOf = { _, _ -> false }).items
+            val closed = buildChatListItems(messages, overrideOf = { _, _ -> false }).items
+            val finalGaps = closing.indices.filter { closing[it].foldMotion == null }
+                .associate { closing[it].key to closing.collapsedTopGap(it) }
+            assertEquals(closed.associate { it.key to it.topGap }, finalGaps)
+        }
     }
 
     @Test fun userMessageBecomesSingleItemWithMessageGap() {

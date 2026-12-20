@@ -66,6 +66,7 @@ private val PendingIndicatorSlot = 18.dp
  */
 @Stable
 internal class ChatItemActions(
+    val foldScope: kotlinx.coroutines.CoroutineScope,
     val graph: AppGraph,
     val threadId: String,
     val projectId: String,
@@ -121,11 +122,13 @@ internal fun rememberChatItemActions(
     onRevealFile: (String) -> Unit,
     onEditUser: (String) -> Unit,
 ): ChatItemActions {
+    val foldScope = androidx.compose.runtime.rememberCoroutineScope()
     val openFile = rememberUpdatedState(onOpenFile)
     val revealFile = rememberUpdatedState(onRevealFile)
     val editUser = rememberUpdatedState(onEditUser)
     return remember(graph, threadId, projectId, projectName) {
         ChatItemActions(
+            foldScope = foldScope,
             graph = graph,
             threadId = threadId,
             projectId = projectId,
@@ -174,13 +177,12 @@ private fun ItemContent(item: ChatItem, actions: ChatItemActions, onLoadOlder: (
                 SentGallery(actions.graph, actions.threadId, item.imageIds, true)
             }
             is ChatStageHeaderItem -> StageEntrance(actions.threadId, item.messageId, item.headerKey) {
-                val foldScope = androidx.compose.runtime.rememberCoroutineScope()
                 TurnProcessToggleRow(
                     reasoningCount = item.reasoningCount,
                     toolCount = item.toolCount,
                     running = item.running,
                     expanded = item.expanded,
-                    onToggle = { ChatStageFoldMemory.toggle(foldScope, actions.threadId, item) },
+                    onToggle = { ChatStageFoldMemory.toggle(actions.foldScope, actions.threadId, item) },
                 )
             }
             is ChatStageReasoningItem -> StageEntrance(actions.threadId, item.messageId, item.block.id) {

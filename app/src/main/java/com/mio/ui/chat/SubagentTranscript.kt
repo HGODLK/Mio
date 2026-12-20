@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -107,6 +107,7 @@ internal fun SubagentConversation(
     val mailboxes by graph.agent.childMessages.state.collectAsState()
     val posts = mailboxes[com.mio.state.ChildTarget(thread.id, item.agentId)]?.posts.orEmpty()
     val messages = remember(detail?.messages, posts) { withChildPosts(detail?.messages.orEmpty(), posts) }
+    val foldScope = androidx.compose.runtime.rememberCoroutineScope()
     val foldRevision by ChatStageFoldMemory.revision.collectAsState()
     val built = remember(foldKey, messages, foldRevision, item.running) {
         buildChatListItems(
@@ -216,13 +217,14 @@ internal fun SubagentConversation(
                     )
                 }
             }
-            items(listItems, key = { it.key }) { chatItem ->
+            itemsIndexed(listItems, key = { _, row -> row.key }) { index, chatItem ->
                 SubagentChatItemView(
+                    foldScope = foldScope,
                     graph = graph,
                     threadId = thread.id,
                     foldKey = foldKey,
                     item = chatItem,
-                    modifier = Modifier.fillMaxWidth().padding(top = if (chatItem is ChatStageReasoningItem || chatItem is ChatStageToolGroupItem) 0.dp else chatItem.topGap),
+                    modifier = Modifier.fillMaxWidth().chatItemGap(listItems, index),
                 )
             }
         }
@@ -273,6 +275,7 @@ private fun SubagentHistoryRow(
 
 @Composable
 private fun SubagentChatItemView(
+    foldScope: kotlinx.coroutines.CoroutineScope,
     graph: AppGraph,
     threadId: String,
     foldKey: String,
@@ -290,7 +293,6 @@ private fun SubagentChatItemView(
         is ChatStageCardItem -> item.block.id
         else -> item.key
     }
-    val foldScope = androidx.compose.runtime.rememberCoroutineScope()
     FoldedUnit(item, modifier) {
         StageEntrance(foldKey, messageId, stableKey) {
             when (item) {

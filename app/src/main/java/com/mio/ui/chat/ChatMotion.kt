@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
@@ -143,4 +144,31 @@ internal fun FoldedUnit(item: ChatItem, modifier: Modifier, content: @Composable
             Box(Modifier.padding(top = item.topGap)) { content() }
         }
     } else Box(modifier) { content() }
+}
+
+// 过程行消失后，正文、卡片或尾栏会直接接在阶段头后。把这段间距也纳入同一条动画。
+internal fun List<ChatItem>.collapsedTopGap(index: Int): androidx.compose.ui.unit.Dp {
+    val item = this[index]
+    val previous = getOrNull(index - 1) ?: return item.topGap
+    if (previous.foldMotion == null || previous.messageId != item.messageId ||
+        item is ChatStageHeaderItem || item is ChatStageReasoningItem || item is ChatStageToolGroupItem
+    ) return item.topGap
+    var before = index - 1
+    while (before >= 0 && this[before].foldMotion != null) before--
+    val after = if (getOrNull(before) is ChatStageHeaderItem) ChatItemSpacing.AfterStageHeaderCollapsed else 0.dp
+    val removed = if (previous is ChatStageReasoningItem) ChatItemSpacing.AfterReasoning else 0.dp
+    return item.topGap - removed + after
+}
+
+internal fun Modifier.chatItemGap(items: List<ChatItem>, index: Int, first: Boolean = false): Modifier {
+    val item = items[index]
+    if (first || item is ChatStageReasoningItem || item is ChatStageToolGroupItem) return this
+    val progress = items.getOrNull(index - 1)?.foldProgress ?: return padding(top = item.topGap)
+    val collapsed = items.collapsedTopGap(index)
+    val expanded = item.topGap
+    return layout { measurable, constraints ->
+        val gap = androidx.compose.ui.unit.lerp(collapsed, expanded, progress.value.coerceIn(0f, 1f)).roundToPx()
+        val child = measurable.measure(constraints)
+        layout(child.width, child.height + gap) { child.placeRelative(0, gap) }
+    }
 }

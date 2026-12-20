@@ -45,18 +45,34 @@ internal fun Explorer(graph: AppGraph, state: WorkspaceUiState, onOperation: (Fi
                       onDelete: (String) -> Unit, onImport: () -> Unit) {
     val palette = LocalDeskPalette.current
     val dirs = state.directoryChildren
-    var open by remember(state.projectId) { mutableStateOf(emptySet<String>()) }
+    val snapshot = remember(graph.workspace, state.projectId, state.rootPath) {
+        ExplorerSnapshot.last[graph.workspace]?.takeIf { it.project == state.projectId && it.root == state.rootPath }
+            ?: ExplorerSnapshot(state.projectId, state.rootPath, emptySet(), null, 0, 0)
+    }
+    var open by remember(snapshot) { mutableStateOf(snapshot.openPaths) }
     var cursor by remember { mutableStateOf(state.selectedPath) }
     var menu by remember { mutableStateOf<Rect?>(null) }
     var deviceWorkspaceOpen by remember { mutableStateOf(false) }
     var anchor by remember { mutableStateOf(Rect.Zero) }
     val focus = remember { FocusRequester() }
-    val list = rememberLazyListState()
+    val list = rememberLazyListState(snapshot.firstIndex, snapshot.firstOffset)
+    val selected = rememberUpdatedState(state.selectedPath)
+    DisposableEffect(snapshot) {
+        onDispose {
+            ExplorerSnapshot.last[graph.workspace] = snapshot.apply {
+                openPaths = open
+                selectedPath = selected.value
+                firstIndex = list.firstVisibleItemIndex
+                firstOffset = list.firstVisibleItemScrollOffset
+            }
+        }
+    }
     val hidden = com.mio.state.Preference.Hidden.enabled
     val ignoreBuild = com.mio.state.Preference.IgnoreBuild.enabled
     val compact = com.mio.state.Preference.Compact.enabled
     val filtered by androidx.compose.runtime.key(state.projectId) {
-        produceState(emptyMap<String, List<com.mio.core.model.WorkspaceFile>>(), dirs, hidden, ignoreBuild) {
+        produceState(snapshot.read(dirs, hidden, ignoreBuild).orEmpty(), dirs, hidden, ignoreBuild) {
+            snapshot.read(dirs, hidden, ignoreBuild)?.let { value = it; return@produceState }
             value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                 if (hidden && !ignoreBuild) dirs else dirs.mapValues { (_, items) ->
                     items.filter { file ->
@@ -66,6 +82,7 @@ internal fun Explorer(graph: AppGraph, state: WorkspaceUiState, onOperation: (Fi
                     }
                 }
             }
+            snapshot.store(dirs, hidden, ignoreBuild, value)
         }
     }
     val rows = remember(open, filtered, compact) { explorerRows(filtered, open, compact) }
@@ -94,7 +111,7 @@ internal fun Explorer(graph: AppGraph, state: WorkspaceUiState, onOperation: (Fi
         }
     }
     LaunchedEffect(open, state.treeVersion) { open.forEach(graph.workspace::loadDirectory) }
-    var revealed by remember { mutableStateOf<String?>(null) }
+    var revealed by remember(snapshot) { mutableStateOf(snapshot.selectedPath) }
     LaunchedEffect(rows, cursor) {
         if (cursor == null) revealed = null
         val index = rows.indexOfFirst { it.path == cursor }

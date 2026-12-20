@@ -46,6 +46,12 @@ internal fun ExplorerList(
     val paths = remember(rows) { rows.mapTo(hashSetOf()) { it.path } }
     LaunchedEffect(rows) {
         if (shown == rows && arriving.isEmpty()) return@LaunchedEffect
+        // 首次异步填充和重新挂载直接呈现，不把整棵树当成新展开的子目录。
+        if (shown.isEmpty()) {
+            shown = rows
+            arriving = emptySet()
+            return@LaunchedEffect
+        }
         val visible = list.layoutInfo.visibleItemsInfo.mapTo(hashSetOf()) { it.key }
         val previous = shown.mapTo(hashSetOf()) { it.path }
         // 大目录只对首屏新增项做入场，避免零高度行令整棵树一次性进入组合。

@@ -353,6 +353,7 @@ internal fun buildChatListItems(
                 stage = stage,
                 interrupted = message.interrupted,
             )
+            val motion = motionOf(messageId, stage.id)
             if (stage.hasProcess) {
                 if (stageIndex > 0) gap = ChatItemSpacing.Stage
                 items += ChatStageHeaderItem(
@@ -366,9 +367,8 @@ internal fun buildChatListItems(
                     topGap = gap,
                 )
                 emitted = true
-                gap = if (expanded) ChatItemSpacing.AfterStageHeaderExpanded else ChatItemSpacing.AfterStageHeaderCollapsed
+                gap = if (expanded || motion == false) ChatItemSpacing.AfterStageHeaderExpanded else ChatItemSpacing.AfterStageHeaderCollapsed
             }
-            val motion = motionOf(messageId, stage.id)
             val progress = progressOf(messageId, stage.id)
             stage.units.forEachIndexed { unitIndex, unit ->
                 when (unit) {
