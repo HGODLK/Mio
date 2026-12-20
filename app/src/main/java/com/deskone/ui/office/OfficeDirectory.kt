@@ -93,7 +93,7 @@ private fun FolderTree(files: List<WorkspaceFile>?, current: String, choose: (St
             }
             androidx.compose.foundation.text.BasicTextField(
                 query, { query = it }, singleLine = true,
-                textStyle = androidx.compose.ui.text.TextStyle(color = palette.textPrimary, fontSize = DeskType.caption),
+                textStyle = androidx.compose.ui.text.TextStyle(fontFamily = com.deskone.theme.SarasaUi, color = palette.textPrimary, fontSize = DeskType.caption),
                 modifier = Modifier.fillMaxWidth().background(palette.high.copy(alpha = .55f),
                     androidx.compose.foundation.shape.RoundedCornerShape(8.dp)).padding(8.dp),
                 decorationBox = { field ->

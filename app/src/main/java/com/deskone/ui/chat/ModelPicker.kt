@@ -209,7 +209,7 @@ internal fun AgentModelPicker(
                         { search = it },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
-                        textStyle = TextStyle(color = palette.textSecondary, fontSize = DeskType.detail),
+                        textStyle = TextStyle(fontFamily = com.deskone.theme.SarasaUi, color = palette.textSecondary, fontSize = DeskType.detail),
                         decorationBox = { field ->
                             Box {
                                 if (search.isEmpty()) Text(if (providerMode) "搜索服务商或模型…" else "搜索模型…", color = palette.textMuted, fontSize = DeskType.detail)

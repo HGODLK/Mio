@@ -418,7 +418,7 @@ fun ComposerPane(
                             onDraftChange(next.text)
                         }
                     },
-                    textStyle = TextStyle(color = palette.textPrimary, fontSize = DeskType.body, lineHeight = 22.sp),
+                    textStyle = TextStyle(fontFamily = com.deskone.theme.SarasaUi, color = palette.textPrimary, fontSize = DeskType.body, lineHeight = 22.sp),
                     cursorBrush = SolidColor(palette.accent),
                     maxLines = 8,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),

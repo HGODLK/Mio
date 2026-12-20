@@ -439,6 +439,7 @@ private fun TerminalAndroidHost(
                 setBackgroundColor(TerminalConfig.TERMINAL_BACKGROUND)
                 // 字号参数是像素：sp 经密度与系统字体缩放换算，行高由 TerminalRenderer 固定为字号 × 1.35。
                 setTextSize(textSizePx)
+                setTypeface(context.resources.getFont(com.deskone.R.font.sarasa_mono_sc_regular))
                 isFocusable = true
                 isFocusableInTouchMode = true
                 setTerminalViewClient(client)

@@ -15,7 +15,7 @@ internal fun officeFont(name: String?): FontFamily {
         "sans" in font -> FontFamily.SansSerif
         listOf("serif", "times", "georgia", "cambria", "宋", "明朝", "simsun").any { it in font } -> FontFamily.Serif
         "楷" in font || "script" in font -> FontFamily.Cursive
-        else -> FontFamily.SansSerif
+        else -> com.deskone.theme.SarasaUi
     }
 }
 

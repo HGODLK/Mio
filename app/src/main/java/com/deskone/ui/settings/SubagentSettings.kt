@@ -287,7 +287,7 @@ private fun SubagentTextField(
         singleLine = true,
         label = { Text("模型 ID", fontSize = DeskType.caption) },
         placeholder = { Text(placeholder, color = palette.textMuted, fontSize = DeskType.caption) },
-        textStyle = TextStyle(color = palette.textPrimary, fontSize = DeskType.detail, lineHeight = 20.sp),
+        textStyle = TextStyle(fontFamily = com.deskone.theme.SarasaUi, color = palette.textPrimary, fontSize = DeskType.detail, lineHeight = 20.sp),
         shape = RoundedCornerShape(12.dp),
         colors = OutlinedTextFieldDefaults.colors(
             focusedTextColor = palette.textPrimary,
@@ -318,7 +318,7 @@ private fun SubagentTextArea(
         modifier = Modifier.fillMaxWidth(),
         label = { Text("追加指令内容", fontSize = DeskType.caption) },
         placeholder = { Text(placeholder, color = palette.textMuted, fontSize = DeskType.caption) },
-        textStyle = TextStyle(color = palette.textPrimary, fontSize = DeskType.detail, lineHeight = 20.sp),
+        textStyle = TextStyle(fontFamily = com.deskone.theme.SarasaUi, color = palette.textPrimary, fontSize = DeskType.detail, lineHeight = 20.sp),
         minLines = 3,
         maxLines = 6,
         shape = RoundedCornerShape(12.dp),

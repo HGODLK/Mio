@@ -21,10 +21,15 @@ internal fun Modifier.inlineCodeBackground(layout: State<TextLayoutResult?>, col
             val start = maxOf(span.start, result.getLineStart(line))
             val end = minOf(span.end, result.getLineEnd(line, visibleEnd = true))
             if (start >= end) continue
-            val box = result.getPathForRange(start, end).getBounds()
-            val inset = (box.height * 0.07f).coerceAtMost(pad)
-            drawRoundRect(color, Offset(box.left - pad, box.top + inset),
-                Size(box.width + 2 * pad, box.height - 2 * inset), CornerRadius(4.dp.toPx()))
+            // 选区路径可能延伸到行尾。只取本行字符实际占用的范围。
+            val first = result.getBoundingBox(start)
+            val last = result.getBoundingBox(end - 1)
+            val left = minOf(first.left, last.left)
+            val right = maxOf(first.right, last.right)
+            val height = minOf(first.height, result.getLineBottom(line) - result.getLineTop(line) - pad)
+            if (height <= 0f || right <= left) continue
+            drawRoundRect(color, Offset(left - pad, first.center.y - height / 2),
+                Size(right - left + 2 * pad, height), CornerRadius(4.dp.toPx()))
         }
     }
 }

@@ -115,6 +115,7 @@ class AppContainer(private val app: Application) {
                 val featureSettings = FeatureSettingsController(app, preferences, engineHost, scope)
                 val library = com.deskone.tools.Library(app, secrets, workspaceRepository, scope)
                 val agentController = AgentChatController(
+                    usb = com.deskone.usb.UsbDevices(app, scope),
                     library = library,
                     scope = scope,
                     threads = threadRepository,

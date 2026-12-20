@@ -109,7 +109,7 @@ internal fun SearchChooser(
         }
         BasicTextField(
             query, { query = it }, singleLine = true,
-            textStyle = TextStyle(color = palette.textPrimary, fontSize = DeskType.body),
+            textStyle = TextStyle(fontFamily = com.deskone.theme.SarasaUi, color = palette.textPrimary, fontSize = DeskType.body),
             cursorBrush = SolidColor(palette.accent),
             modifier = Modifier.fillMaxWidth().focusRequester(focus).onPreviewKeyEvent {
                 if (it.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false

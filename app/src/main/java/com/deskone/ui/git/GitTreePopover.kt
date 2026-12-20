@@ -164,7 +164,7 @@ fun GitTreePopover(graph: AppGraph, onDismiss: () -> Unit) {
                         value = message,
                         onValueChange = { message = it },
                         singleLine = true,
-                        textStyle = TextStyle(color = palette.textPrimary, fontSize = DeskType.caption),
+                        textStyle = TextStyle(fontFamily = com.deskone.theme.SarasaUi, color = palette.textPrimary, fontSize = DeskType.caption),
                         cursorBrush = androidx.compose.ui.graphics.SolidColor(palette.accent),
                         modifier = Modifier.fillMaxWidth(),
                     )

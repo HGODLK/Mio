@@ -149,7 +149,7 @@ internal fun SidebarInlineRename(
                 value = value,
                 onValueChange = onValueChange,
                 singleLine = true,
-                textStyle = TextStyle(color = palette.textPrimary, fontSize = DeskType.detail),
+                textStyle = TextStyle(fontFamily = com.deskone.theme.SarasaUi, color = palette.textPrimary, fontSize = DeskType.detail),
                 cursorBrush = SolidColor(palette.accent),
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -186,7 +186,7 @@ internal fun SidebarSearchField(
                 value = query,
                 onValueChange = onQueryChange,
                 singleLine = true,
-                textStyle = TextStyle(color = palette.textPrimary, fontSize = DeskType.body),
+                textStyle = TextStyle(fontFamily = com.deskone.theme.SarasaUi, color = palette.textPrimary, fontSize = DeskType.body),
                 cursorBrush = SolidColor(palette.accent),
                 modifier = Modifier.fillMaxWidth().focusRequester(focus),
             )

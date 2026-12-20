@@ -13,7 +13,7 @@ android {
     buildFeatures { buildConfig = true }
     defaultConfig {
         minSdk = 26
-        buildConfigField("String", "GIT_COMMIT", "\"26.04.7.0-1023\"")
+        buildConfigField("String", "GIT_COMMIT", "\"26.04.7.0-1023-sarasa1\"")
         buildConfigField("boolean", "GOOGLE_PLAY_ENABLED", "false")
         buildConfigField("int", "MIN_WEBVIEW_VERSION", "92")
         consumerProguardFiles("consumer-rules.pro")

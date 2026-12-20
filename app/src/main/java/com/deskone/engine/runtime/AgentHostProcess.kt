@@ -80,7 +80,8 @@ class AgentHostProcess(
             context.assets.open("deskone-agent-backends.mjs").use { input -> file.outputStream().use { input.copyTo(it) } }
         }
         val office = runCatching { officeTools(context) }.getOrNull()
-        val targets = mutableMapOf(vendorOverlay.name to "/opt/deskone/agent-host/lib/vendor/agent-backends/agent-backends.mjs")
+        val serial = serialTool(context)
+        val targets = mutableMapOf(serial.name to SERIAL_TOOL, vendorOverlay.name to "/opt/deskone/agent-host/lib/vendor/agent-backends/agent-backends.mjs")
         if (office != null) targets[office.name] = "/opt/deskone/office"
         val argv = AgentHostLaunch.prootArgv(
             nativeLibDir = nativeLibDir,
@@ -88,7 +89,7 @@ class AgentHostProcess(
             tmpDir = tmp.absolutePath,
             manifest = manifest,
             extraEnv = AgentHostLaunch.launchExtraEnv(extraEnv, nativePrompt),
-            hostModules = modules + vendorOverlay + listOfNotNull(office),
+            hostModules = modules + vendorOverlay + serial + listOfNotNull(office),
             overlayTargets = targets,
             phoneStorageBinds = phoneStorageBinds,
         )

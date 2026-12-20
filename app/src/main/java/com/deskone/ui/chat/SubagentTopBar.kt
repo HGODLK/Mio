@@ -103,7 +103,7 @@ internal fun SubagentTopBar(
         val childWidth = remember(measurer, density, selected?.displayName, pending, running) {
             val measured = measurer.measure(
                 selected?.displayName.orEmpty(),
-                style = androidx.compose.ui.text.TextStyle(fontSize = DeskType.reading, fontWeight = FontWeight.Medium),
+                style = androidx.compose.ui.text.TextStyle(fontFamily = com.deskone.theme.SarasaUi, fontSize = DeskType.reading, fontWeight = FontWeight.Medium),
                 maxLines = 1,
             )
             with(density) { measured.size.width.toDp() } + if (pending > 0 || running > 0) 126.dp else 68.dp

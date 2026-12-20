@@ -128,7 +128,7 @@ fun QuestionGateCard(gate: QuestionGateState, onAnswer: (List<String>, String?) 
                 } else {
                     BasicTextField(
                         value = custom, onValueChange = { custom = it }, singleLine = true,
-                        textStyle = TextStyle(color = palette.textPrimary, fontSize = DeskType.detail), cursorBrush = SolidColor(palette.accent),
+                        textStyle = TextStyle(fontFamily = com.deskone.theme.SarasaUi, color = palette.textPrimary, fontSize = DeskType.detail), cursorBrush = SolidColor(palette.accent),
                         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(DeskRadius.control)).background(palette.low).padding(horizontal = 10.dp, vertical = 9.dp),
                         decorationBox = { inner -> Box { if (custom.isEmpty()) Text("输入回答", color = palette.textMuted, fontSize = DeskType.detail); inner() } },
                     )

@@ -138,7 +138,7 @@ private fun PromptTextArea(
         modifier = modifier,
         label = { Text("提示词内容", fontSize = SettingsType.secondary) },
         placeholder = { Text(placeholder, color = palette.textMuted, fontSize = SettingsType.secondary) },
-        textStyle = TextStyle(color = palette.textPrimary, fontSize = SettingsType.body, lineHeight = SettingsType.bodyLine),
+        textStyle = TextStyle(fontFamily = com.deskone.theme.SarasaUi, color = palette.textPrimary, fontSize = SettingsType.body, lineHeight = SettingsType.bodyLine),
         minLines = 4,
         maxLines = 8,
         shape = RoundedCornerShape(12.dp),

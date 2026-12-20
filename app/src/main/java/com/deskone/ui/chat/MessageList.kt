@@ -76,6 +76,7 @@ private data class PendingAnchorRequest(
 
 @Composable
 fun ChatMessageList(
+    onPositioned: () -> Unit,
     graph: AppGraph,
     thread: ChatThread,
     projectName: String,
@@ -161,6 +162,7 @@ fun ChatMessageList(
     val initialHit = remember(threadId) { target?.let { hit -> firstIndexByMessage[hit.messageId] } }
     val listState = remember(threadId) {
         if (initialHit != null) LazyListState(initialHit, 0)
+        else if (saved?.follow != false && listItems.isNotEmpty()) LazyListState(listItems.lastIndex, BOTTOM_SCROLL_OFFSET)
         else LazyListState(
             resolveScrollRestoreIndex(saved?.key, saved?.index ?: 0, listItems),
             (saved?.offset ?: 0).coerceAtLeast(0),
@@ -256,11 +258,30 @@ fun ChatMessageList(
             }
         }
     }
-    LaunchedEffect(threadId) {
-        if (!initialTailPending) return@LaunchedEffect
+    val firstPage = androidx.compose.runtime.key(threadId, listItems.isEmpty()) {
+        androidx.compose.runtime.produceState(false) {
+            val anchor = listState.firstVisibleItemIndex
+            val start = (anchor - 12).coerceAtLeast(0)
+            val end = (anchor + 12).coerceAtMost(listItems.size)
+            for (index in start until end) {
+                val report = listItems[index] as? ChatStageReportItem ?: continue
+                if (!report.streaming) com.deskone.ui.components.MarkdownParseCache.prepare(report.block.text)
+            }
+            value = true
+        }
+    }
+    LaunchedEffect(threadId, listItems.isEmpty(), firstPage.value) {
+        if (!firstPage.value) return@LaunchedEffect
+        if (listItems.isEmpty()) return@LaunchedEffect
+        if (!initialTailPending) {
+            withFrameNanos { }
+            onPositioned()
+            return@LaunchedEffect
+        }
         withFrameNanos { }
         if (!follow || latestTarget != null) {
             initialTailPending = false
+            onPositioned()
             return@LaunchedEffect
         }
         val lastIndex = latestItems.lastIndex
@@ -274,6 +295,7 @@ fun ChatMessageList(
             }
         }
         initialTailPending = false
+        onPositioned()
         if (follow) startFollow()
     }
     DisposableEffect(threadId, listState) {
@@ -281,7 +303,7 @@ fun ChatMessageList(
             cancelFollow()
             // item 下标会随阶段展开/折叠变化：同时保存首可见 item 的稳定 key，切回时按 key 重新定位。
             val firstVisibleKey = listState.layoutInfo.visibleItemsInfo.firstOrNull()?.key as? String
-            ChatScrollMemory.save(threadId, firstVisibleKey, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, follow)
+            if (firstVisibleKey != null) ChatScrollMemory.save(threadId, firstVisibleKey, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, follow)
         }
     }
     // 滚动状态处理用户意图：程序化追底自身的滚动不回写跟随选择；用户拖动/惯性结束回到真正底部才恢复跟随。
@@ -480,50 +502,52 @@ fun ChatMessageList(
     val itemPlacement = remember { tween<IntOffset>(ChatRevealEnterMillis, easing = ChatMotionEase) }
 
     com.deskone.ui.components.WindowScene(Modifier.fillMaxSize(), body = {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.align(Alignment.Center).widthIn(max = 960.dp).fillMaxSize().nestedScroll(userScrollConnection),
-            contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topPadding, bottom = bottomPadding),
-            // 消息内各 item 的间距改由 item.topGap 表达（收起阶段不生成过程 item，间距仍连续），不再统一 spacedBy。
-        ) {
-            itemsIndexed(
-                items = listItems,
-                key = { _, item -> item.key },
-                contentType = { _, item -> item.contentType },
-            ) { index, item ->
-                val itemModifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = if (index == 0) 0.dp else item.topGap)
-                    .animateItem(
-                        // 所有消息单元自行从底部入场，只有历史分页栏单独淡入。
-                        fadeInSpec = if (item.messageId == null) itemFadeIn else null,
-                        // 插入/删除（加载更早、尾栏出现）时其余 item 平滑让位。
-                        placementSpec = itemPlacement,
-                        // 不使用退出淡出：Compose 1.11.4 的消失项坐标固定在旧视口位置、不跟随列表内部回填或滚动，
-                        // 折叠收起时旧工具行幽灵会叠到阶段头上。直接移除即从根上消除叠影，入场和让位动画仍保留。
-                        fadeOutSpec = null,
+        if (firstPage.value) androidx.compose.runtime.key(threadId) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.align(Alignment.Center).widthIn(max = 960.dp).fillMaxSize().nestedScroll(userScrollConnection),
+                contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topPadding, bottom = bottomPadding),
+                // 消息内各 item 的间距改由 item.topGap 表达（收起阶段不生成过程 item，间距仍连续），不再统一 spacedBy。
+            ) {
+                itemsIndexed(
+                    items = listItems,
+                    key = { _, item -> item.key },
+                    contentType = { _, item -> item.contentType },
+                ) { index, item ->
+                    val itemModifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = if (index == 0) 0.dp else item.topGap)
+                        .animateItem(
+                            // 所有消息单元自行从底部入场，只有历史分页栏单独淡入。
+                            fadeInSpec = if (item.messageId == null) itemFadeIn else null,
+                            // 插入/删除（加载更早、尾栏出现）时其余 item 平滑让位。
+                            placementSpec = itemPlacement,
+                            // 不使用退出淡出：Compose 1.11.4 的消失项坐标固定在旧视口位置、不跟随列表内部回填或滚动，
+                            // 折叠收起时旧工具行幽灵会叠到阶段头上。直接移除即从根上消除叠影，入场和让位动画仍保留。
+                            fadeOutSpec = null,
+                        )
+                    ChatItemView(
+                        item = item,
+                        actions = actions,
+                        onLoadOlder = stableLoadOlder,
+                        modifier = itemModifier,
+                        highlight = locateHighlight,
                     )
-                ChatItemView(
-                    item = item,
-                    actions = actions,
-                    onLoadOlder = stableLoadOlder,
-                    modifier = itemModifier,
-                    highlight = locateHighlight,
-                )
-                if (item is ChatUserItem) {
-                    val waiting = threadRunning && item.messageId == lastThreadMessageId
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = waiting,
-                        enter = androidx.compose.animation.EnterTransition.None,
-                        exit = androidx.compose.animation.slideOutVertically(com.deskone.motion.deskTween(190)) { -it } +
-                            androidx.compose.animation.fadeOut(com.deskone.motion.deskTween(160)) +
-                            androidx.compose.animation.shrinkVertically(com.deskone.motion.deskTween(200)),
-                    ) {
-                        StageEntrance(threadId, item.messageId, "waiting") {
-                            Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                SubagentStatusDot(com.deskone.state.SubagentTone.BUSY, 6.dp)
-                                Text("等待回复", color = palette.textMuted, fontSize = com.deskone.theme.DeskType.caption)
+                    if (item is ChatUserItem) {
+                        val waiting = threadRunning && item.messageId == lastThreadMessageId
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = waiting,
+                            enter = androidx.compose.animation.EnterTransition.None,
+                            exit = androidx.compose.animation.slideOutVertically(com.deskone.motion.deskTween(190)) { -it } +
+                                androidx.compose.animation.fadeOut(com.deskone.motion.deskTween(160)) +
+                                androidx.compose.animation.shrinkVertically(com.deskone.motion.deskTween(200)),
+                        ) {
+                            StageEntrance(threadId, item.messageId, "waiting") {
+                                Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    SubagentStatusDot(com.deskone.state.SubagentTone.BUSY, 6.dp)
+                                    Text("等待回复", color = palette.textMuted, fontSize = com.deskone.theme.DeskType.caption)
+                                }
                             }
                         }
                     }

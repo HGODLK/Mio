@@ -372,7 +372,7 @@ private fun SidebarTaskRow(
                         value = appendText,
                         onValueChange = { appendText = it; appendError = null },
                         singleLine = true,
-                        textStyle = TextStyle(color = palette.textPrimary, fontSize = DeskType.caption),
+                        textStyle = TextStyle(fontFamily = com.deskone.theme.SarasaUi, color = palette.textPrimary, fontSize = DeskType.caption),
                         cursorBrush = SolidColor(palette.accent),
                         modifier = Modifier.fillMaxWidth(),
                     )

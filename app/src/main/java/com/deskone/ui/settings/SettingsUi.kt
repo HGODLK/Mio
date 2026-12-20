@@ -227,7 +227,7 @@ internal fun SettingsSearchField(
         placeholder = {
             Text(placeholder, color = palette.textMuted, fontSize = SettingsType.body)
         },
-        textStyle = TextStyle(color = palette.textPrimary, fontSize = SettingsType.body, lineHeight = SettingsType.bodyLine),
+        textStyle = TextStyle(fontFamily = com.deskone.theme.SarasaUi, color = palette.textPrimary, fontSize = SettingsType.body, lineHeight = SettingsType.bodyLine),
         leadingIcon = {
             Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(18.dp))
         },

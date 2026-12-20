@@ -431,7 +431,7 @@ private fun NumberField(label: String, value: String, modifier: Modifier = Modif
             value = value,
             onValueChange = onValueChange,
             singleLine = true,
-            textStyle = TextStyle(color = palette.textPrimary, fontSize = DeskType.body),
+            textStyle = TextStyle(fontFamily = com.deskone.theme.SarasaUi, color = palette.textPrimary, fontSize = DeskType.body),
             cursorBrush = SolidColor(palette.accent),
             modifier = Modifier
                 .fillMaxWidth()

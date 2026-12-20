@@ -101,12 +101,21 @@ private class SymbolPainter(val c: Canvas, val dark: Boolean) {
     }
     fun draw(k: String) {
         when (k) {
-            "word" -> document(k,0x7392b4,0x395b80,"W")
+            "word" -> {
+                p.shader = LinearGradient(5f,1f,21f,22f, intArrayOf(0xff56d6fb.toInt(),
+                    0xff3886f5.toInt(),0xff1c38b6.toInt()), null, Shader.TileMode.CLAMP)
+                rect(white,4,1,19,21,4f)
+                p.shader = null
+                rect(0x2861d9,5,9,18,5)
+                rect(0x173fae,5,14,18,4)
+                rect(0x163792,0,10,14,13,3f)
+                label("W",white,11,7f,16.5f)
+            }
             "sheet" -> document(k,0x79ac8d,0x387451,"X")
             "slide" -> document(k,0xe29674,0xb75430,"P")
             "pdf" -> document(k,0xcf6154,0xac4039,"PDF")
             "csv" -> document(k,0x64a3a2,0x327573,"CSV")
-            "md" -> document(k,0x778597,0x435261,"M↓")
+            "md" -> document(k,0x519aba,0x04395e,"MD")
             "kt" -> {
                 path(0xb1a1c5,"M2,2 H22 L12,12 L22,22 H2 Z")
                 path(0x9380ab,"M2,15 L15,2 H22 L2,22 Z")
@@ -131,7 +140,7 @@ private class SymbolPainter(val c: Canvas, val dark: Boolean) {
             "photo" -> { rect(0x9ec7bc,1,4,22,16,3f); ink(0xf3ce85); c.drawCircle(17f,9f,3f,p);path(0x55876f,"M1,19 L8,10 L14,16 L17,13 L23,19 L21,20 H3 Z") }
             "video" -> {rect(0x866e92,1,4,22,16,3f);path(white,"M9,8 V16 L16,12 Z");for(y in 6..18 step 4) for(x in listOf(2,20)) rect(white,x,y,2,2)}
             "music" -> path(0xcb6374,"M6,5 L21,2 V17 C21,22 12,22 13,17 Q14,14 18,15 V7 L9,9 V19 C9,24 0,24 1,19 Q2,16 6,17 Z")
-            "zip" -> {rect(0xcca05d,2,2,20,20,3f);for(i in 0..6) rect(white,9+i%2*3,2+i*2,3,2);rect(white,10,16,5,4,1f)}
+            "zip" -> {rect(0x9686ae,2,2,20,20,3f);for(i in 0..6) rect(white,9+i%2*3,2+i*2,3,2);rect(white,10,16,5,4,1f)}
             "font" -> label("Aa",0x484b54,17)
             "js" -> label("JS",0xb87820,17)
             "ts" -> label("TS",0x4c83b7,17)
@@ -148,9 +157,9 @@ private class SymbolPainter(val c: Canvas, val dark: Boolean) {
                 label(when(k) { "dockerfile" -> "D"; "gradle" -> "G"; "swift" -> "S"; "scss" -> "Sc"; "dart" -> "D"; "groovy" -> "Gr"; else -> k.uppercase() },
                     when(k) { "rb","swift" -> 0xbb6154; "gradle","groovy" -> 0x41827c; "php","scss" -> 0x886994; else -> 0x507ea0 }, if (k.length == 3) 10 else 14)
             else -> if (k.startsWith("folder")) {
-                path(0x7292b2,"M1,5 Q1,3 3,3 H9 L12,6 H21 Q23,6 23,8 V19 H1 Z")
-                rect(0x92abc4,1,8,22,13,2f)
-                if (k != "folder") label(when(k) { "folder:src" -> "<>"; "folder:.git" -> "git"; else -> "◆" },white,10,12f,14f)
+                path(0xd4a554,"M1,5 Q1,3 3,3 H9 L12,6 H21 Q23,6 23,8 V19 H1 Z")
+                rect(0xf2d483,1,8,22,13,2f)
+                if (k != "folder") label(when(k) { "folder:src" -> "<>"; "folder:.git" -> "git"; else -> "◆" },0x805c22,10,12f,14f)
             } else document(k,0x8998a9,0x627588,"")
         }
     }

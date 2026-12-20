@@ -69,7 +69,7 @@ fun CompactDiffPreview(
                             text = when (line.type) { DiffLineType.ADDED -> "+"; DiffLineType.DELETED -> "-"; else -> " " },
                             color = fg,
                             fontSize = DeskType.caption,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = com.deskone.theme.MonoFamily,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.width(14.dp),
                         )
@@ -78,7 +78,7 @@ fun CompactDiffPreview(
                             color = if (line.type == DiffLineType.CONTEXT) palette.textSecondary else palette.textPrimary,
                             fontSize = DeskType.caption,
                             lineHeight = 18.sp,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = com.deskone.theme.MonoFamily,
                             maxLines = 1,
                             overflow = TextOverflow.Clip,
                         )

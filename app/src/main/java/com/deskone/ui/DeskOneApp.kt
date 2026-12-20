@@ -150,6 +150,7 @@ fun DeskOneApp(container: AppContainer) {
                             onRevealed = { graph.initialization.markRevealed() },
                         ) {
                             DeskOneReady(graph = graph, lightTheme = light, mode = mode)
+                            com.deskone.usb.DeviceWindows(graph.agent.usb)
                         }
                         // 初始化失败时工作台尚未挂载，设置仍要能盖在遮罩上打开；修复后关闭设置会自动重试。
                         if (startupSettingsOpen && !revealed) {

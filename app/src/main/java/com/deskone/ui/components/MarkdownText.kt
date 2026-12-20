@@ -77,6 +77,17 @@ internal object MarkdownParseCache {
     private val cache = Collections.synchronizedMap(object : LinkedHashMap<String, List<MdBlock>>(24, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<MdBlock>>?): Boolean = size > 96
     })
+    suspend fun prepare(source: String) {
+        if (get(source) != null) return
+        withContext(Dispatchers.Default) {
+            val blocks = try {
+                MarkdownParser.parse(source)
+            } catch (_: IllegalArgumentException) {
+                listOf(MdBlock.Paragraph(listOf(MdInline.Literal(source))))
+            }
+            put(source, blocks)
+        }
+    }
     fun get(source: String): List<MdBlock>? = cache[source]
     fun put(source: String, blocks: List<MdBlock>) { cache[source] = blocks }
 }
@@ -92,6 +103,7 @@ fun MarkdownText(
     baseColor: Color = LocalDeskPalette.current.textPrimary,
     fontSize: Int = 16,
     streaming: Boolean = false,
+    paged: Boolean = false,
     onOpenLink: (String) -> Unit = {},
     imageLoader: (suspend (String) -> ByteArray?)? = null,
 ) {
@@ -115,6 +127,14 @@ fun MarkdownText(
     if (blocks == null) {
         // 首帧只占原有正文位置，不把长文档同步解析卡在主线程。
         Spacer(modifier.heightIn(min = 22.dp))
+        return
+    }
+    if (paged) {
+        androidx.compose.foundation.lazy.LazyColumn(modifier, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            items(blocks.size, contentType = { blocks[it].javaClass }) { i ->
+                MarkdownBlockView(blocks[i], baseColor, fontSize, false, onOpenLink, imageLoader)
+            }
+        }
         return
     }
     MarkdownBlocks(
@@ -281,14 +301,18 @@ private fun InlineRichText(
             }
         }
     }
-    val annotated = buildAnnotatedString {
-        appendInlines(inlines, palette, linkStyles, listener)
+    val annotated = remember(inlines, palette, linkStyles, listener) {
+        buildAnnotatedString { appendInlines(inlines, palette, linkStyles, listener) }
     }
     val codeLayout = remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
     Text(
         text = annotated,
         modifier = Modifier.inlineCodeBackground(codeLayout, palette.textPrimary.copy(alpha = 0.065f)),
         onTextLayout = { codeLayout.value = it },
+        style = androidx.compose.material3.LocalTextStyle.current.copy(
+            lineBreak = if (annotated.getStringAnnotations("desk-code", 0, annotated.length).isEmpty())
+                androidx.compose.ui.text.style.LineBreak.Simple else androidx.compose.ui.text.style.LineBreak.Paragraph,
+        ),
         color = color,
         fontSize = fontSize.sp,
         lineHeight = lineHeight,

@@ -40,6 +40,13 @@ with zipfile.ZipFile(apk) as z:
     for name in z.namelist():
         if name.startswith(("lib/" + abi + "/", "assets/")) and not name.startswith("assets/dexopt/"):
             z.extract(name, out)
+# 文档指定字体优先，最后才匹配更纱黑体。
+fonts = out / "assets/unpack/etc/fonts/fonts.conf"
+config = fonts.read_text(encoding="utf8").replace("/data/data/com.collabora.libreoffice/fontconfig", "/data/data/io.github.shuyunr.deskone/fontconfig")
+config = config.replace("</fontconfig>", """<dir prefix="relative">../../user/fonts</dir>
+<match target="pattern"><edit name="family" mode="append_last"><string>Sarasa UI SC</string></edit></match>
+</fontconfig>""")
+fonts.write_text(config, encoding="utf8")
 # Office 预览允许读取含宏文件，默认禁止执行文档脚本。
 registry = out / "assets/share/registry/main.xcd"
 xml = registry.read_bytes()

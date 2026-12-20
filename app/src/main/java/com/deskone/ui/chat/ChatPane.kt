@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Terminal
@@ -118,6 +119,7 @@ fun ChatPane(
     val subagentStates by graph.agent.subagents.states.collectAsState()
     val subagentState = subagentStates[selectedThreadId]
     val selectedSubagent = subagentState?.selectedItem
+    var positioned by remember(selectedThreadId, selectedSubagent?.agentId) { mutableStateOf(false) }
     androidx.activity.compose.BackHandler(enabled = selectedSubagent != null && !shellState.sidebarOpen && !shellState.settingsOpen) {
         graph.agent.selectSubagent(selectedThreadId, null)
     }
@@ -151,7 +153,8 @@ fun ChatPane(
                     drawLayer(backdrop)
                 }
                 .conversationMotion(projectId, selectedThreadId, selectedSubagent?.agentId,
-                    revision = epoch, ready = !rewinding && thread != null && (selectedSubagent == null || subagentState.detail?.let {
+                    revision = epoch, ready = !rewinding && thread != null &&
+                        (selectedSubagent != null || thread.messages.isEmpty() || positioned) && (selectedSubagent == null || subagentState.detail?.let {
                         it.liveMessages.isNotEmpty() || it.historyLoaded || it.historyError != null
                     } == true),
                 ),
@@ -172,6 +175,7 @@ fun ChatPane(
                 val context = LocalContext.current
                 val scope = rememberCoroutineScope()
                 ChatMessageList(
+                    onPositioned = { positioned = true },
                     graph = graph,
                     thread = thread,
                     projectName = project.name,
@@ -218,7 +222,7 @@ fun ChatPane(
             ) {
                 Column(Modifier.fillMaxWidth()) {
                     BoxWithConstraints(Modifier.fillMaxWidth()) {
-                        val compactTools = maxWidth < 568.dp
+                        val compactTools = maxWidth < 610.dp
                         Row(
                             modifier = Modifier.fillMaxWidth().height(mode.topBarHeight).padding(horizontal = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -266,6 +270,7 @@ fun ChatPane(
                                 PanelButton(Icons.Rounded.Language, "浏览器", WorkbenchTab.BROWSER, WorkbenchTab.BROWSER in shellState.panes, WorkbenchTab.BROWSER) { graph.shell.togglePanel(it) }
                                 PanelButton(Icons.Rounded.Description, "文档", WorkbenchTab.DOCUMENTS, WorkbenchTab.DOCUMENTS in shellState.panes, WorkbenchTab.DOCUMENTS) { graph.shell.togglePanel(it) }
                                 PanelButton(Icons.Rounded.TableChart, "Office", WorkbenchTab.OFFICE, WorkbenchTab.OFFICE in shellState.panes, WorkbenchTab.OFFICE) { graph.shell.togglePanel(it) }
+                                DeskIconButton(Icons.Rounded.Usb, "USB 设备", { graph.agent.usb.visible.value = true })
                                 DeskIconButton(Icons.Rounded.Terminal, "终端", { graph.shell.toggleTerminalPanel() }, selected = shellState.terminalOpen)
                             }
                             if (showMaximize) {

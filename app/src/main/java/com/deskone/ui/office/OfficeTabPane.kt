@@ -106,12 +106,31 @@ fun OfficeTabPane(graph: AppGraph, modifier: Modifier = Modifier, documents: Boo
         mutableStateOf(preferred && selected != null && com.deskone.state.supportsCollabora(selected))
     }
     var immersive by remember(selected, state.projectId) { mutableStateOf(false) }
-    val file = remember(selected, state.projectId, state.loading) { selected?.let { controller.absoluteFile(it) } }
+    val preview = state.document
+    val prepared = androidx.compose.runtime.key(state.projectId, selected, preview as? OfficeDocument.Markdown) {
+        produceState(preview !is OfficeDocument.Markdown) {
+            if (preview is OfficeDocument.Markdown) {
+                com.deskone.ui.components.MarkdownParseCache.prepare(preview.source)
+                value = true
+            }
+        }
+    }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val file by androidx.compose.runtime.key(state.projectId, selected) {
+        produceState<java.io.File?>(null) {
+            if (selected != null) {
+                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    if (com.deskone.state.supportsCollabora(selected)) prepareOfficeFonts(context)
+                    controller.absoluteFile(selected)
+                }
+            }
+        }
+    }
     val host = rememberOfficeHost(if (embedded) file else null) { embedded = false }
     if (immersive) OfficeFullscreenGate(onExited = { immersive = false }) { close ->
         Box(Modifier.fillMaxSize().background(palette.base)) {
             if (host != null) OfficeSurface(host, Modifier.fillMaxSize())
-            else if (source != null && file != null) LocalOfficeView(file, Modifier.fillMaxSize())
+            else if (source != null && file != null) LocalOfficeView(requireNotNull(file), Modifier.fillMaxSize())
             else state.document?.let { DocumentPreview(graph, it, state.selectedPath.orEmpty(), Modifier.fillMaxSize()) }
             DeskIconButton(Icons.Rounded.Close, "退出完全全屏", close, Modifier.align(Alignment.TopEnd))
         }
@@ -126,8 +145,8 @@ fun OfficeTabPane(graph: AppGraph, modifier: Modifier = Modifier, documents: Boo
             if (immersive) Spacer(Modifier.weight(1f))
             else if (host != null) OfficeSurface(host, Modifier.weight(1f).fillMaxHeight())
             else if (source != null && file != null) {
-                LocalOfficeView(file, Modifier.weight(1f).fillMaxHeight())
-            } else Box(Modifier.weight(1f).fillMaxHeight().retainedSwitch(state.selectedPath, !state.loading, direction)) {
+                LocalOfficeView(requireNotNull(file), Modifier.weight(1f).fillMaxHeight())
+            } else Box(Modifier.weight(1f).fillMaxHeight().retainedSwitch(state.projectId to state.selectedPath, !state.loading && prepared.value, direction)) {
                 when {
                     state.loading -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                         CircularProgressIndicator(color = palette.accent, strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
@@ -136,12 +155,15 @@ fun OfficeTabPane(graph: AppGraph, modifier: Modifier = Modifier, documents: Boo
                         Spacer(Modifier.height(8.dp))
                         Text("取消", color = palette.accent, fontSize = DeskType.caption, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { controller.cancelLoading() }.padding(horizontal = 12.dp, vertical = 6.dp))
                     }
+                    !prepared.value -> Unit
                     state.document == null -> EmptyHint(
                         if (state.files.isEmpty()) "当前工作区没有可预览的文档" else "选择文件开始预览",
                         Modifier.fillMaxSize(),
                     )
                     else -> Box(Modifier.fillMaxSize()) {
-                        DocumentPreview(graph, state.document!!, state.selectedPath.orEmpty(), Modifier.fillMaxSize())
+                        androidx.compose.runtime.key(state.projectId, selected) {
+                            DocumentPreview(graph, state.document!!, state.selectedPath.orEmpty(), Modifier.fillMaxSize())
+                        }
                     }
                 }
             }
@@ -161,8 +183,10 @@ internal fun OfficeFileRow(file: WorkspaceFile, selected: Boolean, onClick: () -
                 Spacer(Modifier.width(6.dp))
                 Text(file.relativePath.substringAfterLast('/'), color = nameColor, fontSize = DeskType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             }
-            val meta = listOf(formatFileSize(file.sizeBytes), SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(file.lastModifiedMs)))
-                .joinToString(" · ")
+            val meta = remember(file.sizeBytes, file.lastModifiedMs) {
+                listOf(formatFileSize(file.sizeBytes), SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(file.lastModifiedMs)))
+                    .joinToString(" · ")
+            }
             Text(meta, color = palette.textMuted, fontSize = DeskType.micro, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 2.dp, top = 2.dp))
         }
     }
@@ -172,10 +196,11 @@ internal fun OfficeFileRow(file: WorkspaceFile, selected: Boolean, onClick: () -
 private fun DocumentPreview(graph: AppGraph, document: OfficeDocument, path: String, modifier: Modifier) {
     val palette = LocalDeskPalette.current
     when (document) {
-        is OfficeDocument.Markdown -> Box(modifier.verticalScroll(rememberScrollState()).padding(22.dp), contentAlignment = Alignment.TopCenter) {
+        is OfficeDocument.Markdown -> Box(modifier.padding(22.dp), contentAlignment = Alignment.TopCenter) {
             SelectionContainer {
                 MarkdownText(
                     source = document.source,
+                    paged = true,
                     modifier = Modifier.widthIn(max = 880.dp).fillMaxWidth(),
                     fontSize = 16,
                     onOpenLink = { openWorkspaceFile(graph, it) },
@@ -183,11 +208,7 @@ private fun DocumentPreview(graph: AppGraph, document: OfficeDocument, path: Str
                 )
             }
         }
-        is OfficeDocument.Text -> Box(modifier.verticalScroll(rememberScrollState()).padding(22.dp), contentAlignment = Alignment.TopCenter) {
-            SelectionContainer {
-                Text(document.source, color = palette.textPrimary, fontSize = DeskType.reading, lineHeight = 24.sp, modifier = Modifier.widthIn(max = 900.dp).fillMaxWidth())
-            }
-        }
+        is OfficeDocument.Text -> PlainDocument(document.source, modifier)
         is OfficeDocument.Csv -> SpreadsheetPreview(
             rows = document.rows, columnWidths = emptyList(), mergedCells = emptyList(),
             modifier = modifier, headerRow = true,

@@ -171,7 +171,7 @@ fun PdfPreview(file: File, modifier: Modifier = Modifier) {
                         value = pageInput,
                         onValueChange = { input -> pageInput = input.filter(Char::isDigit).take(5) },
                         singleLine = true,
-                        textStyle = TextStyle(color = palette.textPrimary, fontSize = DeskType.caption),
+                        textStyle = TextStyle(fontFamily = com.deskone.theme.SarasaUi, color = palette.textPrimary, fontSize = DeskType.caption),
                         modifier = Modifier.width(44.dp).clip(RoundedCornerShape(6.dp)).background(palette.high).padding(horizontal = 6.dp, vertical = 4.dp),
                     )
                     PdfAction("前往", enabled = pageInput.toIntOrNull() != null) {
