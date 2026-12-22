@@ -26,6 +26,8 @@ internal fun AgentVersionPicker(graph: AppGraph, backend: AgentBackend, info: Ag
     var pending by remember { mutableStateOf<String?>(null) }
     var checking by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf(false) }
+    val active by graph.settings.agentBackend.collectAsState()
     val scope = rememberCoroutineScope()
     fun check() {
         if (checking) return
@@ -72,8 +74,21 @@ internal fun AgentVersionPicker(graph: AppGraph, backend: AgentBackend, info: Ag
             }
             PopupOption(if (checking) "正在检查更新…" else if (error) "检查失败，点击重试" else "检查更新",
                 null, false, enabled = !checking) { check() }
+            if (info?.installed == true) PopupOption("卸载", if (backend == active) "正在使用，请先切换到其他 Agent" else null,
+                false, enabled = backend != active) {
+                visible = false
+                removing = true
+            }
         }
     }
+    if (removing) GlassPrompt(onDismissRequest = { removing = false },
+        title = { Text("卸载 ${backend.label}？") },
+        text = { Text("只删除程序，登录信息和对话记录会保留，之后可以重新下载。") },
+        dismissButton = { close -> androidx.compose.material3.TextButton(close) { Text("取消") } },
+        confirmButton = { close -> androidx.compose.material3.TextButton({
+            close()
+            graph.agent.uninstallBackend(backend.wire)
+        }) { Text("卸载") } })
     pending?.let { version ->
         GlassPrompt(onDismissRequest = { pending = null },
             title = { Text("安装 ${backend.label} $version？") },

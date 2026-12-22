@@ -45,5 +45,7 @@ class NotificationCopyTest {
         val done = NotificationCopy.of(BackgroundTaskSignal("thread-1", BackgroundSignalKind.COMPLETED))
         assertTrue(done.title.contains("完成"))
         assertFalse(done.text.contains("thread-1"))
+        assertTrue(done.replyAction)
+        assertFalse(approval.replyAction)
     }
 }

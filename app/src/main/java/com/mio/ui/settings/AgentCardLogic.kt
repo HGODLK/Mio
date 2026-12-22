@@ -72,7 +72,38 @@ internal fun agentInstallStatusText(info: AgentInstallInfo): String = when {
     else -> listOfNotNull(
         "已安装",
         info.version?.trim()?.takeIf { it.isNotEmpty() },
+        "可更新".takeIf { agentUpdateAvailable(info.version, info.installVersion) },
     ).joinToString(" · ")
+}
+
+/** 已装版本低于推荐版时为真；用户主动装了更新的版本不提示。 */
+internal fun agentUpdateAvailable(current: String?, recommended: String?): Boolean {
+    val own = cliVersion(current) ?: return false
+    val target = cliVersion(recommended) ?: return false
+    return compareVersions(own, target) < 0
+}
+
+/** 按语义化版本比较；预发布低于同号正式版，数字段按数值比较。 */
+internal fun compareVersions(left: String, right: String): Int {
+    val (a, b) = listOf(left, right).map { it.substringBefore('-').split('.') to it.substringAfter('-', "") }
+    compareParts(a.first, b.first).let { if (it != 0) return it }
+    if (a.second.isEmpty() || b.second.isEmpty()) return b.second.length.compareTo(a.second.length)
+    return compareParts(a.second.split('.'), b.second.split('.'))
+}
+
+private fun compareParts(a: List<String>, b: List<String>): Int {
+    for (index in 0 until minOf(a.size, b.size)) {
+        val x = a[index].toIntOrNull()
+        val y = b[index].toIntOrNull()
+        val order = when {
+            x != null && y != null -> x.compareTo(y)
+            x != null -> -1
+            y != null -> 1
+            else -> a[index].compareTo(b[index])
+        }
+        if (order != 0) return order
+    }
+    return a.size.compareTo(b.size)
 }
 
 /** 安装推送没有统一的 0–1 进度，按阶段映射到近似进度条。 */
@@ -114,8 +145,7 @@ internal fun officialAuthActions(state: OfficialLoginState, allowLogout: Boolean
     else -> if (allowLogout) listOf(OfficialAuthAction.RELOGIN, OfficialAuthAction.LOGOUT) else listOf(OfficialAuthAction.RELOGIN)
 }
 
-internal fun officialLogoutSupported(backend: AgentBackend): Boolean =
-    ModelSourceCatalog.supportsSource(backend)
+internal fun officialLogoutSupported(backend: AgentBackend): Boolean = backend != AgentBackend.NONE
 
 internal fun officialAuthActionLabel(action: OfficialAuthAction): String = when (action) {
     OfficialAuthAction.LOGIN -> "登录"

@@ -38,7 +38,7 @@ import { CliEnvironmentManager, fallbackLocateExecutable, normalizeEnv, pathKeyO
 import { CliPaths } from './cli-paths.js';
 import { WslScanner, indexWslMatches } from './wsl-scan.js';
 import { agyHistory, trackAgy } from './agy-history.mjs';
-import { installationOf, installAgent, availableVersions } from './agent-install.js';
+import { installationOf, installAgent, availableVersions, uninstallAgent } from './agent-install.js';
 import { CustomAcpAgents, customAgentRow } from './custom-acp.js';
 import { cleanAgentDiagnostic } from './diagnostics.js';
 import { activeApiKey, agyApiKeyEnv, API_KEY_BACKENDS, listApiKeys, removeApiKey, saveApiKey, useApiKey, writeJson } from './api-keys.js';
@@ -1284,12 +1284,49 @@ export class AgentHub {
     return availableVersions(backendId, module, this.#dataRoot);
   }
 
+  /** 只移除程序，登录与会话数据保留；运行中的会话先由用户停止。 */
+  async uninstall(backendId) {
+    const { module, backends } = await this.#backends();
+    const backend = backends.get(backendId);
+    if (!backend || !installationOf(backendId, module)) throw new AgentError('unsupported', `${backendId} 不支持卸载`);
+    if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+    if (this.#installing.has(backendId)) throw new AgentError('install-busy', '正在安装或卸载，请稍后再试');
+    const job = { listeners: new Set(), progress: undefined, uninstall: true };
+    this.#installing.set(backendId, job);
+    job.promise = (async () => {
+      // 等正在打开的会话落定；之后的打开请求会被 #start 拒绝。
+      await this.#opening;
+      const sessions = [...this.#live.values()].filter(live => live.backendId === backendId);
+      if (sessions.some(live => live.session.status !== 'idle' || live.queue.length > 0)) {
+        throw new AgentError('session-busy', '有会话正在运行，请先停止');
+      }
+      await Promise.all(sessions.map(live => this.close(live.key)));
+      const result = await uninstallAgent(backendId, module, this.#dataRoot, {
+        signal: AbortSignal.any([this.#stopInstall.signal, AbortSignal.timeout(150_000)]),
+      });
+      if (!result.ok) return result;
+      this.#cliEnv.invalidate();
+      module.invalidateScanCache?.();
+      const located = this.#locateForBackend(backendId, module);
+      return located?.executablePath
+        ? { ok: true, tail: ['已卸载 Mio 安装的程序，系统中还有其他来源的同名程序'] } : result;
+    })().finally(() => {
+      this.#cliEnv.invalidate();
+      module.invalidateScanCache?.();
+      this.#invalidateDetection(backendId);
+      this.#catalogs.delete(backendId);
+      this.#installing.delete(backendId);
+    });
+    return job.promise;
+  }
+
   async install(backendId, onProgress, version) {
     const { module, backends } = await this.#backends();
     const backend = backends.get(backendId);
     if (!backend || !installationOf(backendId, module)) throw new AgentError('unsupported', `${backendId} has nothing to install`);
     if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
     let job = this.#installing.get(backendId);
+    if (job?.uninstall) throw new AgentError('install-busy', '正在卸载，请稍后再试');
     if (!job) {
       job = { listeners: new Set(), progress: undefined, version };
       this.#installing.set(backendId, job);
@@ -1440,6 +1477,7 @@ export class AgentHub {
     await this.settings();
     const backend = (await this.#backends()).backends.get(backendId);
     if (backend === undefined) throw new AgentError('unknown-backend', `unknown backend ${backendId}`);
+    if (this.#installing.get(backendId)?.uninstall) throw new AgentError('install-busy', '该 Agent 正在卸载');
     const sourceInfo = await this.#prepareSource(backendId, source);
     // A closing process keeps its slot until its dispose resolves.
     for (;;) {
@@ -1784,6 +1822,12 @@ export class AgentHub {
     });
     live.submissions.set(input.clientMessageId, entry);
     record('received');
+    // DSH 换版后补丁可能整体不匹配；分叉能力由补丁提供，缺失即说明未生效。首条输入时提示一次。
+    if (process.env.DESKONE_ACP === '1' && live.backendId === 'acp:dsh' && !live.dshNoticed && live.session.capabilities.fork === undefined) {
+      live.dshNoticed = true;
+      this.#publish(live, [{ type: 'notice', level: 'warning', key: 'dsh-adapter',
+        text: '当前 DSH 版本与 Mio 不完全适配，流式输出、权限切换、引导、分叉和回退可能不可用。可在 Agent 设置中切回推荐版。' }]);
+    }
     return entry.promise;
   }
 
@@ -1803,7 +1847,7 @@ export class AgentHub {
     if (this.#live.get(live.key) !== live) return refuse('this session is no longer running on the host', staged);
     if (live.cancellation) return refuse('a cancellation is still unsettled for this session', staged);
     if (kindOf(live.backendId) === 'acp' && (placement === 'followup' || placement === 'steer') &&
-        !(live.backendId === 'acp:dsh' && placement === 'steer' && live.session.status === 'running')) {
+        !((live.backendId === 'acp:dsh' || live.backendId === 'acp:agy') && placement === 'steer' && live.session.status === 'running')) {
       if (live.queue.length > 0 || live.session.status !== 'idle') {
         if (live.queue.length >= MAX_QUEUED) return refuse('too many messages are already waiting for this turn', staged);
         live.claiming = false;
@@ -2263,7 +2307,7 @@ export class AgentHub {
     if (backend === 'acp:dsh') return this.#harness.auth(this.#dataRoot, this.#cliPaths.getSync(backend) ?? 'dsh', this.#cliEnvDelta(), action, loginId, includeUsage);
     if (action === 'logout' || action === 'login') this.#quota.delete(backend);
     const result = await this.#login.auth(backend, action, loginId, force, code, provider, type);
-    if (backend === 'acp:agy' && action === 'status' && loginId === undefined
+    if (backend === 'acp:agy' && (action === 'status' || action === 'logout') && loginId === undefined
       && (result?.auth === 'ok' || result?.auth === 'missing')) {
       this.#agyOauthStatus = result.auth;
     }

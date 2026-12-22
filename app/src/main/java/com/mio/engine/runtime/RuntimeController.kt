@@ -43,6 +43,7 @@ class RuntimeController private constructor(private val app: Context) : AgentHos
     @Volatile private var pendingProcess: AgentHostProcess? = null
     @Volatile private var expectedStop = false
     private val probed = AtomicBoolean(false)
+    private val homeCarry by lazy { RuntimeHomeCarry(installer.baseDir, File(app.filesDir, "runtime-home-carry")) }
 
     init {
         worker.execute {
@@ -99,14 +100,15 @@ class RuntimeController private constructor(private val app: Context) : AgentHos
             try {
                 if (!installer.isCurrent()) {
                     try {
+                        if (homeCarry.interrupted) homeCarry.retire()
                         installer.install(dropKept) { done, total -> emitProgress(done, total) }
                     } catch (blocked: RuntimeUpgradeBlocked) {
-                        // 第一轮打包的是 DSH 引擎运行时，身份与现在的独立 agent-host 不同。
-                        // 这是跨运行时迁移，不是同一底座的引擎升级：保留旧 /root/workspace 后重新解包。
+                        // 旧环境无法原位升级（跨运行时、换底座或升级记录损坏）：保留整个 /root 后重新解包。
                         note("[deskone-host] incompatible legacy runtime (${blocked.message}); re-extracting clean runtime")
                         reinstallIncompatibleRuntime()
                     }
                 }
+                restoreUserHome()
                 synchronized(this) { phase = Phase.INSTALLED; error = null }
                 emitStatus()
                 main.post { onDone(null) }
@@ -119,25 +121,25 @@ class RuntimeController private constructor(private val app: Context) : AgentHos
         }
     }
 
+    /** 用户目录整体移出后才清旧环境，保留失败会直接抛出，不继续删除。 */
     private fun reinstallIncompatibleRuntime() {
-        val base = installer.baseDir
-        val oldRoot = installer.rootfs
-        val legacyWorkspace = File(oldRoot, "root/workspace")
-        val preserved = File(app.filesDir, "runtime-legacy-workspace")
-        if (legacyWorkspace.isDirectory && !preserved.exists()) {
-            runCatching { legacyWorkspace.copyRecursively(preserved, overwrite = false) }
-        }
-        for (name in listOf("rootfs", "staging", "rootfs.version", "rootfs.old", "home.carry", "engine.upgrade", "engine.prepare", "engine.done")) {
-            File(base, name).deleteRecursively()
-        }
+        homeCarry.retire()
         installer.install(dropKept = true) { done, total -> emitProgress(done, total) }
-        if (preserved.isDirectory && installer.rootfs.isDirectory) {
-            runCatching {
-                val target = File(installer.rootfs, "root/workspace")
-                preserved.copyRecursively(target, overwrite = false)
-                preserved.deleteRecursively()
+    }
+
+    private fun restoreUserHome() {
+        homeCarry.restore()
+        // 旧版本重装中断时留下的工作区副本：只补缺失文件，全部成功后才删除。
+        val legacy = File(app.filesDir, "runtime-legacy-workspace")
+        if (!legacy.isDirectory) return
+        runCatching {
+            val target = File(installer.rootfs, "root/workspace")
+            legacy.walkTopDown().filter { it.isFile }.forEach { file ->
+                val copy = File(target, file.relativeTo(legacy).path)
+                if (!copy.exists()) file.copyTo(copy)
             }
-        }
+            legacy.deleteRecursivelySafely()
+        }.onFailure { note("[deskone-host] legacy workspace kept: ${it.message}") }
     }
 
     /** 启动 agent-host；所有启动方式统一走 PRoot + manifest.launch.argv。 */
@@ -157,6 +159,7 @@ class RuntimeController private constructor(private val app: Context) : AgentHos
             try {
                 val info = manifest
                 check(installer.isCurrent()) { "运行环境尚未安装" }
+                restoreUserHome()
                 val process = AgentHostProcess(app, info, installer.rootfs, this)
                 pendingProcess = process
                 process.start()
@@ -187,7 +190,9 @@ class RuntimeController private constructor(private val app: Context) : AgentHos
                 pendingProcess?.stop(expected = true)
                 if (!(pendingProcess?.awaitExit(10_000) ?: true)) error("旧进程没有退出")
                 runtimeLogs.pauseDisk()
+                homeCarry.prepareReset()
                 installer.reset(keep.flatMap { it.paths })
+                homeCarry.forget()
                 runtimeLogs.resumeDisk()
                 synchronized(this) {
                     pendingProcess = null

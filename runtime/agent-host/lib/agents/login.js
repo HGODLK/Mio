@@ -247,9 +247,9 @@ async function checkStatus(backend, [file, ...args], signal, job, env) {
   });
 }
 
-/** DeskOne：Claude Code / Codex 退出官方登录，只调用它们自己的 auth logout / logout。 */
+/** 退出官方登录，只调用各 CLI 自己的命令；agy 从 1.5.28 起提供 logout。 */
 async function logoutOfficial(backend, [file, ...args], signal, env) {
-  const argv = backend === 'codex' ? ['logout'] : ['auth', 'logout'];
+  const argv = backend === 'claude' ? ['auth', 'logout'] : ['logout'];
   const spawnEnv = injectNodeDir(env ?? process.env);
   return new Promise(resolve => {
     let child;
@@ -399,7 +399,6 @@ export class AgentLogin {
     if (!VIEWS[backend]) throw new AgentError('unsupported', 'this backend has no host login');
     if (backend === 'acp:pi') return this.#pi(action, loginId, code, provider, type);
     if (action === 'logout') {
-      if (backend !== 'claude' && backend !== 'codex') throw new AgentError('unsupported', 'this backend signs out in its own CLI');
       const current = this.#jobs.get(backend);
       if (unfinished(current)) throw new AgentError('auth-busy', `${backend} is already signing in`);
       const options = this.#options(backend);

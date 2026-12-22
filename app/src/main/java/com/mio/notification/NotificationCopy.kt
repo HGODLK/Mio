@@ -7,6 +7,7 @@ data class NotificationCopy(
     val title: String,
     val text: String,
     val retryAction: Boolean = false,
+    val replyAction: Boolean = false,
 ) {
     /** 只用固定短语与错误大类，避免通知栏泄露正文、路径或工具参数。 */
     companion object {
@@ -14,6 +15,7 @@ data class NotificationCopy(
             BackgroundSignalKind.COMPLETED -> NotificationCopy(
                 title = "对话已完成",
                 text = "后台对话已结束，点击查看结果",
+                replyAction = true,
             )
             BackgroundSignalKind.FAILED -> NotificationCopy(
                 title = "对话未完成",

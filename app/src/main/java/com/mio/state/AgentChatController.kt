@@ -1157,14 +1157,9 @@ class AgentChatController internal constructor(
     }
 
     internal fun guide(threadId: String, id: String) {
-        val thread = threads.thread(threadId) ?: return
-        if (!waiting.guiding.add(threadId)) return
+        if (threads.thread(threadId) == null || !waiting.guiding.add(threadId)) return
         scope.launch {
             try {
-                if (thread.backend == AgentBackend.ANTIGRAVITY && threadId in runningThreads.value) {
-                    val runtime = runtimes[threadId] ?: error("会话已断开")
-                    interruptForAction(threadId, channelOrNull() ?: error("未连接"), runtime)
-                }
                 val next = waiting.items(threadId).find { it.id == id } ?: return@launch
                 if (send(threadId, next.text, next.images)) {
                     waiting.remove(threadId, id)
@@ -1174,7 +1169,7 @@ class AgentChatController internal constructor(
                 throw cancel
             } catch (_: Exception) {
                 waiting.paused.add(threadId)
-                reportAction("未确认中断，消息已保留")
+                reportAction("引导未完成，消息已保留")
             } finally { waiting.guiding.remove(threadId) }
         }
     }
@@ -1265,11 +1260,8 @@ class AgentChatController internal constructor(
                 // 斜杠 / ! 命令保持裸文本，避免注入块破坏后端命令路由（/compact、/review、!bash 等）。
                 val perTurnPrompt = turnInstructions(thread, text)
                 val outbound = applyPerTurnInjection(prefix + text, perTurnPrompt)
-                val receipt = opened.submit(runtime.key, outbound, clientMessageId, placement = when {
-                    !steering -> "turn"
-                    thread.backend == AgentBackend.ANTIGRAVITY -> "followup"
-                    else -> "steer"
-                }, images = images)
+                val receipt = opened.submit(runtime.key, outbound, clientMessageId,
+                    placement = if (steering) "steer" else "turn", images = images)
                 if (receipt.accepted) {
                     library.rememberRequest(thread, text)
                     if (retryImages?.first == optimistic.id) retryImages = null
@@ -1632,7 +1624,8 @@ class AgentChatController internal constructor(
         scope.launch {
             try {
                 val runtime = openOrAttach(opened, source) ?: return@launch report("会话未连接")
-                if (!runtime.capabilities.fork || anchor.isBlank() || source.messages.any { it.retained }) {
+                // agy 不识别消息锚点，原生分叉会带上所选位置之后的内容，因此按位置分支时用历史文本。
+                if (!runtime.capabilities.fork || anchor.isBlank() || source.backend == AgentBackend.ANTIGRAVITY || source.messages.any { it.retained }) {
                     textBranch(opened, source, messageId)
                     return@launch report("已按所选位置分支，保留历史文本")
                 }
@@ -2334,6 +2327,22 @@ class AgentChatController internal constructor(
         }
     }
 
+    /** 只移除程序，登录与会话记录保留。 */
+    fun uninstallBackend(backend: String) {
+        scope.launch {
+            val opened = ensureChannel()
+            if (opened == null) { _notice.value = unavailableMessage(); return@launch }
+            _busy.update { it + backend }
+            try {
+                val result = opened.uninstall(backend)
+                _notice.value = if (result.ok) result.tail.lastOrNull() ?: "已卸载" else "卸载失败：${result.tail.lastOrNull() ?: "未知原因"}"
+                refreshBackends(refresh = true)
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (error: Exception) { _notice.value = "卸载失败：${error.message ?: "未知错误"}" }
+            finally { _busy.update { it - backend } }
+        }
+    }
+
     private var launchedLogin: String? = null
 
     fun claimLoginLink(view: AgentBackendAuthView): Boolean {
@@ -2454,7 +2463,7 @@ class AgentChatController internal constructor(
         }
     }
 
-    /** Claude Code / Codex 退出官方登录；其他 Agent 返回 unsupported，界面不会假装成功。 */
+    /** 退出官方登录；CLI 未确认时如实提示，界面不会假装成功。 */
     fun logoutProvider(backend: String, provider: String = "") {
         scope.launch {
             val opened = ensureChannel() ?: return@launch

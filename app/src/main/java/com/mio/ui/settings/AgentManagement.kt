@@ -91,8 +91,10 @@ internal fun AgentRows(graph: AppGraph) {
                     SettingsRow(backend.label, when {
                         backend.wire in busy || installing[backend.wire] != null -> "处理中"
                         info?.installed != true -> "未安装"
-                        backend == active -> "当前使用"
-                        else -> "已安装"
+                        else -> listOfNotNull(
+                            if (backend == active) "当前使用" else "已安装",
+                            "可更新".takeIf { agentUpdateAvailable(info.version, info.installVersion) },
+                        ).joinToString(" · ")
                     }, onClick = { detail = backend }) { Text("›", color = palette.textMuted) }
                 }
             }

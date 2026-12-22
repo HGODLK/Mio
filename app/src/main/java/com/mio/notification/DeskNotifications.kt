@@ -77,8 +77,28 @@ object DeskNotifications {
                 ).build(),
             )
         }
+        if (copy.replyAction) builder.addAction(NotificationReply.action(context, signal.threadId))
         val tag = tagFor(signal)
         return runCatching { manager.notify(tag, NOTIFICATION_ID, builder.build()) }.isSuccess
+    }
+
+    /** 替换原通知以结束系统的“发送中”状态；直接撤下在新版 Android 上可能残留。 */
+    internal fun postReplyResult(context: Context, threadId: String, sent: Boolean) {
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        val signal = BackgroundTaskSignal(threadId, BackgroundSignalKind.COMPLETED)
+        val open = pendingIntent(context, signal, quickRetry = false)
+        val notification = Notification.Builder(context, CHANNEL_TASKS)
+            .setSmallIcon(R.drawable.ic_deskone)
+            .setContentTitle(if (sent) "回复已发送" else "回复未发送")
+            .setContentText(if (sent) "Agent 正在继续处理" else "点击打开会话后重新发送")
+            .setOnlyAlertOnce(true)
+            .apply { if (sent) setTimeoutAfter(4_000L) }
+            .setAutoCancel(true)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setContentIntent(open)
+            .setPublicVersion(publicVersion(context, CHANNEL_TASKS, open))
+            .build()
+        runCatching { manager.notify(tagFor(signal), NOTIFICATION_ID, notification) }
     }
 
     /** 回到前台后清掉本模块发过的通知；按 tag 前缀过滤，不碰 AgentHostService 的常驻通知。 */

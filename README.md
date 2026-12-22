@@ -2,7 +2,7 @@
 
 Mio 是面向手机和平板的 Kotlin + Jetpack Compose Agent 工作台，基于 [ccch1mneyyy/dsh-go](https://github.com/ccch1mneyyy/dsh-go) 二次开发，借鉴了其设计思路与技术实现，遵循 AGPL-3.0。Mio 为独立项目，上游固定提交为 `5f65097`。
 
-应用使用独立的 Agent 主机 `runtime/agent-host`。四种 Agent 均按需下载，Claude Code、Codex 和 agy 可手动登录，DSH 使用服务商 API Key。
+应用使用独立的 Agent 主机 `runtime/agent-host`。四种 Agent 均按需下载，Claude Code、Codex、agy 和 DSH 可手动登录，除 agy 外也可使用服务商 API Key。
 
 ## 构建
 
@@ -16,7 +16,7 @@ Mio 是面向手机和平板的 Kotlin + Jetpack Compose Agent 工作台，基�
 - rootfs 是 Ubuntu Base 24.04.5 + Node 24.22.3 + Ubuntu 官方源的 `git python3 python3-pip python3-venv ripgrep curl jq unzip openssh-client tzdata ca-certificates`（main/universe 递归解析依赖）。不含 Java/Go/Rust/gcc，它们在设置里按需 `apt-get` 安装、可卸载。
 - `manifest.json` 的 `launch.argv` 是 guest 命令，由 App 加 Termux PRoot 前缀启动 `node /opt/deskone/agent-host/bin/dsh-go-agents.js serve --host 127.0.0.1 --port 0 --data /root/.deskone/agent-host`。
 - 就绪优先读 `<dataDir>/host.json`（0600），再回落 stdout 的一次性 URL；健康检查 `GET /dsh-go/v1/agent-host?ping=1` 带 `Authorization: Bearer`。WebSocket/HTTP 都只用 Bearer，不生成 Origin。
-- 旧 DSH 运行时不兼容新主机：首次升级保留旧 `/root/workspace`，清掉旧 rootfs 后重新解包。
+- 运行时无法原位升级时整套重装：先把整个 `/root` 移出再清旧 rootfs，移出失败就停止；装好后放回。
 
 ## 功能与结构
 
@@ -29,7 +29,7 @@ Mio 是面向手机和平板的 Kotlin + Jetpack Compose Agent 工作台，基�
 | `app/src/main/java/com/mio/data/` | 图片压缩与 EXIF、工作区 Git/文件、终端、浏览器 |
 | `runtime/` | Mio 自有构建脚本、锁文件、独立 agent-host（含 AGPL 原许可） |
 
-- **模型与 Agent**：设置 → 模型与 Agent 四个 Agent 各一行；展示安装版本、登录状态和 `install-progress`。Codex 设备码、Claude Code / agy 粘贴码登录，网页走系统 `ACTION_VIEW`；agy 不接服务商。主机不支持卸载这些 Agent 或登出它们，因此不伪装成功，登出仅不可用显示。DSH 以 `dsh --profile acp` 运行，账号入口由服务商/API Key 替代。
+- **模型与 Agent**：设置 → 模型与 Agent 四个 Agent 各一行；展示安装版本、登录状态和 `install-progress`。Codex 设备码、Claude Code / agy 粘贴码登录，网页走系统 `ACTION_VIEW`；agy 不接服务商。四者均可退出登录和卸载（卸载只删程序，保留登录与会话；使用中的需先切换）；低于推荐版时显示“可更新”。运行中追加的消息可排队，也可引导并入当前回合（四端一致；agy/DSH 等待授权时排到下一轮）。DSH 以 `dsh --profile acp` 运行，可用官方账号或服务商；换版后适配补丁不匹配时会在会话里提示。
 - **服务商**：支持 Anthropic、OpenAI Chat、OpenAI Responses、Gemini；DeepSeek/OpenAI/Anthropic/Gemini 模板可改。模型可配 ID、显示名、上下文/最大输出、文本/图片、推理档位及 API 参数值；绑定 Claude Code / Codex / DSH（agy 排除）。保存走 `channel-save`，并扩展主机支持 `clearKey` 与 `acp:dsh` 绑定。运行时未起时密钥经 AndroidKeyStore 加密暂存，主机就绪后自动推送并删除暂存。
 - **输入与图片**：权限模式、模型、思考强度来自当前会话 capabilities 和模型配置；选图（Photo Picker）、剪贴板（`+` 或 Ctrl+V）和分屏拖入统一压缩，长边 2048、≤5 MB（默认按主机 2 MiB 上限压到更小）。不支持图片的模型会禁用入口并阻止发送已有图片。
 - **毛玻璃**：`DeskGlass` 26dp 模糊、28dp 圆角、深浅色容器 72–78% 透明度、onSurface 12% 的 1dp 描边；API 31+ 用 RenderEffect，抽屉遮罩与系统 Dialog 模糊真实背景，停靠侧栏/输入框只模糊内部环境底色层；API 26–30 纯色退化；同一屏最多两层实时模糊，正文消息区不用。

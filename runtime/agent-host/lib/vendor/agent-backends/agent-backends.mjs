@@ -11416,9 +11416,9 @@ var CLAUDE_BACKEND_LABEL = "Claude Agent";
 function claudeResumeCommand(sessionId) {
   return `dsh-tui --backend claude --resume ${sessionId}`;
 }
-var VALIDATED_SDK_VERSION = "0.3.353";
+var VALIDATED_SDK_VERSION = "0.3.355";
 var CLAUDE_SDK_SPECIFIER = `@anthropic-ai/claude-agent-sdk@${VALIDATED_SDK_VERSION}`;
-var VALIDATED_CLI_VERSIONS = ["2.1.353", "2.1.346"];
+var VALIDATED_CLI_VERSIONS = ["2.1.355", "2.1.353", "2.1.346"];
 var CLI_CAPABILITY = {
   /** `command_lifecycle` frames: user rows land on `started`. */
   lifecycle: "msg_lifecycle_v1",
@@ -28699,6 +28699,8 @@ async function openAcpSession(backendId, launch, target, host, agentKey, discove
   const permissions = /* @__PURE__ */ new Map();
   let status = "starting";
   let preparing;
+  // 当前回合尚未答复的 session/prompt；agy 引导会在同一回合里追加请求。
+  let promptRun;
   let cancelTimer;
   const clearCancel = () => {
     clearTimeout(cancelTimer);
@@ -28758,6 +28760,8 @@ async function openAcpSession(backendId, launch, target, host, agentKey, discove
     const { sessionId: target2, update } = params ?? {};
     if (target2 !== sessionId && sessionId !== "") return;
     if (typeof update?.sessionUpdate !== "string") return;
+    // 用户消息已在提交时回显，引导内容的回声不能另开回合。
+    if (agy && promptRun !== void 0 && update.sessionUpdate === "user_message_chunk") return;
     emit([...translator.update(update), ...config.update(update)], update.sessionUpdate === "agent_message_chunk" || update.sessionUpdate === "agent_thought_chunk" ? "frame" : "sync");
   };
   const request = (method, params) => {
@@ -29044,6 +29048,16 @@ async function openAcpSession(backendId, launch, target, host, agentKey, discove
           seq: ++translator.seq, time: now(), source: "user", text: input.text, images: input.images ?? [] }]);
         return { accepted: true };
       }
+      // agy 会把运行中收到的 session/prompt 并入当前回合。
+      if (agy && placement === "steer" && status === "running" && promptRun !== void 0 && !authentication?.busy) {
+        const run = promptRun;
+        const prompt = await promptBlocks(input, new AbortController().signal);
+        if (promptRun !== run || status !== "running" || cancelTimer !== void 0) return { accepted: false, dropped: true, reason: "当前回合已结束" };
+        run.send(prompt, true);
+        emit([...translator.settleAttempt(), { type: "user.message", id: input.clientMessageId, clientMessageId: input.clientMessageId, turn: translator.currentTurn,
+          seq: ++translator.seq, time: now(), source: "user", text: input.text, images: input.images ?? [] }]);
+        return { accepted: true };
+      }
       if (status !== "idle" || authentication?.busy || placement === "steer") return { accepted: false, reason: "busy", dropped: true };
       status = "running";
       const preparation = new AbortController();
@@ -29063,10 +29077,8 @@ async function openAcpSession(backendId, launch, target, host, agentKey, discove
       preparing = void 0;
       const blocks = input.blocks ?? [{ type: "text", text: input.text }];
       const started = [...translator.userPrompt(input.clientMessageId, input.text, blocks, input.images), { type: "session.status", status: "running" }];
-      let finished = false;
       const finish = (events) => {
         clearCancel();
-        finished = true;
         const settled = settleAll();
         if (status === "disposed") return emit([...settled, ...events]);
         status = "idle";
@@ -29078,9 +29090,38 @@ async function openAcpSession(backendId, launch, target, host, agentKey, discove
         const message = acpText(host.locale(), authentication === void 0 ? "auth-open-required" : "auth-required");
         finish([...translator.promptFailed(message), { type: "notice", level: "error", text: message }]);
       };
-      void connection.request("session/prompt", { sessionId, prompt }, (result) => finish(translator.promptEnd(result)), failed).catch((error) => {
-        if (!finished) failed(error);
-      });
+      // 引导请求可能先于或晚于原请求答复；全部答复后才结束回合，避免提前变为空闲。
+      const run = {
+        outstanding: 0,
+        conclude: void 0,
+        send(blocks2, steering) {
+          run.outstanding += 1;
+          let answered = false;
+          const settle = (conclude) => {
+            if (answered) return;
+            answered = true;
+            run.outstanding -= 1;
+            if (conclude !== void 0) run.conclude = conclude;
+            if (run.outstanding > 0) return;
+            if (promptRun === run) promptRun = void 0;
+            try {
+              run.conclude();
+            } catch (error) {
+              // 答复内容异常也要收尾，不能让会话一直停在运行中。
+              failed(error);
+            }
+          };
+          const rejected = (error) => {
+            if (answered) return;
+            // 引导失败不改变原回合的结果，只告知这条消息没有送达。
+            if (steering && status !== "disposed") emit([{ type: "notice", level: "error", text: `引导消息未送达：${errorText3(error)}` }]);
+            settle(steering ? void 0 : () => failed(error));
+          };
+          void connection.request("session/prompt", { sessionId, prompt: blocks2 }, (result) => settle(() => finish(translator.promptEnd(result))), rejected).catch(rejected);
+        }
+      };
+      promptRun = run;
+      run.send(prompt, false);
       emit(started);
       return { accepted: true };
     },

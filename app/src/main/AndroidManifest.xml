@@ -65,6 +65,10 @@
                 android:value="local agent host runtime" />
         </service>
 
+        <receiver
+            android:name=".notification.NotificationReplyReceiver"
+            android:exported="false" />
+
         <provider
             android:name="com.mio.ui.office.OfficeReadProvider"
             android:authorities="${applicationId}.office-preview"

@@ -9,25 +9,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { installClaudeSdk } from './claude-sdk.js';
+import { claudeSdkDir, installClaudeSdk } from './claude-sdk.js';
 import { cleanAgentDiagnostic } from './diagnostics.js';
-import { installPackages, runManager } from './package-install.js';
+import { installPackages, managerCommand, runManager } from './package-install.js';
 
 // 随 DeskOne 0.0.1 发布，版本升级须同步验证模型切换和网关请求。
 const DSH_VERSION = '0.3.0-rc.4';
 const PREVIOUS_AGY = {
-  "linux_arm64": {
-    "version": "1.6.0",
-    "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.0-6289397793030144/linux-arm/cli_linux_arm64.tar.gz",
-    "sha512": "ca6f71b519e4d00c010dc15895c49eddf51cd7701cd2a8c2629b2fa29d5e5f383600988d18f240531cf4318561315e2f133e51cb92d6e7b28043a152de8a4564"
-  },
-  "linux_amd64": {
-    "version": "1.6.0",
-    "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.0-6289397793030144/linux-x64/cli_linux_x64.tar.gz",
-    "sha512": "213ec4765c6d34a570a65755ab67ffb3f64888be7481e2359873aaaa828a99bda23e8b982375a560d05026b52fa12a4750e791b129b78659a35a4fc0669ca843"
-  }
-};
-const AGY_BUILDS = {
   "linux_amd64": {
     "version": "1.6.1",
     "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.1-5833254750781440/linux-x64/cli_linux_x64.tar.gz",
@@ -37,6 +25,18 @@ const AGY_BUILDS = {
     "version": "1.6.1",
     "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.1-5833254750781440/linux-arm/cli_linux_arm64.tar.gz",
     "sha512": "285b61051acd1d6ff45caf837e7ec8c967fd19ebaae3f9f497f1e1518d90c7eed0cff59a5d210d59f52488655868e405f4fef4cd3d9c9908cd7288edf75cd474"
+  }
+};
+const AGY_BUILDS = {
+  "linux_amd64": {
+    "version": "1.6.2",
+    "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.2-5702762789470208/linux-x64/cli_linux_x64.tar.gz",
+    "sha512": "97ce6d696c04f8cc871a92097c043e0f9d092298963a7ec2af8d9b5f72d83dc2b62ebb067fbf2ab8d4d06bbabb91408504dbfd24f93f557fd39d40088cdae971"
+  },
+  "linux_arm64": {
+    "version": "1.6.2",
+    "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.2-5702762789470208/linux-arm/cli_linux_arm64.tar.gz",
+    "sha512": "5c5bdf9015fb5df32726e4e79d87ff19739288135281958f8c79291e2b14421283a454c3933600cc11dc0e4bc905bc62103d09df5b53046604afea968a35d05d"
   }
 };
 const CODEX_VERSION = '0.179.0';
@@ -191,6 +191,29 @@ export async function installAgent(id, module, dataRoot, { version, signal: shut
   }
 }
 
+/** 移除 Mio 安装的程序，不碰登录凭据与会话记录。 */
+export async function uninstallAgent(id, module, dataRoot, { signal } = {}) {
+  const spec = installationOf(id, module);
+  if (!spec) return { ok: false, tail: ['此后端不支持卸载'] };
+  try {
+    if (spec.kind === 'claude-sdk') {
+      rmSync(claudeSdkDir(dataRoot), { recursive: true, force: true });
+      // 清掉内存里的旧模块指向，否则卸载后仍会显示已安装。
+      module.useClaudeSdkModule?.(undefined, undefined);
+    } else if (spec.kind === 'agy-release') {
+      rmSync(join(agyRelease.dir, 'agy'), { force: true });
+    } else {
+      const manager = managerCommand('npm');
+      if (!manager) return { ok: false, tail: ['找不到 npm'] };
+      const result = await runManager(manager, ['uninstall', '--global', '--no-audit', '--no-fund', ...spec.packages.map(pkg => pkg.name)], { signal });
+      if (result.code !== 0 || signal?.aborted) return { ok: false, tail: result.tail.slice(-20) };
+    }
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, tail: [cleanAgentDiagnostic(error.message)] };
+  }
+}
+
 const validVersion = v => typeof v === 'string' && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(v);
 function validAgy(row) {
   return validVersion(row?.version) && /^https:\/\/storage\.googleapis\.com\/antigravity-public\/antigravity-cli\/[\w./-]+$/.test(row.url)
@@ -234,7 +257,7 @@ export async function availableVersions(id, module, root) {
   const latest = data['dist-tags']?.latest;
   if (!validVersion(latest)) throw new Error('版本清单不可用');
   const versions = Object.keys(data.versions).reverse().filter(v => validVersion(v) && !v.includes('-')).slice(0, 30);
-  const prior = { codex: '0.177.4', claude: '0.3.346' }[id];
+  const prior = { codex: '0.177.4', claude: '0.3.353' }[id];
   if (prior && data.versions[prior] && !versions.includes(prior)) versions.push(prior);
   return { latest, versions };
 }

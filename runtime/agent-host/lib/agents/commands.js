@@ -316,6 +316,9 @@ export function createAgentCommands(hub, {
     async 'install-versions'(message) {
       return hub.installVersions(str(message.backend, 128) ?? '');
     },
+    async uninstall(message) {
+      return hub.uninstall(str(message.backend, 128) ?? '');
+    },
     async install(message) {
       const backend = str(message.backend, 128) ?? '';
       return hub.install(backend, progress => push({ op: 'install-progress', backend, requestId: message.id, ...progress }), message.version);

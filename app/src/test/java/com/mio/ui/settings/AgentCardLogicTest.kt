@@ -148,13 +148,25 @@ class AgentCardLogicTest {
         assertFalse(officialAuthActionEnabled(OfficialAuthAction.RELOGIN, OfficialLoginState.LOGGED_IN, working = true))
         assertFalse(officialAuthActionEnabled(OfficialAuthAction.LOGOUT, OfficialLoginState.LOGGED_IN, working = true))
 
-        // Antigravity 的主机不支持退出登录，只保留“登录 / 重新登录”。
+        // 不支持退出登录时只保留“登录 / 重新登录”。
         assertEquals(listOf(OfficialAuthAction.LOGIN), officialAuthActions(OfficialLoginState.LOGGED_OUT, allowLogout = false))
         assertEquals(listOf(OfficialAuthAction.RELOGIN), officialAuthActions(OfficialLoginState.LOGGED_IN, allowLogout = false))
         assertTrue(officialLogoutSupported(AgentBackend.CLAUDE_CODE))
         assertTrue(officialLogoutSupported(AgentBackend.CODEX))
-        assertFalse(officialLogoutSupported(AgentBackend.ANTIGRAVITY))
+        assertTrue(officialLogoutSupported(AgentBackend.ANTIGRAVITY))
         assertTrue(officialLogoutSupported(AgentBackend.DSH))
+    }
+
+    @Test
+    fun updateHintOnlyWhenOlderThanRecommended() {
+        assertTrue(agentUpdateAvailable("1.6.1", "1.6.2"))
+        assertTrue(agentUpdateAvailable("codex-cli 0.99.0", "0.179.0"))
+        assertTrue(agentUpdateAvailable("0.3.0-rc.4", "0.3.0-rc.10"))
+        assertTrue(agentUpdateAvailable("0.3.0-rc.4", "0.3.0"))
+        assertFalse(agentUpdateAvailable("0.3.0", "0.3.0-rc.4"))
+        assertFalse(agentUpdateAvailable("1.6.3", "1.6.2"))
+        assertFalse(agentUpdateAvailable("1.6.2", "1.6.2"))
+        assertFalse(agentUpdateAvailable(null, "1.6.2"))
     }
 
     @Test
