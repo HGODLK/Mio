@@ -61,6 +61,11 @@ class AppPreferences(context: Context) {
         get() = prefs.getString(KEY_DSH_EFFORT, null)
         set(value) = prefs.edit().putString(KEY_DSH_EFFORT, value).apply()
 
+    /** 每次重新开启布局记忆时加一；代次不同的旧布局不自动套用。 */
+    var layoutEpoch: Int
+        get() = prefs.getInt("layout_epoch", 0)
+        set(value) = prefs.edit().putInt("layout_epoch", value).apply()
+
     var splitRatio: Float
         get() = prefs.getFloat(KEY_SPLIT_RATIO, 0.44f).coerceIn(SPLIT_RATIO_MIN, SPLIT_RATIO_MAX)
         set(value) = prefs.edit().putFloat(KEY_SPLIT_RATIO, value.coerceIn(SPLIT_RATIO_MIN, SPLIT_RATIO_MAX)).apply()

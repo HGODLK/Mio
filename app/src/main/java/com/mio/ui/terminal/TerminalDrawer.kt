@@ -16,10 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Fullscreen
-import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInWindow
@@ -69,16 +66,11 @@ private val TerminalForeground = Color(TerminalConfig.TERMINAL_FOREGROUND)
 
 /**
  * 真正的交互式终端面板（工作台卡片与手机端共用）。
- *
- * [dragModifier] 由工作台卡片传入，只贴在标题左侧文字区，正文触摸/键盘输入不受影响。
- * [onClose] 为 null 时不渲染关闭按钮（由外层负责关闭）。
  */
 @Composable
 fun TerminalDrawer(
     graph: AppGraph,
     persistent: Boolean,
-    dragModifier: Modifier = Modifier,
-    onClose: (() -> Unit)? = null,
 ) {
     val state by graph.pty.state.collectAsState()
     // persistent 保留原有入口签名：工作台卡片/抽屉都直接填满可用高度，不再使用固定高度输出区。
@@ -89,8 +81,6 @@ fun TerminalDrawer(
         TerminalHeader(
             graph = graph,
             state = state,
-            dragModifier = dragModifier,
-            onClose = onClose,
             menuOpen = menuOpen,
             onMenuOpenChange = { menuOpen = it },
         )
@@ -106,8 +96,6 @@ fun TerminalDrawer(
 private fun TerminalHeader(
     graph: AppGraph,
     state: GuestPty.State,
-    dragModifier: Modifier,
-    onClose: (() -> Unit)?,
     menuOpen: Boolean,
     onMenuOpenChange: (Boolean) -> Unit,
 ) {
@@ -135,16 +123,13 @@ private fun TerminalHeader(
             .padding(start = 8.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 标题区是 PaneGrid 拖拽手势的命中区域；⠿ 与标题文案放在同一行内。
         Row(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .then(dragModifier)
                 .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("⠿ ", color = palette.textMuted, fontSize = DeskType.detail)
             TerminalPicker(graph.pty, state)
         }
         Box(Modifier.graphicsLayer { rotationZ = spin.value }) {
@@ -213,22 +198,6 @@ private fun TerminalHeader(
                     )
                 }
             }
-        }
-        if (onClose != null) {
-            val shell by graph.shell.state.collectAsState()
-            val tab = com.mio.state.WorkbenchTab.TERMINAL
-            if (shell.panes.size > 1 && tab in shell.panes) {
-                val full = shell.maximizedPane == tab
-                DeskIconButton(if (full) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                    if (full) "还原窗口" else "最大化窗口", { graph.shell.toggleMaximized(tab) }, size = 26.dp)
-            }
-            DeskIconButton(
-                icon = Icons.Rounded.Close,
-                contentDescription = "关闭终端",
-                onClick = onClose,
-                size = 26.dp,
-                iconSize = 15.dp,
-            )
         }
     }
 }

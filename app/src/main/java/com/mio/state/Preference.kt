@@ -8,7 +8,7 @@ internal enum class Preference(val title: String, val values: List<String> = emp
     TaskAlerts("任务完成与失败通知"), ApprovalAlerts("审批与提问通知"),
     Blur("毛玻璃强度", listOf("弱", "标准", "强")),
     Scrollback("新终端历史行数", listOf("2000", "10000", "20000")),
-    RestoreChat("恢复上次会话"), RestoreLayout("恢复窗口布局"),
+    RestoreChat("恢复上次会话"), RestoreLayout("按项目记住窗口布局", initial = 0),
     Enter("发送快捷键", listOf("Enter", "Ctrl + Enter"), 0),
     Duration("显示回复耗时", initial = 0), Tokens("显示 Token 用量", initial = 0),
     Reasoning("思考过程", listOf("自动", "展开", "折叠"), 0),

@@ -12,7 +12,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-enum class WorkbenchTab(val label: String) { CODE("文件"), BROWSER("浏览器"), OFFICE("Office"), DOCUMENTS("文档"), TERMINAL("终端"), CHAT("会话") }
+enum class WorkbenchTab(val label: String) { CODE("文件"), BROWSER("浏览器"), OFFICE("Office"), DOCUMENTS("文档"), TERMINAL("终端与设备"), CHAT("会话"),
+    SERIAL("串口"), USB("USB"), BLUETOOTH("蓝牙"), NETWORK("局域网") }
 enum class SettingsSection(val label: String) {
     GENERAL("设置"),
     INTERACTION("通用"),
@@ -45,6 +46,17 @@ data class ShellUiState(
     val activeTab: WorkbenchTab = WorkbenchTab.CODE,
     /** 平板上临时最大化的窗口；不写进工作区布局记忆，切换布局/关闭/换位即还原。 */
     val maximizedPane: WorkbenchTab? = null,
+    /** 浮动窗口及其位置（dp）；不在其中的可见窗口都停靠在网格里。 */
+    val floats: Map<WorkbenchTab, PaneBox> = emptyMap(),
+    /** 浮窗层级，末尾在最上。 */
+    val order: List<WorkbenchTab> = emptyList(),
+    val minimized: Set<WorkbenchTab> = emptySet(),
+    /** 窄屏上暂时回到会话，工具窗仍保留。 */
+    val toolHidden: Boolean = false,
+    /** “终端与设备”合并窗当前页。 */
+    val hubPage: WorkbenchTab = WorkbenchTab.TERMINAL,
+    /** 窗口已满时等待用户选择去处的窗口。 */
+    val overflow: WorkbenchTab? = null,
     val terminalOpen: Boolean = false,
     val settingsOpen: Boolean = false,
     val settingsSection: SettingsSection = SettingsSection.GENERAL,
@@ -67,7 +79,8 @@ class ShellController(
     private val scope: CoroutineScope,
     private val workbench: WorkspaceWorkbenchController,
 ) {
-    private val _state = MutableStateFlow(ShellUiState(splitRatio = prefs.splitRatio, rowRatio = prefs.rowSplitRatio))
+    private val _state = MutableStateFlow(
+        if (Preference.RestoreLayout.enabled) ShellUiState(splitRatio = prefs.splitRatio, rowRatio = prefs.rowSplitRatio) else ShellUiState())
     val state: StateFlow<ShellUiState> = _state.asStateFlow()
     private var toastCounter = 0L
     private var workspaceId: String? = null
@@ -82,10 +95,8 @@ class ShellController(
     fun onLayoutMode(mode: DeskLayoutMode) {
         if (_state.value.layoutRatio == mode.ratio) return
         _state.update {
-            val updated = it.copy(layoutRatio = mode.ratio, chatCollapsed = false, sidebarOpen = false, maximizedPane = null)
-            if (mode.ratio == DeskRatio.PHONE && it.workbenchOpen)
-                updated.withPanes(listOf(WorkbenchTab.CHAT,it.activeTab))
-            else updated
+            // 屏幕适配只改变显示方式，窗口本身全部保留，变宽后原样还原。
+            it.copy(layoutRatio = mode.ratio, sidebarOpen = false, toolHidden = mode.ratio == DeskRatio.PHONE && !it.isShown(it.activeTab))
         }
         // 设备比例切换属于适配，不覆盖工作区自己的多窗布局记忆。
     }
@@ -106,8 +117,8 @@ class ShellController(
 
     fun revealChat() {
         _state.update {
-            if (it.layoutRatio == DeskRatio.PHONE) it.withPanes(listOf(WorkbenchTab.CHAT))
-            else it.copy(sidebarOpen = false, chatCollapsed = false, maximizedPane = null)
+            val next = it.copy(sidebarOpen = false)
+            if (it.isPhone) next.copy(toolHidden = true) else next.restore(WorkbenchTab.CHAT)
         }
         persistLayout()
     }
@@ -117,16 +128,23 @@ class ShellController(
     fun setWorkbench(open: Boolean) {
         if (open) selectTab(state.value.activeTab)
         else {
-            _state.update { it.withPanes(listOf(WorkbenchTab.CHAT)).copy(maximizedPane = null) }
-            persistLayout()
+            if (state.value.isPhone) edit(persist = false) { it.copy(toolHidden = true) }
+            else edit { it.withPanes(listOf(WorkbenchTab.CHAT)) }
         }
     }
     fun toggleWorkbench() = setWorkbench(!state.value.workbenchOpen)
     fun selectTab(tab: WorkbenchTab) {
-        val current = state.value
-        if (tab !in current.panes && current.panes.size == 4) showToast("最多四个窗口，已替换最近打开的工具窗口")
-        _state.update { it.openPane(tab).copy(maximizedPane = null) }
-        persistLayout()
+        if (tab in devicePages) openDevices(tab) else edit { it.openPane(tab) }
+    }
+
+    /** 工作台可用区域（dp），由界面回报，仅用于计算新浮窗的默认位置。 */
+    internal var area: Pair<Float, Float> = 960f to 640f
+
+    /** 所有窗口操作的统一提交入口。 */
+    internal fun edit(persist: Boolean = true, transform: (ShellUiState) -> ShellUiState) {
+        val before = _state.value
+        _state.update(transform)
+        if (persist && _state.value !== before) persistLayout()
     }
     internal fun collapsePanes(targets: Set<WorkbenchTab>, axis: PaneDividerAxis) {
         _state.update { it.collapseSide(targets, axis) }
@@ -134,8 +152,7 @@ class ShellController(
     }
 
     fun closePane(tab: WorkbenchTab) {
-        _state.update { it.withPanes(it.panes - tab).let { next -> next.copy(maximizedPane = next.maximizedPane?.takeIf { it in next.panes && next.panes.size > 1 }) } }
-        persistLayout()
+        edit { it.withPanes(it.panes - tab).copy(toolHidden = it.isPhone) }
     }
     /** 平板窗口最大化/还原切换；单窗时无需最大化。 */
     fun toggleMaximized(tab: WorkbenchTab) {
@@ -145,11 +162,9 @@ class ShellController(
         }
     }
     fun togglePanel(tab: WorkbenchTab) {
-        if (tab in state.value.panes) closePane(tab) else selectTab(tab)
-    }
-    internal fun movePane(tab: WorkbenchTab, drop: PaneDrop) {
-        _state.update { it.moveTo(tab, drop.index).copy(stacked = drop.stacked, splitLeft = drop.splitLeft, maximizedPane = null) }
-        persistLayout()
+        val now = state.value
+        val showing = if (now.isPhone) now.toolVisible && now.activeTab == tab else now.isShown(tab)
+        if (showing) closePane(tab) else selectTab(tab)
     }
     fun setTerminal(open: Boolean) {
         if (open) selectTab(WorkbenchTab.TERMINAL) else closePane(WorkbenchTab.TERMINAL)
@@ -165,7 +180,7 @@ class ShellController(
     /** 拖动结束或双击复位时保存左右比例。 */
     fun commitSplitRatio(ratio: Float) {
         val next = normalizePaneRatio(ratio)
-        prefs.splitRatio = next
+        if (Preference.RestoreLayout.enabled) prefs.splitRatio = next
         if (_state.value.splitRatio != next) _state.update { it.copy(splitRatio = next) }
         persistLayout()
     }
@@ -183,29 +198,45 @@ class ShellController(
     /** 拖动结束或双击复位时保存上下比例。 */
     fun commitRowRatio(ratio: Float) {
         val next = normalizePaneRatio(ratio)
-        prefs.rowSplitRatio = next
+        if (Preference.RestoreLayout.enabled) prefs.rowSplitRatio = next
         if (_state.value.rowRatio != next) _state.update { it.copy(rowRatio = next) }
         persistLayout()
     }
 
-    /** 切到某个工作区：有布局记忆就恢复，首次进入则沿用当前布局并作为该工作区自己的起点。 */
+    /** 切到某个工作区：开启记忆且有本代记录时恢复，否则用默认布局，不沿用上一个项目。 */
     private fun applyWorkspace(id: String) {
         if (workspaceId == id) return
-        val starting = workspaceId == null
         workspaceId = id
-        if (starting && !Preference.RestoreLayout.enabled) return
-        val saved = workbench.stateOf(id).layout
-        if (saved != null) {
-            _state.value = _state.value.applyWorkspaceLayout(saved).copy(maximizedPane = null, chatCollapsed = false)
-        } else {
-            workbench.rememberLayout(id, _state.value.toWorkspaceLayoutMemory())
-        }
+        val saved = if (Preference.RestoreLayout.enabled) workbench.stateOf(id).layout?.takeIf { it.epoch == prefs.layoutEpoch } else null
+        _state.update { if (saved != null) it.applyWorkspaceLayout(saved) else it.defaultLayout() }
+    }
+
+    /** 布局记忆开关：关闭后保留旧记录但停用；重新开启时以当前布局为起点。 */
+    fun rememberLayouts(on: Boolean) {
+        if (on == Preference.RestoreLayout.enabled) return
+        if (on) prefs.layoutEpoch += 1
+        Preference.RestoreLayout.value = if (on) 1 else 0
+        persistLayout()
+    }
+
+    /** 当前项目在关闭记忆前留下的旧布局。 */
+    fun oldLayout(): WorkspaceLayoutMemory? = workspaceId?.let(workbench::stateOf)?.let { saved ->
+        saved.layout?.takeIf { it.epoch != prefs.layoutEpoch } ?: saved.oldLayout
+    }
+
+    fun restoreOldLayout() { oldLayout()?.let { old -> edit { it.applyWorkspaceLayout(old) } } }
+
+    /** 重置当前项目布局并立即反映到界面；编辑页签、草稿和文档不受影响。 */
+    fun resetLayout() {
+        workspaceId?.let(workbench::forgetLayout)
+        edit(persist = false) { it.defaultLayout() }
     }
 
     /** 只把布局字段写回当前工作区记忆；设置弹窗、Toast 等外壳字段不参与持久化。 */
     private fun persistLayout() {
+        if (!Preference.RestoreLayout.enabled) return
         val id = workspaceId ?: return
-        workbench.rememberLayout(id, _state.value.toWorkspaceLayoutMemory())
+        workbench.rememberLayout(id, _state.value.toWorkspaceLayoutMemory().copy(epoch = prefs.layoutEpoch))
     }
 
     fun openSettings(section: SettingsSection = SettingsSection.GENERAL) =

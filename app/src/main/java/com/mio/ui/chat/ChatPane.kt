@@ -269,19 +269,16 @@ fun ChatPane(
                                 }
                             }
                             if (compactTools) {
-                                CompactWorkbenchMenu(graph, shellState.panes, shellState.terminalOpen)
+                                CompactWorkbenchMenu(graph, shellState.panes)
                             } else {
                                 PanelButton(Icons.Rounded.FolderOpen, "文件", WorkbenchTab.CODE, WorkbenchTab.CODE in shellState.panes, WorkbenchTab.CODE) { graph.shell.togglePanel(it) }
                                 PanelButton(Icons.Rounded.Language, "浏览器", WorkbenchTab.BROWSER, WorkbenchTab.BROWSER in shellState.panes, WorkbenchTab.BROWSER) { graph.shell.togglePanel(it) }
                                 PanelButton(Icons.Rounded.Description, "文档", WorkbenchTab.DOCUMENTS, WorkbenchTab.DOCUMENTS in shellState.panes, WorkbenchTab.DOCUMENTS) { graph.shell.togglePanel(it) }
                                 PanelButton(Icons.Rounded.TableChart, "Office", WorkbenchTab.OFFICE, WorkbenchTab.OFFICE in shellState.panes, WorkbenchTab.OFFICE) { graph.shell.togglePanel(it) }
-                                DeskIconButton(Icons.Rounded.Usb, "设备", { graph.agent.usb.visible.value = true })
-                                DeskIconButton(Icons.Rounded.Terminal, "终端", { graph.shell.toggleTerminalPanel() }, selected = shellState.terminalOpen)
                             }
+                            com.mio.ui.workbench.DeviceEntry(graph, shellState)
                             if (showMaximize) {
-                                val full = shellState.maximizedPane == WorkbenchTab.CHAT
-                                DeskIconButton(if (full) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                                    if (full) "还原窗口" else "最大化窗口", { graph.shell.toggleMaximized(WorkbenchTab.CHAT) })
+                                com.mio.ui.workbench.WindowButtons(graph, WorkbenchTab.CHAT)
                             }
                             AnchoredPopup(
                                 expanded = gitExpanded,

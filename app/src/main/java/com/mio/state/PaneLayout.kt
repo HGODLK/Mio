@@ -1,53 +1,5 @@
 package com.mio.state
 
-import com.mio.core.model.DeskRatio
-
-internal fun ShellUiState.withPanes(next: List<WorkbenchTab>, focus: WorkbenchTab = activeTab): ShellUiState {
-    if (WorkbenchTab.CHAT !in next) return this
-    val tools = next - WorkbenchTab.CHAT
-    return copy(panes = next, chatCollapsed = false, sidebarOpen = false, workbenchOpen = tools.isNotEmpty(),
-        activeTab = focus.takeIf { it in tools } ?: tools.lastOrNull() ?: WorkbenchTab.CODE,
-        terminalOpen = WorkbenchTab.TERMINAL in tools)
-}
-
-internal fun ShellUiState.openPane(tab: WorkbenchTab): ShellUiState {
-    val next = when {
-        tab in panes -> panes
-        layoutRatio == DeskRatio.PHONE -> listOf(WorkbenchTab.CHAT, tab)
-        panes.size < 4 -> panes + tab
-        else -> panes.map { if (it == activeTab) tab else it }
-    }
-    return withPanes(next, tab)
-}
-
-internal fun ShellUiState.moveTo(tab: WorkbenchTab, target: Int): ShellUiState {
-    val index = panes.indexOf(tab)
-    if (index < 0 || target !in panes.indices || index == target) return this
-    val next = panes.toMutableList()
-    next[index] = next[target]
-    next[target] = tab
-    return withPanes(next)
-}
-
-internal data class PaneDrop(val index: Int, val stacked: Boolean = false, val splitLeft: Boolean = false)
-
-/** 双窗可拖到上下边缘改为纵向，三窗可将分割区移至任一侧。 */
-internal fun paneDrop(count: Int, x: Float, y: Float, dividerX: Float, dividerY: Float, leftSplit: Boolean): PaneDrop {
-    val right = x >= dividerX
-    val below = y >= dividerY
-    return when (count) {
-        2 -> if (y < .22f || y > .78f) PaneDrop(if (y < .5f) 0 else 1, stacked = true)
-            else PaneDrop(if (right) 1 else 0)
-        3 -> {
-            val splitLeft = if (y < .23f || y > .77f) !right else leftSplit
-            val index = if (right == splitLeft) 0 else if (below) 2 else 1
-            PaneDrop(index, splitLeft = splitLeft)
-        }
-        4 -> PaneDrop((if (right) 1 else 0) + (if (below) 2 else 0))
-        else -> PaneDrop(0)
-    }
-}
-
 // ---------------------------------------------------------------------------
 // 第五、七章：窗口最小尺寸、分隔线比例、吸附与网格几何（纯逻辑，供 PaneGrid / PaneDivider / 单测共用）
 // ---------------------------------------------------------------------------
@@ -76,12 +28,13 @@ internal fun normalizePaneRatio(ratio: Float): Float =
  */
 internal fun minPaneWidth(tab: WorkbenchTab): Float = when (tab) {
     WorkbenchTab.CHAT -> 360f
-    WorkbenchTab.BROWSER, WorkbenchTab.CODE, WorkbenchTab.DOCUMENTS, WorkbenchTab.OFFICE, WorkbenchTab.TERMINAL -> 320f
+    WorkbenchTab.BROWSER, WorkbenchTab.CODE, WorkbenchTab.DOCUMENTS, WorkbenchTab.OFFICE, WorkbenchTab.TERMINAL,
+    WorkbenchTab.SERIAL, WorkbenchTab.USB, WorkbenchTab.BLUETOOTH, WorkbenchTab.NETWORK -> 320f
 }
 
 internal fun minPaneHeight(tab: WorkbenchTab): Float = when (tab) {
     WorkbenchTab.CHAT -> 300f
-    WorkbenchTab.TERMINAL -> 220f
+    WorkbenchTab.TERMINAL, WorkbenchTab.SERIAL, WorkbenchTab.USB, WorkbenchTab.BLUETOOTH, WorkbenchTab.NETWORK -> 220f
     WorkbenchTab.BROWSER, WorkbenchTab.CODE, WorkbenchTab.DOCUMENTS, WorkbenchTab.OFFICE -> 260f
 }
 
@@ -134,7 +87,7 @@ internal fun splitLimits(usable: Float, leadingMin: Float, trailingMin: Float, p
 internal enum class PaneDividerAxis { VERTICAL, HORIZONTAL }
 
 /** 一个窗口在网格中的位置与尺寸（dp，相对工作台内容区左上角）。 */
-internal data class PaneBox(val left: Float, val top: Float, val width: Float, val height: Float) {
+data class PaneBox(val left: Float, val top: Float, val width: Float, val height: Float) {
     val right: Float get() = left + width
     val bottom: Float get() = top + height
 }
@@ -166,6 +119,7 @@ internal fun paneGridMinHeight(panes: List<WorkbenchTab>, stacked: Boolean): Flo
     val rowHeight: (List<WorkbenchTab>) -> Float = { row -> row.maxOfOrNull(::minPaneHeight) ?: 0f }
     return when {
         panes.size >= 4 -> rowHeight(listOf(panes[0], panes[1])) + rowHeight(listOf(panes[2], panes[3])) + PANE_GAP_DP
+        panes.size == 3 && stacked -> rowHeight(listOf(panes[0])) + rowHeight(listOf(panes[1], panes[2])) + PANE_GAP_DP
         panes.size == 3 -> rowHeight(listOf(panes[1])) + rowHeight(listOf(panes[2])) + PANE_GAP_DP
         panes.size == 2 && stacked -> rowHeight(listOf(panes[0])) + rowHeight(listOf(panes[1])) + PANE_GAP_DP
         else -> 0f
@@ -226,6 +180,27 @@ internal fun layoutPaneGrid(
             boxes[1] = PaneBox(left + gap, 0f, (safeWidth - left - gap).coerceAtLeast(0f), contentHeight)
             dividers += PaneDividerSpec(PaneDividerAxis.VERTICAL, left + gap / 2f, contentHeight / 2f)
             return PaneGridLayout(contentHeight, boxes, dividers, limits, fullH, left, limits.ratioAt(left), 0f, ratioV)
+        }
+
+        panes.size == 3 && stacked -> {
+            // 一主两辅的上下结构：index 0 占整行，splitLeft 表示左右分栏的一对在上方。
+            val pair = listOf(panes[1], panes[2])
+            val topTabs = if (splitLeft) pair else listOf(panes[0])
+            val bottomTabs = if (splitLeft) listOf(panes[0]) else pair
+            val vLimits = splitLimits(usableH, topTabs.maxOf(::minPaneHeight), bottomTabs.maxOf(::minPaneHeight), splitPriority(topTabs, bottomTabs))
+            val top = vLimits.clamp(usableH * ratioV)
+            val bottomY = top + gap
+            val bottomHeight = (contentHeight - bottomY).coerceAtLeast(0f)
+            val hLimits = splitLimits(usableW, minPaneWidth(panes[1]), minPaneWidth(panes[2]), splitPriority(listOf(panes[1]), listOf(panes[2])))
+            val left = hLimits.clamp(usableW * ratioH)
+            val pairY = if (splitLeft) 0f else bottomY
+            val pairHeight = if (splitLeft) top else bottomHeight
+            boxes[0] = PaneBox(0f, if (splitLeft) bottomY else 0f, safeWidth, if (splitLeft) bottomHeight else top)
+            boxes[1] = PaneBox(0f, pairY, left, pairHeight)
+            boxes[2] = PaneBox(left + gap, pairY, (safeWidth - left - gap).coerceAtLeast(0f), pairHeight)
+            dividers += PaneDividerSpec(PaneDividerAxis.VERTICAL, left + gap / 2f, pairY + pairHeight / 2f)
+            dividers += PaneDividerSpec(PaneDividerAxis.HORIZONTAL, left / 2f, top + gap / 2f)
+            return PaneGridLayout(contentHeight, boxes, dividers, hLimits, vLimits, left, hLimits.ratioAt(left), top, vLimits.ratioAt(top))
         }
 
         panes.size == 3 -> {

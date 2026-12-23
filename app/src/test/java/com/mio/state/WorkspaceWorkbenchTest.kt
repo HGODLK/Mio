@@ -118,7 +118,7 @@ class WorkspaceWorkbenchTest {
         assertEquals(PANE_RATIO_MIN, layout.rowRatio, 0f)
     }
 
-    @Test fun layoutAppliesToShellAndStaysSingleToolOnPhone() {
+    @Test fun layoutAppliesToShellAndPhoneKeepsAllWindows() {
         val memory = WorkspaceLayoutMemory(
             panes = listOf(WorkbenchTab.CHAT, WorkbenchTab.CODE, WorkbenchTab.TERMINAL),
             activeTab = WorkbenchTab.TERMINAL,
@@ -134,17 +134,16 @@ class WorkspaceWorkbenchTest {
         assertTrue(tablet.terminalOpen)
         assertEquals(0.6f, tablet.splitRatio, 0f)
         assertEquals(0.4f, tablet.rowRatio, 0f)
-        assertFalse(tablet.stacked)
+        assertTrue(tablet.stacked)
         assertTrue(tablet.settingsOpen)
 
-        // 手机模式只保留会话与当前工具窗，但仍保留该工作区的工具选择与比例。
+        // 窄屏只显示当前工具窗，其余窗口和停靠关系保留，变宽后可以还原。
         val phone = ShellUiState(layoutRatio = DeskRatio.PHONE, settingsOpen = true).applyWorkspaceLayout(memory)
-        assertEquals(listOf(WorkbenchTab.CHAT, WorkbenchTab.TERMINAL), phone.panes)
+        assertEquals(tablet.panes, phone.panes)
+        assertTrue(phone.toolVisible)
         assertEquals(WorkbenchTab.TERMINAL, phone.activeTab)
         assertTrue(phone.workbenchOpen)
         assertTrue(phone.terminalOpen)
-        assertFalse(phone.stacked)
-        assertFalse(phone.splitLeft)
         assertTrue(phone.settingsOpen)
 
         // 没有工具窗时手机只显示会话。
@@ -182,6 +181,38 @@ class WorkspaceWorkbenchTest {
         assertEquals(source.splitRatio, roundTrip.splitRatio, 0f)
         assertEquals(source.rowRatio, roundTrip.rowRatio, 0f)
         assertTrue(roundTrip.workbenchOpen)
+    }
+
+    @Test fun floatingLayoutRoundTripsAndDropsBrokenEntries() {
+        val store = FakeStore()
+        val workbench = controller(store)
+        val box = PaneBox(40f, 60f, 420f, 360f)
+        val saved = WorkspaceLayoutMemory(
+            panes = listOf(WorkbenchTab.CHAT, WorkbenchTab.CODE, WorkbenchTab.SERIAL),
+            floats = mapOf(WorkbenchTab.SERIAL to box, WorkbenchTab.USB to box),
+            order = listOf(WorkbenchTab.USB, WorkbenchTab.SERIAL),
+            minimized = setOf(WorkbenchTab.CODE, WorkbenchTab.CHAT),
+        )
+        workbench.rememberLayout("a", saved)
+        val layout = requireNotNull(controller(store).stateOf("a").layout)
+        assertEquals(mapOf(WorkbenchTab.SERIAL to box), layout.floats)
+        assertEquals(listOf(WorkbenchTab.SERIAL), layout.order)
+        assertEquals(setOf(WorkbenchTab.CODE), layout.minimized)
+    }
+
+    @Test fun staleLayoutIsSetAsideAndResetKeepsEditor() {
+        val workbench = controller(FakeStore())
+        workbench.rememberEditor("a", listOf("a.kt"), "a.kt")
+        workbench.rememberLayout("a", WorkspaceLayoutMemory(panes = listOf(WorkbenchTab.CHAT, WorkbenchTab.CODE)))
+        workbench.rememberLayout("a", WorkspaceLayoutMemory(epoch = 1))
+        workbench.rememberLayout("a", WorkspaceLayoutMemory(splitRatio = .6f, epoch = 1))
+        val state = workbench.stateOf("a")
+        assertEquals(.6f, state.layout!!.splitRatio, 0f)
+        assertEquals(listOf(WorkbenchTab.CHAT, WorkbenchTab.CODE), state.oldLayout!!.panes)
+        workbench.forgetLayout("a")
+        assertNull(workbench.stateOf("a").layout)
+        assertNull(workbench.stateOf("a").oldLayout)
+        assertEquals("a.kt", workbench.stateOf("a").editor.selectedPath)
     }
 
     @Test fun workbenchKeysStayInvisibleToPresentationAndAreCleanedOnRemoval() {

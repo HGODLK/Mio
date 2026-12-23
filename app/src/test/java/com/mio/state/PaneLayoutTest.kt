@@ -20,34 +20,6 @@ class PaneLayoutTest {
         assertTrue(WorkbenchTab.CHAT in collapsed.panes)
     }
 
-    @Test fun chatCannotCloseAndFourthToolReplacesAnExistingTool() {
-        var state = ShellUiState()
-        assertEquals(state, state.withPanes(emptyList()))
-        for (tool in listOf(WorkbenchTab.CODE,WorkbenchTab.OFFICE,WorkbenchTab.BROWSER,WorkbenchTab.TERMINAL)) {
-            state = state.openPane(tool)
-            assertTrue(state.panes.size <= 4)
-            assertEquals(state.panes.distinct(), state.panes)
-            assertTrue(WorkbenchTab.CHAT in state.panes)
-            assertTrue(tool in state.panes)
-        }
-        assertTrue(state.terminalOpen)
-        assertFalse(state.withPanes(state.panes - WorkbenchTab.TERMINAL).terminalOpen)
-        assertEquals(WorkbenchTab.CHAT, state.moveTo(WorkbenchTab.CHAT,3).panes.last())
-    }
-
-    @Test fun dropTargetsFollowDividersAndEdgeDocking() {
-        fun drop(count: Int,x: Float,y: Float) = paneDrop(count,x,y,.4f,.6f,false)
-        assertEquals(PaneDrop(0,true),drop(2,.8f,.1f))
-        assertEquals(PaneDrop(1,true),drop(2,.2f,.98f))
-        assertEquals(PaneDrop(2,splitLeft=true),drop(3,.2f,.9f))
-        assertEquals(listOf(0,1,2,3), listOf(.1f,.8f).flatMap { y -> listOf(.2f,.7f).map { x -> drop(4,x,y).index } })
-    }
-
-    @Test fun phoneKeepsOneToolAndChat() {
-        val state = ShellUiState(layoutRatio=DeskRatio.PHONE).openPane(WorkbenchTab.BROWSER).openPane(WorkbenchTab.CODE)
-        assertEquals(listOf(WorkbenchTab.CHAT,WorkbenchTab.CODE),state.panes)
-    }
-
     @Test fun messageImageSurvivesHostEchoAndReload() {
         val thread = ChatThread("draft-id","project","新对话")
         assertTrue(thread.isDraft)

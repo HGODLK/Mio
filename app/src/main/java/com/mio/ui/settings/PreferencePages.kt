@@ -80,7 +80,8 @@ internal fun PreferencePage(graph: AppGraph, page: SettingsSection, open: (Strin
         when (page) {
             SettingsSection.INTERACTION -> {
                 SettingsGroupTitle("启动", Modifier.searchTarget("startup"))
-                OptionGroup(Preference.RestoreChat, Preference.RestoreLayout)
+                OptionGroup(Preference.RestoreChat)
+                LayoutOptions(graph)
                 SettingsGroupTitle("通知", Modifier.searchTarget("notifications"))
                 OptionGroup(Preference.TaskAlerts, Preference.ApprovalAlerts)
                 val context = androidx.compose.ui.platform.LocalContext.current

@@ -2,6 +2,7 @@ package com.mio.data.browser
 
 import com.mio.AppGraph
 import com.mio.state.WorkbenchTab
+import com.mio.state.requestPane
 import com.mio.state.permission.PermissionCenter
 import com.mio.state.permission.PermissionKind
 import com.mio.state.permission.PermissionSubject
@@ -141,7 +142,10 @@ class BrowserRequests(
         if (pilot == null) {
             val gate = CompletableDeferred<Boolean>()
             decision = gate
-            graph.shell.selectTab(WorkbenchTab.BROWSER)
+            if (!graph.shell.requestPane(WorkbenchTab.BROWSER, expires - System.currentTimeMillis())) {
+                decision = null
+                error("工作台已打开 4 个窗口，用户没有选择打开浏览器，请勿重试")
+            }
             val title = graph.threads.thread(id)?.title.orEmpty()
             val tab = graph.browser.state.value.activeTabId
             val request = PermissionSubject(graph.threads.selectedProjectId.value, id, PermissionKind.BROWSER)

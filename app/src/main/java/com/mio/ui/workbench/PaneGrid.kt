@@ -2,20 +2,12 @@ package com.mio.ui.workbench
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationSpec
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.CropSquare
-import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -26,36 +18,33 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
-import androidx.compose.ui.input.pointer.PointerIcon
-import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.mio.AppGraph
+import com.mio.state.*
 import com.mio.core.model.DeskLayoutMode
 import com.mio.motion.deskSpring
 import com.mio.motion.deskTween
-import com.mio.state.collapseTargets
-import com.mio.state.PaneBox
-import com.mio.state.PaneDividerAxis
-import com.mio.state.PaneDrop
-import com.mio.state.WorkbenchTab
-import com.mio.state.layoutPaneGrid
-import com.mio.state.paneDrop
 import com.mio.ui.components.DeskGlassDefaults
 import com.mio.theme.DeskType
 import com.mio.theme.LocalDeskPalette
 import com.mio.ui.chat.ChatPane
-import com.mio.ui.components.DeskIconButton
 import com.mio.ui.components.deskPanel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.hypot
 
 /** 关闭窗口后残留的非交互旧画面：直接复用刚录下的图层，不重新组合页面原生组件。 */
@@ -71,29 +60,32 @@ private class PaneGhost(
 internal fun PaneGrid(graph: AppGraph, mode: DeskLayoutMode) {
     val state by graph.shell.state.collectAsState()
     Column(Modifier.fillMaxSize()) {
-        androidx.compose.animation.AnimatedVisibility(visible = state.chatCollapsed) {
-            androidx.compose.material3.TextButton(onClick = graph.shell::revealChat, modifier = Modifier.height(36.dp)) {
-                Text("返回会话", fontSize = DeskType.caption)
-            }
-        }
+        WindowShelf(graph, state)
         GridContent(graph, mode, state)
     }
 }
 
 @Composable
 private fun GridContent(graph: AppGraph, mode: DeskLayoutMode, state: com.mio.state.ShellUiState) {
-    val panes = if (state.chatCollapsed) state.panes - WorkbenchTab.CHAT else state.panes
+    // 全部已打开窗口都保留组合；最小化只是不放置，终端、网页和编辑器不会被重建。
+    val panes = state.panes
+    val docked = state.docked
     var closing by remember(panes) { mutableStateOf(emptySet<WorkbenchTab>()) }
     val palette = LocalDeskPalette.current
     val density = LocalDensity.current
-    var dragging by remember(panes) { mutableStateOf<WorkbenchTab?>(null) }
-    var drop by remember(panes) { mutableStateOf(PaneDrop(-1)) }
+    var dragging by remember { mutableStateOf<WorkbenchTab?>(null) }
+    var dragStart by remember { mutableStateOf(Offset.Zero) }
+    var pointer by remember { mutableStateOf(Offset.Zero) }
+    var drop by remember { mutableStateOf<PaneDrop?>(null) }
+    var resizing by remember { mutableStateOf<Pair<WorkbenchTab, PaneBox>?>(null) }
     var dividerDrag by remember(panes) { mutableStateOf<PaneDividerAxis?>(null) }
     var settling by remember { mutableStateOf(false) }
     var fastRelease by remember { mutableStateOf(false) }
-    val target = drop.index
-    val stacked = panes.size == 2 && state.stacked
-    var cursor by remember { mutableStateOf(Offset.Zero) }
+    val stacked = docked.size in 2..3 && state.stacked
+    val latest by rememberUpdatedState(state)
+    val scope = rememberCoroutineScope()
+    val hingePx = rememberHinge()
+    var root by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
     // 固定八个图层槽位（最多四窗 + 四个退出残影）：活跃窗口各占一个，退出时旧图层留给淡出残影，待动画结束再回收。
     val layer0 = rememberGraphicsLayer()
@@ -112,6 +104,7 @@ private fun GridContent(graph: AppGraph, mode: DeskLayoutMode, state: com.mio.st
     val ghostIds = remember { longArrayOf(0L) }
     val seenTabs = remember { mutableSetOf(WorkbenchTab.CHAT) }
     val lastBoxes = remember { mutableMapOf<WorkbenchTab, PaneBox>() }
+    val lastShown = remember { mutableSetOf<WorkbenchTab>() }
 
     // 槽位分配：已退出但尚未淡完的槽位先保留，避免新旧画面共用同一图层；必要时收回最旧的残影。
     val activeSet = panes.toSet()
@@ -137,7 +130,7 @@ private fun GridContent(graph: AppGraph, mode: DeskLayoutMode, state: com.mio.st
             val fresh = removed.mapNotNull { tab ->
                 val slot = previousSlots[tab] ?: return@mapNotNull null
                 if (slot in liveSlots || slot in ghostSlots) return@mapNotNull null
-                val box = lastBoxes[tab] ?: return@mapNotNull null
+                val box = lastBoxes[tab]?.takeIf { tab in lastShown } ?: return@mapNotNull null
                 ghostSlots.add(slot)
                 seenTabs.remove(tab)
                 PaneGhost(++ghostIds[0], tab, box, layers[slot], slot)
@@ -145,6 +138,10 @@ private fun GridContent(graph: AppGraph, mode: DeskLayoutMode, state: com.mio.st
             if (fresh.isNotEmpty()) ghosts = ghosts + fresh
         }
         previousSlots = slotByTab.toMap()
+    }
+    LaunchedEffect(state) {
+        lastShown.clear()
+        panes.filterTo(lastShown) { state.isShown(it) }
     }
 
     if (settling) {
@@ -159,7 +156,7 @@ private fun GridContent(graph: AppGraph, mode: DeskLayoutMode, state: com.mio.st
         val viewportHeight = maxHeight
         // 两窗/三窗/四窗的矩形、拖手位置、最小尺寸约束全部由纯逻辑计算，便于单测覆盖。
         val layout = layoutPaneGrid(
-            panes = panes,
+            panes = docked,
             stacked = stacked,
             splitLeft = state.splitLeft,
             splitRatio = state.splitRatio,
@@ -171,122 +168,151 @@ private fun GridContent(graph: AppGraph, mode: DeskLayoutMode, state: com.mio.st
         val h = layout.contentHeight.dp
         val safeW = w.value.coerceAtLeast(1f)
         val safeH = layout.contentHeight.coerceAtLeast(1f)
-        val widthPx = with(density) { w.toPx() }
-        val heightPx = with(density) { h.toPx() }
         val scroll = rememberScrollState()
         val maximized = state.maximizedPane?.takeIf { it in panes && panes.size > 1 }
         val maxActive = maximized != null
-        // 分隔线拖动与旋转适配期间直接跟手；松手按抬手速度选择弹簧刚度，其余用统一缓动。
-        val moveSpec: AnimationSpec<Dp> = when {
-            dividerDrag != null -> snap<Dp>()
-            settling -> deskSpring<Dp>(if (fastRelease) WorkbenchMotion.SETTLE_FAST_STIFFNESS else WorkbenchMotion.SETTLE_SLOW_STIFFNESS)
-            else -> deskTween(WorkbenchMotion.REFLOW_MILLIS)
+        // 松手按抬手速度选择弹簧刚度，其余用统一缓动；分隔线拖动时直接跟手。
+        val moveSpec: AnimationSpec<PaneBox> =
+            if (settling) deskSpring(if (fastRelease) WorkbenchMotion.SETTLE_FAST_STIFFNESS else WorkbenchMotion.SETTLE_SLOW_STIFFNESS)
+            else deskTween(WorkbenchMotion.REFLOW_MILLIS)
+        val hinge = hingePx?.let { px ->
+            val origin = root?.takeIf { it.isAttached }?.positionInWindow() ?: Offset.Zero
+            with(density) { PaneBox((px.left - origin.x).toDp().value, (px.top - origin.y).toDp().value, px.width.toDp().value, px.height.toDp().value) }
         }
-        val sizeSpec: AnimationSpec<Dp> = when {
-            dividerDrag != null -> snap<Dp>()
-            settling -> deskSpring<Dp>(if (fastRelease) WorkbenchMotion.SETTLE_FAST_STIFFNESS else WorkbenchMotion.SETTLE_SLOW_STIFFNESS)
-            else -> deskTween(WorkbenchMotion.REFLOW_MILLIS)
-        }
-        // 记录每个窗口最近的落位矩形，供退出残影与落位预览复用。
-        panes.forEachIndexed { index, tab ->
-            lastBoxes[tab] = layout.boxes.getOrElse(index) { PaneBox(0f, 0f, safeW, safeH) }
+        SideEffect { graph.shell.area = safeW to viewportHeight.value }
+        val scrollDp = with(density) { scroll.value.toDp().value }
+        fun boxOf(tab: WorkbenchTab): PaneBox = when {
+            tab == maximized -> PaneBox(0f, scrollDp, safeW, viewportHeight.value)
+            !state.isShown(tab) -> lastBoxes[tab] ?: PaneBox(0f, 0f, safeW, safeH)
+            // 浮窗按可视区定位，网格需要滚动时也不会跟着跑出屏幕。
+            tab in state.floats -> visibleFloat(tab, state.floats.getValue(tab), safeW, viewportHeight.value, hinge).let { it.copy(top = it.top + scrollDp) }
+            else -> layout.boxes.getOrElse(docked.indexOf(tab)) { PaneBox(0f, 0f, safeW, safeH) }
         }
         Box(Modifier.fillMaxSize().verticalScroll(scroll)) {
-            Box(Modifier.fillMaxWidth().height(h)) {
+            Box(Modifier.fillMaxWidth().height(h).onGloballyPositioned { root = it }) {
                 panes.forEachIndexed { index, tab ->
                     key(tab) {
-                        val box = layout.boxes.getOrElse(index) { PaneBox(0f, 0f, safeW, safeH) }
-                        val maximizedHere = maxActive && tab == maximized
-                        val targetBox = if (maximizedHere) PaneBox(0f, 0f, safeW, layout.contentHeight) else box
-                        val x by animateDpAsState(targetBox.left.dp, moveSpec, label = "窗口横移")
-                        val y by animateDpAsState(targetBox.top.dp, moveSpec, label = "窗口纵移")
-                        val width by animateDpAsState(targetBox.width.dp, sizeSpec, label = "窗口宽度")
-                        val height by animateDpAsState(targetBox.height.dp, sizeSpec, label = "窗口高度")
-                        val enter = remember(tab) { Animatable(if (seenTabs.add(tab)) 0f else 1f) }
-                        LaunchedEffect(tab) { if (enter.value < 1f) enter.animateTo(1f, deskTween(WorkbenchMotion.ENTER_MILLIS)) }
-                        val hiddenByMaximize by animateFloatAsState(
+                        val shown = state.isShown(tab)
+                        val maximizedHere = tab == maximized
+                        val floating = tab in state.floats
+                        val target = boxOf(tab)
+                        SideEffect { if (shown && !maximizedHere) lastBoxes[tab] = target }
+                        // 位置与尺寸合成一个动画值，只在布局阶段读取，不逐帧重组窗口内容。
+                        val rect = remember { Animatable(target, PaneBoxConverter) }
+                        LaunchedEffect(target, dividerDrag != null) {
+                            if (dividerDrag != null) rect.snapTo(target)
+                            else if (rect.value != target) rect.animateTo(target, moveSpec)
+                        }
+                        val visible = remember { Animatable(if (seenTabs.add(tab)) 0f else 1f) }
+                        LaunchedEffect(shown) {
+                            visible.animateTo(if (shown) 1f else 0f, deskTween(if (shown) WorkbenchMotion.ENTER_MILLIS else WorkbenchMotion.EXIT_MILLIS))
+                        }
+                        val placed by remember { derivedStateOf { visible.value > .01f } }
+                        val dimmed by animateFloatAsState(
                             targetValue = if (maxActive && !maximizedHere) 0f else if (tab in closing) .55f else 1f,
                             animationSpec = deskTween(200),
                             label = "非最大化窗口淡出",
                         )
                         val moving = dragging == tab
+                        val lift = animateFloatAsState(if (moving) 1f else 0f, deskTween(140), label = "拖动抬起")
                         val slot = slotByTab[tab] ?: index.coerceIn(0, 7)
                         val layer = layers[slot]
-                        val drag = if (panes.size == 1 || maxActive) Modifier else Modifier.pointerHoverIcon(PointerIcon.Hand).pointerInput(panes, state.stacked, state.splitLeft, layout.left, layout.top) {
-                            var tracker: VelocityTracker? = null
-                            detectDragGestures(
-                                onDragStart = { start ->
-                                    cursor = Offset(x.toPx() + start.x, y.toPx() + start.y)
-                                    dragging = tab
-                                    drop = PaneDrop(index, stacked, state.splitLeft)
-                                    tracker = VelocityTracker()
-                                },
-                                onDragCancel = { dragging = null; drop = PaneDrop(-1); tracker = null },
-                                onDragEnd = {
-                                    val velocity = tracker?.calculateVelocity()
-                                    val speed = if (velocity != null) hypot(velocity.x, velocity.y) / density.density else 0f
-                                    fastRelease = speed >= WorkbenchMotion.FAST_RELEASE_DP_PER_SECOND
-                                    settling = true
-                                    graph.shell.movePane(tab, drop)
-                                    dragging = null
-                                    drop = PaneDrop(-1)
-                                    tracker = null
+                        val tracker = remember { VelocityTracker() }
+                        fun release(commit: Boolean) {
+                            val moved = with(density) { (pointer - dragStart).let { Offset(it.x.toDp().value, it.y.toDp().value) } }
+                            val result = drop
+                            val speed = tracker.calculateVelocity().let { hypot(it.x, it.y) } / density.density
+                            scope.launch {
+                                // 先把图层位移并入真实位置再提交，松手瞬间没有跳动。
+                                val from = rect.value.copy(left = rect.value.left + moved.x, top = rect.value.top + moved.y)
+                                rect.snapTo(from)
+                                dragging = null
+                                drop = null
+                                fastRelease = speed >= WorkbenchMotion.FAST_RELEASE_DP_PER_SECOND
+                                settling = true
+                                val far = hypot(moved.x, moved.y) >= 24f
+                                when {
+                                    commit && result is PaneDrop.Dock -> graph.shell.dockPane(tab, result.plan)
+                                    commit && result is PaneDrop.Swap -> graph.shell.swapPane(tab, result.other)
+                                    commit && (far || floating) -> graph.shell.floatPane(tab, if (floating) from.copy(top = from.top - scrollDp)
+                                        else undocked(tab, from.copy(top = from.top - scrollDp), with(density) { pointer.x.toDp().value }, safeW, viewportHeight.value))
                                 }
-                            ) { change, _ ->
-                                change.consume()
-                                tracker?.addPosition(change.uptimeMillis, change.position)
-                                val px = x.toPx() + change.position.x
-                                val py = y.toPx() + change.position.y
-                                cursor = Offset(px, py)
-                                drop = paneDrop(panes.size, px / widthPx, py / heightPx, layout.left / safeW, layout.top / safeH, state.splitLeft)
+                                // 停靠结果与原位置相同时目标不变，需要主动归位。
+                                delay(40)
+                                if (dragging == null && rect.targetValue == from) rect.animateTo(boxOf(tab), moveSpec)
                             }
                         }
-                        Column(Modifier.offset { IntOffset(x.roundToPx(), y.roundToPx()) }.layout { measurable, _ ->
+                        val title = if (panes.size == 1 || maxActive) {
+                            if (panes.size == 1) Modifier else Modifier.pointerInput(tab) { detectTapGestures(onDoubleTap = { graph.shell.toggleMaximized(tab) }) }
+                        } else Modifier.windowTitle({ root },
+                            onStart = { point ->
+                                dragStart = point; pointer = point; drop = null; dragging = tab
+                                tracker.resetTracking()
+                            },
+                            onMove = { point ->
+                                pointer = point
+                                tracker.addPosition(android.os.SystemClock.uptimeMillis(), point)
+                                val px = with(density) { point.x.toDp().value }
+                                val py = with(density) { point.y.toDp().value }
+                                drop = latest.dropAt(tab, layout, px, if (layout.contentHeight > viewportHeight.value) py - scrollDp else py, safeW, viewportHeight.value, drop)
+                            },
+                            onEnd = { release(true) },
+                            onCancel = { release(false) },
+                            onDoubleTap = { graph.shell.toggleMaximized(tab) },
+                        )
+                        Column(Modifier.layout { measurable, _ ->
                             // 在测量阶段读取尺寸，避免每帧重组整棵工作台。
-                            val child = measurable.measure(Constraints.fixed(width.roundToPx().coerceAtLeast(0), height.roundToPx().coerceAtLeast(0)))
-                            layout(child.width, child.height) { child.place(0, 0) }
-                        }.zIndex(if (moving) 5f else if (maximizedHere) 4f else 0f).graphicsLayer {
-                            val e = enter.value.coerceIn(0f, 1f)
+                            val now = rect.value
+                            val child = measurable.measure(Constraints.fixed(now.width.dp.roundToPx().coerceAtLeast(0), now.height.dp.roundToPx().coerceAtLeast(0)))
+                            layout(child.width, child.height) { if (shown || placed) child.place(now.left.dp.roundToPx(), now.top.dp.roundToPx()) }
+                        }.zIndex(when {
+                            moving -> 5f
+                            maximizedHere -> 4f
+                            floating -> 2f + state.order.indexOf(tab) * .1f
+                            else -> 0f
+                        }).graphicsLayer {
+                            val e = visible.value.coerceIn(0f, 1f)
                             val direction = toolEnterDirection(tab)
-                            alpha = e * hiddenByMaximize * if (moving) .9f else 1f
-                            val scale = when {
-                                moving -> .96f
-                                maximizedHere -> 1f
-                                else -> .98f + .02f * e
-                            }
+                            alpha = e * dimmed * (1f - .1f * lift.value)
+                            val scale = (.98f + .02f * e) * (1f - .02f * lift.value)
                             scaleX = scale
                             scaleY = scale
-                            if (direction == 2) translationY = (1f - e) * WorkbenchMotion.ENTER_OFFSET_DP.dp.toPx()
-                            else translationX = (1f - e) * direction * WorkbenchMotion.ENTER_OFFSET_DP.dp.toPx()
-                            // 拖动抬起时加投影，落位后阴影归零；只在图形层读帧，不触发布局。
+                            val slide = (1f - e) * WorkbenchMotion.ENTER_OFFSET_DP.dp.toPx()
+                            val drag = if (dragging == tab) pointer - dragStart else Offset.Zero
+                            translationX = drag.x + if (direction == 2 || !shown) 0f else slide * direction
+                            // 最小化时朝上方的窗口列表收起。
+                            translationY = drag.y + if (!shown) -slide else if (direction == 2) slide else 0f
+                            // 投影只在图形层变化，不触发布局。
                             shape = RoundedCornerShape(DeskGlassDefaults.WindowCornerRadius)
-                            shadowElevation = if (moving) WorkbenchMotion.LIFT_SHADOW_DP.dp.toPx() else 0f
+                            shadowElevation = (if (floating) 10.dp.toPx() else 0f) * e + WorkbenchMotion.LIFT_SHADOW_DP.dp.toPx() * lift.value
                         }.drawWithContent {
                             // 每帧把窗口当前画面记到固定图层，关闭时直接用最后一帧做非交互退出残影。
                             layer.record { this@drawWithContent.drawContent() }
                             drawLayer(layer)
-                        }.deskPanel().then(if (target == index && !moving) Modifier.border(2.dp, palette.accent, RoundedCornerShape(DeskGlassDefaults.WindowCornerRadius)) else Modifier)) {
-                            if (tab == WorkbenchTab.CHAT) {
-                                ChatPane(graph, mode, Modifier.fillMaxSize(), drag, showMaximize = panes.size > 1)
-                            } else if (tab == WorkbenchTab.TERMINAL) {
-                                // 终端卡片自带一行标题（⠿ 终端 · Bash · 工作区 ＋ ⋯ ×），PaneGrid 不再叠默认标题行；
-                                // 拖拽仍走整窗 drag，由终端把 dragHandle 贴到它自己的标题区。
-                                ToolPane(graph, tab, drag = drag, onClose = { graph.shell.closePane(tab) })
-                            } else {
-                                Row(Modifier.fillMaxWidth().height(32.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text("⠿  " + tab.label, Modifier.weight(1f).then(drag).padding(5.dp), fontSize = DeskType.detail, color = palette.textSecondary)
-                                    if (panes.size > 1) {
-                                        DeskIconButton(
-                                            icon = if (maximizedHere) Icons.Rounded.FullscreenExit else Icons.Rounded.CropSquare,
-                                            contentDescription = if (maximizedHere) "还原窗口" else "窗口全屏",
-                                            onClick = { graph.shell.toggleMaximized(tab) },
-                                            size = 26.dp,
-                                        )
-                                    }
-                                    DeskIconButton(Icons.Rounded.Close, "关闭" + tab.label, { graph.shell.closePane(tab) }, size = 26.dp)
-                                }
-                                ToolPane(graph, tab)
+                        }.pointerInput(tab) {
+                            // 按下即置前，不消费事件，窗口内容照常响应。
+                            awaitPointerEventScope {
+                                while (true) if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) graph.shell.focusPane(tab)
                             }
+                        }.deskPanel()) {
+                            when (tab) {
+                                WorkbenchTab.CHAT -> ChatPane(graph, mode, Modifier.fillMaxSize(), title, showMaximize = panes.size > 1)
+                                WorkbenchTab.TERMINAL -> ToolPane(graph, tab, title)
+                                else -> {
+                                    WindowHeader(graph, tab, title)
+                                    ToolPane(graph, tab)
+                                }
+                            }
+                        }
+                        if (floating && shown && !maxActive && !moving) Box(Modifier.zIndex(2.05f + state.order.indexOf(tab) * .1f)) {
+                            ResizeHandles(target,
+                                onStart = { graph.shell.focusPane(tab); resizing = tab to target },
+                                onMove = { dx, dy, by -> resizing = tab to resizeFloat(tab, target.copy(top = target.top - scrollDp), dx, dy, by.x, by.y, safeW, viewportHeight.value).let { it.copy(top = it.top + scrollDp) } },
+                                onEnd = {
+                                    resizing?.let { (_, box) -> graph.shell.floatPane(tab, box.copy(top = box.top - scrollDp)) }
+                                    resizing = null
+                                },
+                                onCancel = { resizing = null })
                         }
                     }
                 }
@@ -301,28 +327,8 @@ private fun GridContent(graph: AppGraph, mode: DeskLayoutMode, state: com.mio.st
                         }
                     })
                 }
-                // 落位区域预览：跟手显示目标格子的高亮轮廓，抬手后随窗口一起归位。
-                val dropPreviewAlpha by animateFloatAsState(
-                    targetValue = if (dragging != null && drop.index in panes.indices) 1f else 0f,
-                    animationSpec = deskTween(WorkbenchMotion.DROP_PREVIEW_MILLIS),
-                    label = "落位预览",
-                )
-                if (dropPreviewAlpha > 0.01f && drop.index in layout.boxes.indices) {
-                    val preview = layout.boxes[drop.index]
-                    Box(
-                        Modifier
-                            .offset { IntOffset(preview.left.dp.roundToPx(), preview.top.dp.roundToPx()) }
-                            .layout { measurable, _ ->
-                                val child = measurable.measure(Constraints.fixed(preview.width.dp.roundToPx().coerceAtLeast(0), preview.height.dp.roundToPx().coerceAtLeast(0)))
-                                layout(child.width, child.height) { child.place(0, 0) }
-                            }
-                            .zIndex(2f)
-                            .graphicsLayer { alpha = dropPreviewAlpha }
-                            .background(palette.accent.copy(alpha = 0.10f), RoundedCornerShape(DeskGlassDefaults.WindowCornerRadius))
-                            .border(1.5.dp, palette.accent.copy(alpha = 0.72f), RoundedCornerShape(DeskGlassDefaults.WindowCornerRadius))
-                            .clearAndSetSemantics { },
-                    ) {}
-                }
+                // 落位预览与缩放轮廓共用一层，松手后随窗口一起归位。
+                PanePreview { resizing?.second ?: drop?.box?.let { it.copy(top = it.top + scrollDp) } }
                 // 拖手覆盖在窗口间隙上：三窗水平拖手只在分栏侧，四窗拖手避开交叉点（见 layoutPaneGrid）。
                 if (!maxActive) layout.dividers.forEach { divider ->
                     val horizontalSplit = divider.axis == PaneDividerAxis.VERTICAL
@@ -336,7 +342,7 @@ private fun GridContent(graph: AppGraph, mode: DeskLayoutMode, state: com.mio.st
                             ratio = if (horizontalSplit) layout.horizontalRatio else layout.verticalRatio,
                             onDragStart = { dividerDrag = divider.axis },
                             onDrag = { ratio, raw ->
-                                closing = layout.collapseTargets(panes, divider.axis, raw)
+                                closing = layout.collapseTargets(docked, divider.axis, raw)
                                 if (horizontalSplit) graph.shell.previewSplitRatio(ratio) else graph.shell.previewRowRatio(ratio)
                             },
                             onDragEnd = { ratio ->
@@ -352,13 +358,13 @@ private fun GridContent(graph: AppGraph, mode: DeskLayoutMode, state: com.mio.st
                         )
                     }
                 }
-                if (dragging != null) Text(dragging!!.label + when {
-                    drop.stacked -> if (target == 0) " · 停靠上方" else " · 停靠下方"
-                    panes.size == 3 -> if (drop.splitLeft) " · 左侧分栏" else " · 右侧分栏"
-                    else -> " · 拖放换位"
+                if (dragging != null) Text(dragging!!.label + when (val now = drop) {
+                    is PaneDrop.Swap -> " · 与${now.other.label}换位"
+                    is PaneDrop.Dock -> " · 停靠"
+                    null -> " · 浮动"
                 }, color = palette.textPrimary, modifier = Modifier.align(Alignment.TopStart)
-                    .offset { IntOffset(cursor.x.toInt() - 42.dp.roundToPx(), cursor.y.toInt() - 18.dp.roundToPx()) }.zIndex(6f)
-                    .background(palette.high, RoundedCornerShape(DeskGlassDefaults.ThreadSelectedCornerRadius)).padding(12.dp))
+                    .offset { IntOffset(pointer.x.toInt() + 14.dp.roundToPx(), pointer.y.toInt() + 14.dp.roundToPx()) }.zIndex(6f)
+                    .background(palette.high, RoundedCornerShape(DeskGlassDefaults.ThreadSelectedCornerRadius)).padding(horizontal = 12.dp, vertical = 8.dp))
             }
         }
         // 退出残影：只绘制关闭前录下的图层并淡出，不组合任何原生页面，也不接收输入与无障碍焦点。

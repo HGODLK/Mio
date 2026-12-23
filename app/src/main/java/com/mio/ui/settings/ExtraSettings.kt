@@ -1,5 +1,7 @@
 package com.mio.ui.settings
 
+import com.mio.state.openDevices
+
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Text
@@ -48,9 +50,9 @@ internal fun DevicePreferences(graph: AppGraph) {
         SettingsCardDivider()
         var baud by remember { mutableIntStateOf(options.baud) }
         var choosing by remember { mutableStateOf(false) }
-        SettingsRow("USB 设备", "查看设备与串口连接", {
+        SettingsRow("打开终端与设备", "终端、串口、USB、蓝牙与局域网", {
             graph.shell.closeSettings()
-            graph.agent.usb.visible.value = true
+            graph.shell.openDevices(com.mio.state.WorkbenchTab.USB)
         })
         SettingsCardDivider()
         SettingsRow("默认波特率", onClick = { choosing = !choosing }) { Text("$baud ›", color = palette.accent) }

@@ -62,6 +62,7 @@ import com.mio.ui.settings.SettingsDialog
 import com.mio.ui.sidebar.SidebarOverlay
 import com.mio.ui.workbench.WorkbenchPane
 import com.mio.theme.DeskType
+import com.mio.state.toolVisible
 
 /**
  * 当前整体界面缩放档位（80..130，默认 100）。
@@ -235,7 +236,7 @@ private fun DeskOneReady(graph: AppGraph, lightTheme: Boolean, mode: DeskLayoutM
         LaunchedEffect(mode.ratio) { graph.shell.onLayoutMode(mode) }
 
         val overlayOpen = shell.sidebarOpen
-        val phoneWorkbench = !mode.workbenchDocked && shell.workbenchOpen
+        val phoneWorkbench = !mode.workbenchDocked && shell.toolVisible
         BackHandler(enabled = shell.settingsOpen || overlayOpen || phoneWorkbench) {
             when {
                 shell.settingsOpen -> graph.shell.closeSettings()
@@ -246,11 +247,12 @@ private fun DeskOneReady(graph: AppGraph, lightTheme: Boolean, mode: DeskLayoutM
 
         com.mio.ui.components.WindowScene(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), body = {
             if (mode.workbenchDocked) com.mio.ui.workbench.PaneGrid(graph, mode)
-            else PhoneContent(graph, mode, workbenchOpen = shell.workbenchOpen)
+            else PhoneContent(graph, mode, workbenchOpen = shell.toolVisible)
         }) {
             SidebarOverlay(graph, progress = drawer, onDismiss = { graph.shell.setSidebar(false) })
             DeskToast(shell.toast)
             com.mio.tools.ToolApproval(graph)
+            com.mio.ui.workbench.WindowOverflow(graph)
             if (shell.reviewOpen) com.mio.ui.git.ChangeReviewDialog(graph)
             if (shell.filesOpen) FileChooser(graph, { graph.shell.setFiles(false) })
             if (shell.commandsOpen) CommandPalette(graph)

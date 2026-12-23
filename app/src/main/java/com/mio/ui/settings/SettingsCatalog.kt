@@ -70,6 +70,7 @@ internal const val SubagentDetail = "subagents"
 
 internal object SettingsCatalog {
     val entries: List<SettingsSearchEntry> = listOf(
+        SettingsSearchEntry("layout-memory", SettingsSection.INTERACTION, "窗口布局", "按项目记住、恢复与重置", keywords = listOf("布局", "分屏", "浮窗", "重置")),
         SettingsSearchEntry("permissions", SettingsSection.PERMISSIONS, "默认策略", "每次询问或从不询问",
             keywords = listOf("权限", "授权", "审批", "自动允许", "permission", "浏览器", "MCP")),
         SettingsSearchEntry("permission-grants", SettingsSection.PERMISSIONS, "当前会话授权", "查看与撤销", keywords = listOf("权限", "授权")),

@@ -27,12 +27,12 @@ internal fun PaneGridLayout.collapseTargets(
 }
 
 internal fun ShellUiState.collapseSide(targets: Set<WorkbenchTab>, axis: PaneDividerAxis): ShellUiState {
-    val visible = if (chatCollapsed) panes - WorkbenchTab.CHAT else panes
+    val visible = docked
     val rest = visible - targets
     if (rest.isEmpty() || rest == visible) return this
-    val hideChat = WorkbenchTab.CHAT !in rest
+    val hideChat = chatCollapsed || WorkbenchTab.CHAT in targets
     val vertical = axis == PaneDividerAxis.VERTICAL
-    return withPanes(if (hideChat) rest + WorkbenchTab.CHAT else rest).copy(
+    return withPanes(panes - (targets - WorkbenchTab.CHAT)).copy(
         chatCollapsed = hideChat, maximizedPane = null,
         stacked = vertical && rest.size == 2,
         splitRatio = if (vertical) .5f else splitRatio,

@@ -1,6 +1,5 @@
 package com.mio.state
 
-import com.mio.core.model.DeskRatio
 import com.mio.core.storage.AppPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -24,20 +23,36 @@ data class WorkspaceLayoutMemory(
     val rowRatio: Float = 0.5f,
     val workbenchOpen: Boolean = false,
     val terminalOpen: Boolean = false,
+    /** 浮窗位置与尺寸（dp）；显示时再收进当前屏幕。 */
+    val floats: Map<WorkbenchTab, PaneBox> = emptyMap(),
+    val order: List<WorkbenchTab> = emptyList(),
+    val minimized: Set<WorkbenchTab> = emptySet(),
+    val chatCollapsed: Boolean = false,
+    /** 写入时布局记忆的开启代次。 */
+    val epoch: Int = 0,
 ) {
     /** 收敛到可安全恢复的范围：去重、保留会话窗、最多四窗，比例与派生字段保持一致。 */
     internal fun normalized(): WorkspaceLayoutMemory {
         val cleanPanes = sanitizeWorkspacePanes(panes)
         val tools = cleanPanes - WorkbenchTab.CHAT
         val active = activeTab.takeIf { it in tools } ?: tools.lastOrNull() ?: WorkbenchTab.CODE
+        val cleanFloats = floats.filter { (tab, box) -> tab in cleanPanes &&
+            listOf(box.left, box.top, box.width, box.height).all { it.isFinite() } && box.width > 0f && box.height > 0f }
+        val hidden = minimized.filterTo(mutableSetOf()) { it in tools }
+        val collapsed = chatCollapsed && tools.any { it !in hidden }
+        val grid = cleanPanes.count { it !in cleanFloats && it !in hidden && !(collapsed && it == WorkbenchTab.CHAT) }
         return copy(
             panes = cleanPanes,
             activeTab = active,
-            stacked = stacked && cleanPanes.size == 2,
+            stacked = stacked && grid in 2..3,
             splitRatio = normalizePaneRatio(splitRatio),
             rowRatio = normalizePaneRatio(rowRatio),
             workbenchOpen = tools.isNotEmpty(),
             terminalOpen = WorkbenchTab.TERMINAL in cleanPanes,
+            floats = cleanFloats,
+            order = order.filter { it in cleanFloats }.distinct() + cleanFloats.keys.filter { it !in order },
+            minimized = hidden,
+            chatCollapsed = collapsed,
         )
     }
 }
@@ -48,6 +63,8 @@ data class WorkspaceWorkbenchState(
     val officePath: String? = null,
     /** null 表示尚未记录过布局；首次进入该工作区时沿用当前布局，不覆盖已有分屏。 */
     val layout: WorkspaceLayoutMemory? = null,
+    /** 布局记忆关闭前留下的旧布局，仅在用户主动恢复时使用。 */
+    val oldLayout: WorkspaceLayoutMemory? = null,
 )
 
 /** 窗口页签列表去重并保证会话窗存在且不超过四窗；顺序尽量保持用户拖放后的排列。 */
@@ -74,12 +91,16 @@ internal fun ShellUiState.toWorkspaceLayoutMemory(): WorkspaceLayoutMemory = Wor
     rowRatio = rowRatio,
     workbenchOpen = workbenchOpen,
     terminalOpen = terminalOpen,
+    floats = floats,
+    order = order,
+    minimized = minimized,
+    chatCollapsed = chatCollapsed,
 )
 
-/** 把工作区布局套回外壳状态，保留当前设备比例模式与弹窗等非布局字段；手机模式只展示单个工具窗。 */
+/** 把工作区布局套回外壳状态，保留设备比例与弹窗等非布局字段。窄屏只显示当前工具窗，其余窗口仍保留。 */
 internal fun ShellUiState.applyWorkspaceLayout(memory: WorkspaceLayoutMemory): ShellUiState {
     val layout = memory.normalized()
-    val next = copy(
+    return copy(
         panes = layout.panes,
         activeTab = layout.activeTab,
         stacked = layout.stacked,
@@ -88,28 +109,13 @@ internal fun ShellUiState.applyWorkspaceLayout(memory: WorkspaceLayoutMemory): S
         rowRatio = layout.rowRatio,
         workbenchOpen = layout.workbenchOpen,
         terminalOpen = layout.terminalOpen,
-    )
-    if (layoutRatio != DeskRatio.PHONE) return next
-    val tool = layout.activeTab.takeIf { it != WorkbenchTab.CHAT } ?: return next.copy(
-        panes = listOf(WorkbenchTab.CHAT),
-        workbenchOpen = false,
-        terminalOpen = false,
-        stacked = false,
-        splitLeft = false,
-    )
-    return if (layout.workbenchOpen) next.copy(
-        panes = listOf(WorkbenchTab.CHAT, tool),
-        activeTab = tool,
-        stacked = false,
-        splitLeft = false,
-        terminalOpen = tool == WorkbenchTab.TERMINAL,
-    ) else next.copy(
-        panes = listOf(WorkbenchTab.CHAT),
-        activeTab = tool,
-        workbenchOpen = false,
-        terminalOpen = false,
-        stacked = false,
-        splitLeft = false,
+        floats = layout.floats,
+        order = layout.order,
+        minimized = layout.minimized,
+        chatCollapsed = layout.chatCollapsed,
+        maximizedPane = null,
+        toolHidden = false,
+        overflow = null,
     )
 }
 
@@ -124,19 +130,29 @@ private object WorkspaceWorkbenchCodec {
             .put("version", 1)
             .put("editor", editor)
             .put("officePath", state.officePath ?: JSONObject.NULL)
-        state.layout?.let { layout ->
-            root.put("layout", JSONObject().apply {
-                put("panes", JSONArray().apply { layout.panes.forEach { put(it.name) } })
-                put("activeTab", layout.activeTab.name)
-                put("stacked", layout.stacked)
-                put("splitLeft", layout.splitLeft)
-                put("splitRatio", layout.splitRatio.toDouble())
-                put("rowRatio", layout.rowRatio.toDouble())
-                put("workbenchOpen", layout.workbenchOpen)
-                put("terminalOpen", layout.terminalOpen)
-            })
-        }
+        state.layout?.let { root.put("layout", encodeLayout(it)) }
+        state.oldLayout?.let { root.put("oldLayout", encodeLayout(it)) }
         return root.toString()
+    }
+
+    private fun encodeLayout(layout: WorkspaceLayoutMemory) = JSONObject().apply {
+        put("panes", JSONArray(layout.panes.map { it.name }))
+        put("activeTab", layout.activeTab.name)
+        put("stacked", layout.stacked)
+        put("splitLeft", layout.splitLeft)
+        put("splitRatio", layout.splitRatio.toDouble())
+        put("rowRatio", layout.rowRatio.toDouble())
+        put("workbenchOpen", layout.workbenchOpen)
+        put("terminalOpen", layout.terminalOpen)
+        if (layout.floats.isNotEmpty()) put("floats", JSONObject().apply {
+            layout.floats.forEach { (tab, box) ->
+                put(tab.name, JSONArray(listOf(box.left, box.top, box.width, box.height).map { it.toDouble() }))
+            }
+        })
+        if (layout.order.isNotEmpty()) put("order", JSONArray(layout.order.map { it.name }))
+        if (layout.minimized.isNotEmpty()) put("minimized", JSONArray(layout.minimized.map { it.name }))
+        put("chatCollapsed", layout.chatCollapsed)
+        put("epoch", layout.epoch)
     }
 
     fun decode(raw: String?): WorkspaceWorkbenchState? {
@@ -157,19 +173,13 @@ private object WorkspaceWorkbenchCodec {
                 editor = WorkspaceEditorMemory(openPaths, selected),
                 officePath = root.stringOrNull("officePath"),
                 layout = root.optJSONObject("layout")?.let(::decodeLayout),
+                oldLayout = root.optJSONObject("oldLayout")?.let(::decodeLayout),
             )
         }.getOrNull()
     }
 
     private fun decodeLayout(obj: JSONObject): WorkspaceLayoutMemory {
-        val panes = obj.optJSONArray("panes")?.let { array ->
-            buildList {
-                for (index in 0 until array.length()) {
-                    val name = array.opt(index) as? String ?: continue
-                    WorkbenchTab.entries.firstOrNull { it.name == name }?.let { add(it) }
-                }
-            }
-        }.orEmpty()
+        val panes = obj.tabs("panes")
         val activeName = obj.opt("activeTab") as? String
         val active = WorkbenchTab.entries.firstOrNull { it.name == activeName } ?: WorkbenchTab.CODE
         return WorkspaceLayoutMemory(
@@ -181,7 +191,23 @@ private object WorkspaceWorkbenchCodec {
             rowRatio = obj.optDouble("rowRatio", 0.5).finiteFloat(0.5f),
             workbenchOpen = obj.optBoolean("workbenchOpen", false),
             terminalOpen = obj.optBoolean("terminalOpen", false),
+            floats = obj.optJSONObject("floats")?.let { floats ->
+                WorkbenchTab.entries.mapNotNull { tab ->
+                    val box = floats.optJSONArray(tab.name)?.takeIf { it.length() == 4 } ?: return@mapNotNull null
+                    val part = List(4) { box.optDouble(it).toFloat() }
+                    tab to PaneBox(part[0], part[1], part[2], part[3])
+                }.toMap()
+            }.orEmpty(),
+            order = obj.tabs("order"),
+            minimized = obj.tabs("minimized").toSet(),
+            chatCollapsed = obj.optBoolean("chatCollapsed", false),
+            epoch = obj.optInt("epoch", 0),
         ).normalized()
+    }
+
+    private fun JSONObject.tabs(key: String): List<WorkbenchTab> {
+        val array = optJSONArray(key) ?: return emptyList()
+        return (0 until array.length()).mapNotNull { index -> WorkbenchTab.entries.firstOrNull { it.name == array.opt(index) as? String } }
     }
 
     private fun JSONObject.stringOrNull(key: String): String? =
@@ -242,8 +268,15 @@ class WorkspaceWorkbenchController internal constructor(
     /** 记录当前工作区的分屏布局；写入前统一收敛非法页签与比例。 */
     fun rememberLayout(workspaceId: String, layout: WorkspaceLayoutMemory) {
         val clean = layout.normalized()
-        update(workspaceId) { it.copy(layout = clean) }
+        update(workspaceId) {
+            // 首次写入新一代布局时把旧布局挪到一边，不直接覆盖。
+            val old = it.layout?.takeIf { saved -> saved.epoch != clean.epoch } ?: it.oldLayout
+            it.copy(layout = clean, oldLayout = old)
+        }
     }
+
+    /** 只清布局，编辑页签与选中文档保留。 */
+    fun forgetLayout(workspaceId: String) = update(workspaceId) { it.copy(layout = null, oldLayout = null) }
 
     private fun update(workspaceId: String, transform: (WorkspaceWorkbenchState) -> WorkspaceWorkbenchState) {
         if (workspaceId.isBlank()) return

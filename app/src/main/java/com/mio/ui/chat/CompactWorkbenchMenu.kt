@@ -20,7 +20,7 @@ import com.mio.ui.components.WindowGlass
 
 /** 窄窗给主标题和子代理切换留出可点击的宽度。 */
 @Composable
-internal fun CompactWorkbenchMenu(graph: AppGraph, panes: List<WorkbenchTab>, terminalOpen: Boolean) {
+internal fun CompactWorkbenchMenu(graph: AppGraph, panes: List<WorkbenchTab>) {
     var expanded by remember { mutableStateOf(false) }
     var anchor by remember { mutableStateOf(Rect.Zero) }
     DeskIconButton(Icons.Rounded.MoreHoriz, "工作台工具", { expanded = true },
@@ -33,14 +33,6 @@ internal fun CompactWorkbenchMenu(graph: AppGraph, panes: List<WorkbenchTab>, te
                         expanded = false
                         graph.shell.togglePanel(tab)
                     }
-                }
-                PopupOption("设备", null, false) {
-                    expanded = false
-                    graph.agent.usb.visible.value = true
-                }
-                PopupOption("终端", null, terminalOpen) {
-                    expanded = false
-                    graph.shell.toggleTerminalPanel()
                 }
             }
         }

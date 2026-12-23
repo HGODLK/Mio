@@ -5,6 +5,7 @@ import com.mio.AppGraph
 import com.mio.core.model.ChatThread
 import com.mio.ui.chat.ChatDraftMemory
 import com.mio.state.WorkbenchTab
+import com.mio.ui.workbench.toggleDevices
 
 internal enum class DesktopCommand(val title: String, val key: Int, val shortcut: String) {
     PALETTE("命令与会话", KeyEvent.KEYCODE_K, "Ctrl K"),
@@ -18,7 +19,7 @@ internal enum class DesktopCommand(val title: String, val key: Int, val shortcut
     FILES("文件", KeyEvent.KEYCODE_1, "Ctrl 1"),
     WEB("浏览器", KeyEvent.KEYCODE_2, "Ctrl 2"),
     DOCS("文档", KeyEvent.KEYCODE_3, "Ctrl 3"),
-    TERMINAL("切换终端", KeyEvent.KEYCODE_GRAVE, "Ctrl `"),
+    TERMINAL("终端与设备", KeyEvent.KEYCODE_GRAVE, "Ctrl `"),
     SETTINGS("设置", KeyEvent.KEYCODE_COMMA, "Ctrl ,");
 
     fun run(graph: AppGraph) {
@@ -54,7 +55,7 @@ internal enum class DesktopCommand(val title: String, val key: Int, val shortcut
             FILES -> shell.togglePanel(WorkbenchTab.CODE)
             WEB -> shell.togglePanel(WorkbenchTab.BROWSER)
             DOCS -> shell.togglePanel(WorkbenchTab.DOCUMENTS)
-            TERMINAL -> shell.toggleTerminalPanel()
+            TERMINAL -> graph.toggleDevices()
             SETTINGS -> shell.openSettings()
         }
     }

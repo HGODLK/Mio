@@ -12,55 +12,54 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.mio.theme.*
-import com.mio.ui.components.DeskModalDialog
+import com.mio.state.WorkbenchTab
+import com.mio.ui.workbench.DevicePageColumn
 
+/** 设备访问请求的授权面板。 */
 @Composable
 internal fun DeviceWindows(graph: com.mio.AppGraph) {
     val usb = graph.agent.usb
-    val open by usb.visible.collectAsState()
     val request by usb.approvals.pending.collectAsState()
-    val palette = LocalDeskPalette.current
-    if (open) DeskModalDialog({ usb.visible.value = false }, Modifier.widthIn(max = 540.dp).fillMaxWidth(.94f)) { close ->
-        val devices by usb.devices.collectAsState()
-        val sessions by usb.sessions.collectAsState()
-        val message by usb.message.collectAsState()
-        val busy by usb.busy.collectAsState()
-        LaunchedEffect(Unit) { usb.refresh() }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("设备", Modifier.weight(1f), color = palette.textPrimary, style = MaterialTheme.typography.titleLarge)
-
-            TextButton(close) { Text("完成") }
-        }
-        var tab by remember { mutableIntStateOf(0) }
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-            listOf("USB","局域网","蓝牙").forEachIndexed { i, label ->
-                FilterChip(selected = tab == i, onClick = { tab = i }, label = { Text(label) })
-            }
-        }
-        Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(key(tab) { rememberScrollState() }), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            when (tab) {
-                1 -> { NetworkPanel(usb.network); return@Column }
-                2 -> { BluetoothPanel(usb.radio); return@Column }
-            }
-            UsbPanel(usb)
-            if (message.isNotBlank()) Text(message, color = palette.danger)
-            if (devices.isNotEmpty()) Text("串口监视器", color = palette.textSecondary)
-            for (device in devices) key(device.key) {
-                val session = sessions[device.key]
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(device.label, Modifier.weight(1f), color = palette.textPrimary)
-                    TextButton({
-                        if (session == null) usb.connect(device, com.mio.state.WorkbenchPreferences.baud) else usb.disconnect(device.key)
-                    }, enabled = device.key !in busy) { Text(if (session == null) "连接" else "断开") }
-                }
-                if (session != null) SerialMonitor(session)
-            }
-        }
-    }
     request?.let { pending ->
         key(pending) {
             DeviceApprovalPrompt(usb.approvals, pending) { graph.shell.openSettings(com.mio.state.SettingsSection.PERMISSIONS) }
         }
+    }
+}
+
+/** “终端与设备”里的单个设备页，合并显示与独立窗口共用。 */
+@Composable
+internal fun DevicePage(graph: com.mio.AppGraph, page: WorkbenchTab) {
+    val usb = graph.agent.usb
+    LaunchedEffect(page) { usb.refresh() }
+    DevicePageColumn {
+        when (page) {
+            WorkbenchTab.USB -> UsbPanel(usb)
+            WorkbenchTab.BLUETOOTH -> BluetoothPanel(usb.radio)
+            WorkbenchTab.NETWORK -> NetworkPanel(usb.network)
+            else -> SerialPage(usb)
+        }
+    }
+}
+
+@Composable
+private fun SerialPage(usb: UsbDevices) {
+    val palette = LocalDeskPalette.current
+    val devices by usb.devices.collectAsState()
+    val sessions by usb.sessions.collectAsState()
+    val message by usb.message.collectAsState()
+    val busy by usb.busy.collectAsState()
+    if (message.isNotBlank()) Text(message, color = palette.danger)
+    if (devices.isEmpty()) Text("未发现串口设备，请检查数据线和 OTG。", color = palette.textSecondary, fontSize = DeskType.detail)
+    for (device in devices) key(device.key) {
+        val session = sessions[device.key]
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(device.label, Modifier.weight(1f), color = palette.textPrimary)
+            TextButton({
+                if (session == null) usb.connect(device, com.mio.state.WorkbenchPreferences.baud) else usb.disconnect(device.key)
+            }, enabled = device.key !in busy) { Text(if (session == null) "连接" else "断开") }
+        }
+        if (session != null) SerialMonitor(session)
     }
 }
 

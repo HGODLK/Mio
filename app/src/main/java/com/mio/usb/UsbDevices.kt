@@ -18,7 +18,6 @@ internal class UsbDevices(private val app: Context, private val scope: Coroutine
     val approvals = DeviceApprovals(permissions)
     val devices = MutableStateFlow<List<SerialDevice>>(emptyList())
     val sessions = MutableStateFlow<Map<String, SerialSession>>(emptyMap())
-    val visible = MutableStateFlow(false)
     val message = MutableStateFlow("")
     val busy = MutableStateFlow<Set<String>>(emptySet())
     private val deviceTerms = Regex("(?i)usb|ble\\b|蓝牙|串口|设备|局域网|调试|烧录|adb|fastboot|dfu|jtag|esp32|stm32|树莓派|开发板")
