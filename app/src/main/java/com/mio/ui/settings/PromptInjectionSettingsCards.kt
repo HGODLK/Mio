@@ -35,7 +35,7 @@ import com.mio.theme.LocalDeskPalette
  * 每次开关或文字变化都直接写入控制器，没有额外的保存按钮；原生系统提示词的防抖重启由控制器负责。
  */
 @Composable
-internal fun PersonalizationSettingsSection(graph: AppGraph, scrollState: ScrollState, open: (String) -> Unit) {
+internal fun PersonalizationSettingsSection(graph: AppGraph, open: (String) -> Unit) {
     val stored by graph.features.promptInjection.collectAsState()
     // 本地编辑态让逐字输入立即回显、光标不跟着异步收集跳动；控制器同步写入 StateFlow，外部变化时再回填。
     var draft by remember { mutableStateOf(stored) }
@@ -47,7 +47,7 @@ internal fun PersonalizationSettingsSection(graph: AppGraph, scrollState: Scroll
         // 以控制器同步写入后的值为准：超过 20000 字会被截断，本地编辑态跟着回到实际保存的内容。
         draft = graph.features.promptInjection.value
     }
-    SettingsPage(scrollState) {
+    SettingsBlock {
         SettingsGroupTitle("资料库")
         SettingsCard {
             DetailRow("library", open)

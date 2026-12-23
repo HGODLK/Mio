@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -34,6 +35,8 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Tune
@@ -62,6 +65,7 @@ import com.mio.ui.components.DeskIconButton
 /** 各设置分类的图标。 */
 internal fun settingsSectionIcon(section: SettingsSection): ImageVector = when (section) {
     SettingsSection.INTERACTION -> Icons.Rounded.Tune
+    SettingsSection.PERMISSIONS -> Icons.Rounded.Shield
     SettingsSection.WORKSPACES -> Icons.Rounded.FolderOpen
     SettingsSection.DEVICES -> Icons.Rounded.Terminal
     SettingsSection.STORAGE -> Icons.Rounded.Storage
@@ -86,9 +90,9 @@ internal fun SettingsSideNav(
     onQueryChange: (String) -> Unit,
     onSelectSection: (SettingsSection) -> Unit,
     onOpenEntry: (SettingsSearchEntry) -> Unit,
+    onExit: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val palette = LocalDeskPalette.current
     Column(modifier) {
         SettingsPageTitle(
             text = "设置",
@@ -126,6 +130,12 @@ internal fun SettingsSideNav(
         }
         if (query.isBlank()) Box(Modifier.padding(horizontal = 10.dp)) {
             SettingsNavItem(SettingsSection.ABOUT, selected == SettingsSection.ABOUT) { onSelectSection(SettingsSection.ABOUT) }
+        }
+        Column(Modifier.padding(horizontal = 10.dp)) {
+            Spacer(Modifier.height(8.dp))
+            SettingsCardDivider()
+            Spacer(Modifier.height(8.dp))
+            ExitMioRow(onExit)
         }
         Spacer(Modifier.height(12.dp))
     }
@@ -244,6 +254,7 @@ internal fun SettingsPhoneRoot(
     onQueryChange: (String) -> Unit,
     onSelectSection: (SettingsSection) -> Unit,
     onOpenEntry: (SettingsSearchEntry) -> Unit,
+    onExit: () -> Unit,
     scrollState: ScrollState,
 ) {
     SettingsPage(scrollState) {
@@ -259,6 +270,9 @@ internal fun SettingsPhoneRoot(
                         section.groupHeading()?.let { SettingsGroupTitle(it) }
                         SettingsCategoryRow(section = section, onClick = { onSelectSection(section) })
                     }
+                    Spacer(Modifier.height(4.dp))
+                    SettingsCardDivider()
+                    ExitMioRow(onExit)
                 }
             } else {
                 SettingsSearchResults(query = query, onOpenEntry = onOpenEntry)
@@ -307,6 +321,21 @@ private fun SettingsCategoryRow(section: SettingsSection, onClick: () -> Unit) {
         }
         Spacer(Modifier.width(8.dp))
         Icon(Icons.Rounded.KeyboardArrowRight, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(20.dp))
+    }
+}
+
+/** 退出 Mio：平板固定在左侧导航最底部，手机位于首页列表最末。 */
+@Composable
+private fun ExitMioRow(onExit: () -> Unit) {
+    val palette = LocalDeskPalette.current
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(SettingsMotion.NavIndicatorRadius))
+            .clickable(role = Role.Button, onClick = onExit).padding(horizontal = SettingsMotion.NavContentPadding),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(SettingsMotion.NavIconSpacing),
+    ) {
+        Icon(Icons.Rounded.PowerSettingsNew, null, Modifier.size(SettingsMotion.NavIconSize), palette.danger)
+        Text("退出 Mio", color = palette.danger, fontSize = SettingsMotion.NavLabelSize)
     }
 }
 

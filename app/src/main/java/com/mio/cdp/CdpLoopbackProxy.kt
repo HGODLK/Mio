@@ -38,6 +38,16 @@ class CdpLoopbackProxy(private val port: Int = 9222) {
         executor.execute { runServer() }
     }
 
+    /** 主动退出时释放监听端口；重新打开后可再次 [start]。 */
+    fun stop() {
+        runCatching { listening?.close() }
+        listening = null
+        started.set(false)
+        _state.update { it.copy(running = false) }
+    }
+
+    @Volatile private var listening: ServerSocket? = null
+
     private fun runServer() {
         var server: ServerSocket? = null
         try {
@@ -45,6 +55,7 @@ class CdpLoopbackProxy(private val port: Int = 9222) {
                 reuseAddress = true
                 bind(InetSocketAddress(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)), port), 32)
             }
+            listening = server
             _state.update { it.copy(running = true, error = null) }
             while (!server.isClosed) {
                 val client = try { server.accept() } catch (error: Exception) {

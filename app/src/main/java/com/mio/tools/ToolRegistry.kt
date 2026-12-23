@@ -3,6 +3,9 @@ package com.mio.tools
 import android.content.Context
 import com.mio.core.model.ChatThread
 import com.mio.core.storage.SecretVault
+import com.mio.state.permission.PermissionCenter
+import com.mio.state.permission.PermissionKind
+import com.mio.state.permission.PermissionSubject
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import okhttp3.*
@@ -23,8 +26,8 @@ internal data class Server(val name:String, val url:String, val project:String="
         .put("enabled",enabled).put("tools",tools).put("rules",JSONObject(rules)).put("id",id)
 }
 
-internal class ToolGate(val server:Server,val tool:String,val args:String,val answer:CompletableDeferred<Boolean> = CompletableDeferred())
-internal class ToolRegistry(context:Context, private val vault:SecretVault) {
+internal class ToolGate(val server:Server,val tool:String,val args:String,val subject:PermissionSubject,val answer:CompletableDeferred<Boolean> = CompletableDeferred())
+internal class ToolRegistry(context:Context, private val vault:SecretVault, private val permissions:PermissionCenter) {
     private val prefs=context.getSharedPreferences("deskone_mcp",0)
     val servers=MutableStateFlow(JSONArray(prefs.getString("servers","[]")).let { a ->
         List(a.length()) { i ->
@@ -73,8 +76,9 @@ internal class ToolRegistry(context:Context, private val vault:SecretVault) {
         when(server.rules[tool]){
             "拒绝" -> error("工具已禁用")
             "允许" -> Unit
-            else -> {
-                val prompt=ToolGate(server,tool,redact(params.toString(2)))
+            else -> if(!permissions.allows(PermissionSubject(t.projectId,t.id,PermissionKind.MCP))) {
+                val subject=PermissionSubject(t.projectId,t.id,PermissionKind.MCP)
+                val prompt=ToolGate(server,tool,redact(params.toString(2)),subject)
                 check(gate.compareAndSet(null,prompt))
                 try {
                     check(withTimeoutOrNull(45000) {

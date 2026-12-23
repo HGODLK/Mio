@@ -22,14 +22,13 @@ class SettingsCatalogTest {
         assertEquals(
             listOf(
                 SettingsSection.INTERACTION, SettingsSection.APPEARANCE, SettingsSection.CHAT,
-                SettingsSection.AGENTS, SettingsSection.MODELS, SettingsSection.PERSONALIZATION,
-                SettingsSection.EXTENSIONS, SettingsSection.WORKSPACES, SettingsSection.RUNTIME, SettingsSection.STORAGE,
+                SettingsSection.AGENTS, SettingsSection.PERMISSIONS, SettingsSection.WORKSPACES, SettingsSection.RUNTIME,
                 SettingsSection.ABOUT,
             ),
             SettingsCatalog.visibleSections,
         )
         assertEquals(
-            listOf("通用", "外观", "会话", "Agent", "模型服务", "个性化", "工具与扩展", "工作区与文件", "运行环境", "数据与存储", "关于"),
+            listOf("通用", "外观与阅读", "对话与个性化", "模型与 Agent", "权限管理", "工作区与工具", "运行与存储", "关于"),
             SettingsCatalog.visibleSections.map { it.label },
         )
         // 通用当前没有任何功能项，不展示；以后增加通用搜索项会自动出现。
@@ -104,7 +103,7 @@ class SettingsCatalogTest {
         assertTrue(runtime.expandLogs)
 
         val providers = initialSettingsRoute(SettingsSection.GENERAL, "providers")
-        assertEquals(SettingsRoute(SettingsSection.MODELS), providers.route)
+        assertEquals(SettingsRoute(SettingsSection.AGENTS), providers.route)
         assertFalse(providers.expandLogs)
 
         assertEquals(SettingsRoute(), initialSettingsRoute(SettingsSection.GENERAL, null).route)
@@ -112,6 +111,17 @@ class SettingsCatalogTest {
             SettingsRoute(SettingsSection.AGENTS),
             initialSettingsRoute(SettingsSection.AGENTS, null).route,
         )
+    }
+
+    @Test
+    fun `旧分类入口落到合并后的分组并保留二级页`() {
+        for (section in SettingsSection.entries) {
+            if (section == SettingsSection.GENERAL) continue
+            assertTrue(section.name, SettingsCatalog.isVisible(section.merged()))
+            assertEquals(SettingsRoute(section.merged()), initialSettingsRoute(section, null).route)
+        }
+        assertEquals(SettingsRoute(SettingsSection.WORKSPACES, "servers"),
+            SettingsRoute(SettingsSection.EXTENSIONS, "servers").effectivePage(wide = false))
     }
 
     @Test

@@ -94,6 +94,7 @@ internal object ChatDraftMemory {
     fun put(threadId: String, text: String) {
         if (text.isEmpty()) drafts.remove(threadId) else drafts[threadId] = text
     }
+    fun snapshot(): Map<String, String> = drafts.filterValues { it.isNotBlank() }
 }
 
 /**

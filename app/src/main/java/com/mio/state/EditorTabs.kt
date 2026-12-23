@@ -36,6 +36,12 @@ internal class EditorTabs {
         return true
     }
 
+    /** 恢复上次退出时保留的草稿，对应页签一并打开。 */
+    fun restoreDraft(path: String, draft: Draft) {
+        if (path !in paths) paths.add(path)
+        drafts[path] = draft
+    }
+
     fun discard(path: String) { drafts.remove(path) }
 
     /** 用工作区记忆里的打开页签恢复当前工作区的页签列表；只恢复干净页签，路径去重并忽略空白。 */

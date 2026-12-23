@@ -50,16 +50,19 @@ internal data class UsbEntry(val device: UsbDevice, val allowed: Boolean) {
 internal class DeviceAccess(
     private val app: Context, private val scope: CoroutineScope, private val radio: BluetoothLink,
     private val sessions: StateFlow<Map<String,SerialSession>>,
-    private val confirm: suspend (String) -> Boolean,
+    private val settled: () -> Unit,
+    private val confirm: suspend (DeviceRequest) -> Boolean,
 ) {
     val usb = MutableStateFlow<List<UsbEntry>>(emptyList())
     val error = MutableStateFlow("")
     private val manager = app.getSystemService(UsbManager::class.java)
     private val permission = app.packageName+".RAW_PERMISSION"
     private var scan: Job? = null
+    /** 已经发起过系统授权的连接；拔出后才允许再次自动申请。 */
+    private val asked = mutableSetOf<String>()
     init {
         ContextCompat.registerReceiver(app,object: BroadcastReceiver() {
-            override fun onReceive(context: Context,intent: Intent) { refresh() }
+            override fun onReceive(context: Context,intent: Intent) { refresh(); settled() }
         },IntentFilter(permission),ContextCompat.RECEIVER_NOT_EXPORTED)
         scope.launch(Dispatchers.IO) {
             val slots = Semaphore(6)
@@ -92,9 +95,32 @@ internal class DeviceAccess(
         }
     }
 
-    fun authorize(entry: UsbEntry) {
+    /** 自动申请尚未授权的调试类设备；同一物理设备只申请一次，返回本次申请的设备。 */
+    fun authorizeNew(): List<UsbEntry> {
+        val host = manager ?: return emptyList()
+        val present = runCatching { host.deviceList.values.toList() }.getOrDefault(emptyList())
+        asked.retainAll(present.mapTo(HashSet()) { it.deviceName })
+        return present.filter { wantsAccess(it) && !host.hasPermission(it) && it.deviceName !in asked }
+            .map { UsbEntry(it,false) }.onEach { authorize(it.device) }
+    }
+
+    /** 系统已就当前设备询问过用户，不再自动申请。 */
+    fun markAsked() {
+        runCatching { manager?.deviceList?.values?.forEach { if (wantsAccess(it)) asked += it.deviceName } }
+    }
+
+    fun pendingNames(): List<String> {
+        val host = manager ?: return emptyList()
+        return runCatching { host.deviceList.values.filter { wantsAccess(it) && !host.hasPermission(it) && it.deviceName !in asked } }
+            .getOrDefault(emptyList()).map { UsbEntry(it,false).label }
+    }
+
+    fun authorize(entry: UsbEntry) = authorize(entry.device)
+
+    fun authorize(device: UsbDevice) {
+        asked += device.deviceName
         runCatching {
-            manager?.requestPermission(entry.device,PendingIntent.getBroadcast(app,entry.device.deviceId,
+            manager?.requestPermission(device,PendingIntent.getBroadcast(app,device.deviceId,
                 Intent(permission).setPackage(app.packageName),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         }.onFailure { error.value = "无法申请设备权限" }
     }
@@ -118,7 +144,9 @@ internal class DeviceAccess(
             "usb" -> {
                 val host = manager ?: return
                 val entry = usb.value.find { it.id == args.getOrNull(1) && it.allowed } ?: return
-                if (!confirm(entry.label + "\n允许本次进程访问该设备的全部 USB 接口，直到进程关闭句柄或设备拔出。")) return
+                if (!confirm(DeviceRequest(com.mio.state.permission.PermissionKind.USB,
+                        entry.label + "\n允许进程访问该设备的全部 USB 接口，直到进程关闭句柄或设备拔出。",
+                        deviceIdentity(entry.device), entry.device.deviceName))) return
                 val current = host.deviceList[entry.device.deviceName] ?: return
                 if (!host.hasPermission(current) || current.vendorId != entry.device.vendorId || current.productId != entry.device.productId) return
                 val connection = host.openDevice(current) ?: return
@@ -131,7 +159,9 @@ internal class DeviceAccess(
             }
             "ble","spp" -> {
                 val target = radio.connected.value
-                if (args != listOf("ble","list") && !confirm("蓝牙 · "+target+"\n允许本次 "+args.take(4).joinToString(" ")+" 操作？")) return
+                if (args != listOf("ble","list") && !confirm(DeviceRequest(com.mio.state.permission.PermissionKind.BLUETOOTH,
+                        "蓝牙 · "+target+"\n操作："+args.take(4).joinToString(" "),
+                        DeviceIdentity(target.substringAfterLast(" · "), true), target))) return
                 if (target != radio.connected.value) return
                 socket.soTimeout = 0
                 radio.transfer(socket,args)

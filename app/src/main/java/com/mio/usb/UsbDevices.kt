@@ -1,6 +1,5 @@
 package com.mio.usb
 
-import android.app.PendingIntent
 import android.content.*
 import android.hardware.usb.UsbManager
 import androidx.core.content.ContextCompat
@@ -9,56 +8,78 @@ import com.hoho.android.usbserial.driver.UsbSerialProber
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import com.mio.state.permission.PermissionCenter
+import com.mio.state.permission.PermissionKind
 
 internal data class SerialDevice(val key: String, val label: String, val port: UsbSerialPort)
-internal class SerialApproval(val label: String, val session: SerialSession? = null) {
-    val answer = CompletableDeferred<Boolean>()
-}
 
 /** 生命周期跟随应用。设备拔出即关闭对应端口，重插需要重新授权。 */
-internal class UsbDevices(private val app: Context, private val scope: CoroutineScope) {
+internal class UsbDevices(private val app: Context, private val scope: CoroutineScope, permissions: PermissionCenter) {
+    val approvals = DeviceApprovals(permissions)
     val devices = MutableStateFlow<List<SerialDevice>>(emptyList())
     val sessions = MutableStateFlow<Map<String, SerialSession>>(emptyMap())
-    val approval = MutableStateFlow<SerialApproval?>(null)
     val visible = MutableStateFlow(false)
     val message = MutableStateFlow("")
     val busy = MutableStateFlow<Set<String>>(emptySet())
     private val deviceTerms = Regex("(?i)usb|ble\\b|蓝牙|串口|设备|局域网|调试|烧录|adb|fastboot|dfu|jtag|esp32|stm32|树莓派|开发板")
-    private val gate = Mutex()
     private val manager = app.getSystemService(UsbManager::class.java)
-    private val permission = app.packageName + ".USB_SERIAL_PERMISSION"
     private val waiting = mutableMapOf<String, Int>()
     private var scan: Job? = null
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == permission) {
-                val key = intent.data?.lastPathSegment ?: return
-                val speed = waiting.remove(key) ?: return
-                val device = devices.value.find { it.key == key }
-                if (device != null && manager?.hasPermission(device.port.device) == true) connect(device, speed)
-                else message.value = "未获得 USB 访问权限"
-            } else refresh()
+            refresh()
+            if (intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) attached()
+        }
+    }
+    /** 应用不在前台时系统授权框弹不出来，回前台再补。 */
+    private var foreground = false
+    private var settle: Job? = null
+
+    /** 常见芯片插入时系统可能先弹自己的授权框，稍等再决定是否申请，避免连弹两次。 */
+    private fun attached() {
+        settle?.cancel()
+        settle = scope.launch {
+            delay(700)
+            requestAccess()
+        }
+    }
+
+    fun onForeground(active: Boolean) {
+        // 刚插入就失去焦点，说明系统授权框已出现，由它给出结果。
+        if (!active && foreground && settle?.isActive == true) {
+            settle?.cancel()
+            raw.markAsked()
+        }
+        foreground = active
+        if (active) {
+            refresh()
+            requestAccess()
+        }
+    }
+
+    private fun requestAccess() {
+        if (foreground) raw.authorizeNew()
+        else raw.pendingNames().takeIf { it.isNotEmpty() }?.let { UsbNotice.post(app, it) }
+    }
+
+    /** 系统授权有了结果：等待中的串口连接继续或给出提示。 */
+    private fun permissionSettled() {
+        val ready = waiting.toMap()
+        for ((key, speed) in ready) {
+            val device = devices.value.find { it.key == key }
+            if (device == null) { waiting.remove(key); continue }
+            waiting.remove(key)
+            if (manager?.hasPermission(device.port.device) == true) connect(device, speed)
+            else message.value = "未获得 USB 访问权限"
         }
     }
 
     val radio = BluetoothLink(app, scope)
     val network = LocalDevices(app, scope)
-    val raw = DeviceAccess(app, scope, radio, sessions) { label ->
-        gate.withLock {
-            val request = SerialApproval(label)
-            approval.value = request
-            try { withTimeoutOrNull(45000) { request.answer.await() } == true }
-            finally { approval.value = null }
-        }
-    }
+    val raw = DeviceAccess(app, scope, radio, sessions, ::permissionSettled, approvals::confirm)
     init {
         if (manager != null) {
-            ContextCompat.registerReceiver(app, receiver, IntentFilter(permission).apply {
-                addDataScheme("deskone-usb")
-            }, ContextCompat.RECEIVER_NOT_EXPORTED)
             ContextCompat.registerReceiver(app, receiver, IntentFilter(UsbManager.ACTION_USB_DEVICE_ATTACHED).apply {
                 addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
             }, ContextCompat.RECEIVER_NOT_EXPORTED)
@@ -91,6 +112,7 @@ internal class UsbDevices(private val app: Context, private val scope: Coroutine
             val keys = found.map { it.key }.toSet()
             waiting.keys.retainAll(keys)
             (sessions.value.keys - keys).forEach(::disconnect)
+            approvals.retainUsb(usb.deviceList.keys)
         }
     }
 
@@ -102,11 +124,7 @@ internal class UsbDevices(private val app: Context, private val scope: Coroutine
         message.value = ""
         if (!usb.hasPermission(port.device)) {
             waiting[key] = speed
-            val intent = Intent(permission, android.net.Uri.parse("deskone-usb://grant/$key")).setPackage(app.packageName)
-            runCatching {
-                usb.requestPermission(port.device, PendingIntent.getBroadcast(app, 0, intent,
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
-            }.onFailure { waiting.remove(key); message.value = "无法申请 USB 授权" }
+            raw.authorize(port.device)
             return
         }
         busy.update { it + key }
@@ -117,7 +135,7 @@ internal class UsbDevices(private val app: Context, private val scope: Coroutine
                     try {
                         port.open(connection)
                         port.setParameters(speed, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
-                        SerialSession(device.label, port, speed, ::confirm) { broken ->
+                        SerialSession(device.label, port, speed, { confirm(device, it) }) { broken ->
                             scope.launch {
                                 if (sessions.value[key] === broken) {
                                     message.value = "串口连接已中断"
@@ -142,18 +160,28 @@ internal class UsbDevices(private val app: Context, private val scope: Coroutine
         }
     }
 
-    private suspend fun confirm(session: SerialSession): Boolean = gate.withLock {
+    private suspend fun confirm(device: SerialDevice, session: SerialSession): Boolean {
         if (session !in sessions.value.values) return false
-        val request = SerialApproval(session.label, session)
-        approval.value = request
-        try { withTimeoutOrNull(45000) { request.answer.await() } == true }
-        finally { approval.value = null }
+        val usb = device.port.device
+        return approvals.confirm(DeviceRequest(PermissionKind.SERIAL, session.label,
+            deviceIdentity(usb), usb.deviceName, session.id)) && session in sessions.value.values
+    }
+
+    /** 主动退出：断开全部串口、蓝牙并拒绝待处理请求，返回后句柄都已关闭。 */
+    suspend fun shutdown() {
+        waiting.clear()
+        approvals.cancelAll()
+        radio.stopScan()
+        radio.disconnect()
+        val open = sessions.value.values.toList()
+        sessions.value = emptyMap()
+        withContext(Dispatchers.IO) { open.forEach { it.close() } }
     }
 
     fun disconnect(key: String) {
         val session = sessions.value[key] ?: return
         sessions.update { it - key }
-        approval.value?.takeIf { it.session === session }?.answer?.complete(false)
+        approvals.cancelSession(session.id)
         busy.update { it + key }
         scope.launch {
             withContext(Dispatchers.IO) { session.close() }

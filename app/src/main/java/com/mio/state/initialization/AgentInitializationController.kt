@@ -83,6 +83,20 @@ class AgentInitializationController(
         _state.value = AgentInitializationState.Failed("已取消初始化", retryable = true)
     }
 
+    /** 主动退出时停下初始化；重新打开后从头走一次启动流程。 */
+    internal fun shutdown() {
+        generation.incrementAndGet()
+        job?.cancel()
+        slowJob?.cancel()
+        _slowHint.value = false
+        agent.setInitializationReady(false)
+    }
+
+    internal fun restart() {
+        _revealed.value = false
+        launchInit()
+    }
+
     fun markRevealed() { _revealed.value = true }
 
     private fun launchInit() {

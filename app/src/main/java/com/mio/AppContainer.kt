@@ -55,12 +55,14 @@ data class AppGraph(
     val browser: BrowserController,
     /** 本轮进程内成功的内置浏览器截图（整张/局部）：BrowserRequests 写入，聊天侧按 threadId 读取。 */
     val browserCaptures: BrowserCaptureStore = BrowserCaptureStore(),
-    val browserRequests: com.mio.data.browser.BrowserRequests = com.mio.data.browser.BrowserRequests(browserCaptures),
+    val permissions: com.mio.state.permission.PermissionCenter,
+    val browserRequests: com.mio.data.browser.BrowserRequests = com.mio.data.browser.BrowserRequests(browserCaptures, permissions),
     val engine: EngineHost,
     val toolchains: ToolchainController,
     val providers: ProviderController,
     val workspaceManager: WorkspaceManagerController,
     val initialization: AgentInitializationController,
+    val exit: com.mio.state.exit.ExitCoordinator,
 )
 
 /** 应用级依赖容器。所有持久化与网络控制器在这里一次性接线，UI 不直接创建全局状态。 */
@@ -80,8 +82,20 @@ class AppContainer(private val app: Application) {
         private set
     private val started = AtomicBoolean(false)
 
+    private val exitActions = com.mio.state.exit.MioExit(app, cdpProxy) { checkNotNull(graph) }
+
     init {
-        cdpProxy.start()
+        if (!com.mio.state.exit.ExitMarker.exited) cdpProxy.start()
+    }
+
+    /** 用户打开界面：解除主动退出状态。系统复用旧进程与全新进程都从这里恢复，各只启动一次。 */
+    fun onOpened() {
+        if (com.mio.state.exit.ExitMarker.exited && graph == null) {
+            com.mio.state.exit.ExitMarker.set(false)
+            cdpProxy.start()
+        }
+        graph?.exit?.onReopened()
+        start()
     }
 
     fun start() {
@@ -115,11 +129,14 @@ class AppContainer(private val app: Application) {
                 val engineHost = EngineHost(app, scope)
                 val settingsController = SettingsController(app, preferences, engineHost, scope)
                 val featureSettings = FeatureSettingsController(app, preferences, engineHost, scope)
-                val library = com.mio.tools.Library(app, secrets, workspaceRepository, scope)
+                val permissions = com.mio.state.permission.PermissionCenter.of(
+                    app.getSharedPreferences("mio_permissions", android.content.Context.MODE_PRIVATE))
+                val library = com.mio.tools.Library(app, secrets, workspaceRepository, scope, permissions)
                 val agentController = AgentChatController(
                     claudeProjects = com.mio.engine.files.GuestFiles.rootfs(app).resolve("root/.claude/projects"),
                     activeBackend = settingsController.agentBackend,
-                    usb = com.mio.usb.UsbDevices(app, scope),
+                    usb = com.mio.usb.UsbDevices(app, scope, permissions),
+                    permissions = permissions,
                     library = library,
                     scope = scope,
                     threads = threadRepository,
@@ -131,6 +148,9 @@ class AppContainer(private val app: Application) {
                     preparedManager = PreparedSessionManager(SharedPreferencesPreparedKeyStore(app)),
                     modelSwitch = ModelSwitchCoordinator(),
                 )
+                agentController.usb.approvals.context = {
+                    threadRepository.selectedProjectId.value to threadRepository.selectedThreadId.value
+                }
                 featureSettings.runtimeBusy = { agentController.runningThreads.value.isNotEmpty() }
                 scope.launch {
                     agentController.runningThreads.collect { running ->
@@ -197,12 +217,15 @@ class AppContainer(private val app: Application) {
                     pty = pty,
                     agent = agentController,
                     browser = browserController,
+                    permissions = permissions,
                     engine = engineHost,
                     toolchains = toolchainController,
                     providers = providerController,
                     workspaceManager = workspaceManager,
                     initialization = initializationController,
+                    exit = com.mio.state.exit.ExitCoordinator(scope, exitActions),
                 )
+                exitActions.restoreDrafts()
                 _bootstrap.value = BootstrapState(ready = true)
                 agentController.initialize()
                 toolchainController.start()

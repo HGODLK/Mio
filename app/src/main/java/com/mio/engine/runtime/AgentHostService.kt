@@ -56,6 +56,8 @@ class AgentHostService : Service() {
         private const val NOTIFICATION_ID = 3090
         @Volatile private var running = false
 
+        val active: Boolean get() = running
+
         fun begin(context: Context) {
             if (running) return
             runCatching {

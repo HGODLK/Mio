@@ -43,6 +43,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        container.onOpened()
         enableEdgeToEdge()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
@@ -57,6 +58,7 @@ class MainActivity : ComponentActivity() {
             if (isFinishing || isDestroyed) return@launch
             requestNotificationPermissionWhenReady()
             consumeNotificationIntent()
+            if (resumed) container.graph?.agent?.usb?.onForeground(true)
         }
         val composition = window.decorView.createLifecycleAwareWindowRecomposer(DeskMotionDurationScale + deskFrameClock(), lifecycle)
         setContent(parent = composition) {
@@ -98,12 +100,15 @@ class MainActivity : ComponentActivity() {
         resumed = true
         // 权限可能在设置页关闭后、直接从系统页面授予或撤销：回前台统一核对，全盘挂载的变更由控制器按需重启主机应用。
         container.graph?.features?.refreshFullAccess()
+        container.graph?.agent?.usb?.onForeground(true)
+        com.mio.usb.UsbNotice.clear(this)
         consumeNotificationIntent()
         requestNotificationPermissionWhenReady()
     }
 
     override fun onPause() {
         resumed = false
+        container.graph?.agent?.usb?.onForeground(false)
         super.onPause()
     }
 

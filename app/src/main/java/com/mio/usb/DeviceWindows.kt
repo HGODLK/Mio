@@ -13,12 +13,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.mio.theme.*
 import com.mio.ui.components.DeskModalDialog
-import com.mio.ui.components.GlassPrompt
 
 @Composable
-internal fun DeviceWindows(usb: UsbDevices) {
+internal fun DeviceWindows(graph: com.mio.AppGraph) {
+    val usb = graph.agent.usb
     val open by usb.visible.collectAsState()
-    val request by usb.approval.collectAsState()
+    val request by usb.approvals.pending.collectAsState()
     val palette = LocalDeskPalette.current
     if (open) DeskModalDialog({ usb.visible.value = false }, Modifier.widthIn(max = 540.dp).fillMaxWidth(.94f)) { close ->
         val devices by usb.devices.collectAsState()
@@ -59,11 +59,7 @@ internal fun DeviceWindows(usb: UsbDevices) {
     }
     request?.let { pending ->
         key(pending) {
-            GlassPrompt({ pending.answer.complete(false) },
-                title = { Text("允许容器访问设备？") },
-                text = { Text(pending.label + "\n请核对正在运行的命令，只允许你发起的操作。") },
-                confirmButton = { close -> TextButton({ pending.answer.complete(true); close() }) { Text("仅允许本次") } },
-                dismissButton = { close -> TextButton(close) { Text("拒绝") } })
+            DeviceApprovalPrompt(usb.approvals, pending) { graph.shell.openSettings(com.mio.state.SettingsSection.PERMISSIONS) }
         }
     }
 }

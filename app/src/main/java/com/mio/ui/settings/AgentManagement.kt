@@ -48,14 +48,14 @@ private val ToolCardStackBreakpoint = 360.dp
 
 /** “Agent”分类页：先显示状态列表，按需打开单个后端的模型来源与账号登录，不叠弹窗。 */
 @Composable
-internal fun AgentSettingsSection(graph: AppGraph, scrollState: ScrollState, onSubagents: () -> Unit) {
-    SettingsPage(scrollState) {
+internal fun AgentSettingsSection(graph: AppGraph, onSubagents: () -> Unit) {
+    SettingsBlock {
+        AgentRows(graph)
         SettingsCard {
             SettingsRow("子代理", "模型、思考强度、并发与权限", onClick = onSubagents) {
                 Text("›", color = LocalDeskPalette.current.textSecondary, fontSize = SettingsType.sectionTitle)
             }
         }
-        AgentRows(graph)
     }
 }
 

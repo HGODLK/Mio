@@ -90,6 +90,7 @@ fun SafetyGateCard(gate: SafetyGateState, onApprove: () -> Unit, onDeny: () -> U
                     GateButton("拒绝", palette.high, palette.textPrimary, onDeny, Modifier.weight(1f))
                     GateButton("允许一次", palette.accent, palette.onAccent, onApprove, Modifier.weight(1f))
                 }
+                com.mio.ui.permission.GateSessionRow(gate.id)
             }
         }
     }

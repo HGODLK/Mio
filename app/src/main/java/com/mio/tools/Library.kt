@@ -37,7 +37,8 @@ internal fun entries(raw: String): List<Entry> {
     return List(a.length()) { Entry.read(a.getJSONObject(it)) }
 }
 
-class Library internal constructor(context: Context, vault: SecretVault, internal val files: WorkspaceRepository, scope: CoroutineScope) {
+class Library internal constructor(context: Context, vault: SecretVault, internal val files: WorkspaceRepository, scope: CoroutineScope,
+    permissions: com.mio.state.permission.PermissionCenter) {
     private val prefs = context.getSharedPreferences("deskone_library",0)
     internal val items = MutableStateFlow(runCatching { entries(prefs.getString("items","[]")!!) }.getOrDefault(emptyList()))
     init {
@@ -47,7 +48,7 @@ class Library internal constructor(context: Context, vault: SecretVault, interna
         }
     }
     internal val auto = MutableStateFlow(prefs.getBoolean("auto",false))
-    internal val mcp = ToolRegistry(context,vault)
+    internal val mcp = ToolRegistry(context,vault,permissions)
     internal val artifacts = Artifacts(context, files, scope)
     internal val usage = MutableStateFlow<Map<String,Pair<Int?,Int?>>>(emptyMap())
     internal fun automate(enabled: Boolean) {

@@ -45,7 +45,6 @@ import com.mio.ui.components.DeskIconButton
 @Composable
 internal fun ProviderSettingsPage(
     graph: AppGraph,
-    scrollState: ScrollState,
     onAdd: () -> Unit,
     onEdit: (ProviderRecord) -> Unit,
 ) {
@@ -72,7 +71,7 @@ internal fun ProviderSettingsPage(
         displayOrder = ids
         orderStore.save(ids)
     }
-    SettingsPage(scrollState) {
+    SettingsBlock {
         Row(
             modifier = Modifier.fillMaxWidth().searchTarget("providers"),
             verticalAlignment = Alignment.CenterVertically,

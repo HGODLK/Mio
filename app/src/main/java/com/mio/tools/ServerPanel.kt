@@ -24,7 +24,9 @@ import kotlinx.coroutines.*
             Text(gate.args,Modifier.weight(1f,false).verticalScroll(rememberScrollState()))
             Strip {
                 Action("拒绝"){allowed.value = false; close()}
-                Action("仅允许这次"){allowed.value = true; close()}
+                Action("允许一次"){allowed.value = true; close()}
+                Action("本会话无需询问"){graph.permissions.grant(gate.subject); allowed.value = true; close()}
+                Action("权限设置"){graph.shell.openSettings(com.mio.state.SettingsSection.PERMISSIONS)}
             }
         }
     }

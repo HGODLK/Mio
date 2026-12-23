@@ -2,6 +2,9 @@ package com.mio.data.browser
 
 import com.mio.AppGraph
 import com.mio.state.WorkbenchTab
+import com.mio.state.permission.PermissionCenter
+import com.mio.state.permission.PermissionKind
+import com.mio.state.permission.PermissionSubject
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -14,10 +17,14 @@ import java.nio.file.StandardOpenOption
 internal data class PilotStatus(val thread: String, val title: String, val action: String, val url: String,
                                 val pending: Boolean, val tab: String)
 
-/** 授权绑定当前主机会话和标签页，默认只允许本轮。退出前台、关闭面板或切换标签立即撤销。 */
+/**
+ * 会话授权由 [PermissionCenter] 保存，这里只管当前 WebView 的控制权：
+ * 切标签、关面板或进后台先停掉旧操作，不撤销会话授权；用户拒绝或接管则同时撤销。
+ */
 class BrowserRequests(
     /** 成功截图写入的 App 侧进程内存储；与 AppGraph.browserCaptures 共用同一实例。 */
     private val captureStore: BrowserCaptureStore = BrowserCaptureStore(),
+    private val permissions: PermissionCenter,
 ) {
     private val state = MutableStateFlow<PilotStatus?>(null)
     internal val status = state.asStateFlow()
@@ -26,18 +33,26 @@ class BrowserRequests(
     private var blocked: String? = null
     private var operation: Job? = null
 
-    private var grant: Pair<String, String?>? = null
+    private var subject: PermissionSubject? = null
     fun allowConversation() {
-        val current = state.value?.takeIf { it.pending } ?: return
-        grant = current.thread to current.tab
+        if (state.value?.pending != true) return
+        subject?.let(permissions::grant)
         allow()
     }
 
     fun allow() { decision?.complete(true) }
 
+    /** 用户拒绝或接管：停止操作、撤销本会话授权，本轮内不再接受同一会话的请求。 */
     fun stop() {
-        grant = null
-        state.value?.let { blocked = it.thread }
+        state.value?.let {
+            blocked = it.thread
+            permissions.revoke(it.thread, PermissionKind.BROWSER)
+        }
+        suspendControl()
+    }
+
+    /** 只收回控制权。旧请求立即失败，不会落到新页面；之后的新请求重新走授权判断。 */
+    private fun suspendControl() {
         state.value = null
         decision?.complete(false)
         pilot?.stop()
@@ -54,19 +69,11 @@ class BrowserRequests(
         known += graph.threads.selectedThreadId.value
         captureStore.retainThreads(known)
         if (blocked !in active) blocked = null
-        grant?.let { (id, tab) ->
-            if (id != graph.threads.selectedThreadId.value || tab != graph.browser.state.value.activeTabId ||
-                !ui.workbenchOpen || WorkbenchTab.BROWSER !in ui.panes) grant = null
-        }
         val current = state.value ?: return
         if (!ui.workbenchOpen || WorkbenchTab.BROWSER !in ui.panes ||
             current.tab != graph.browser.state.value.activeTabId ||
-            current.thread != graph.threads.selectedThreadId.value) stop()
-        else if (current.thread !in active) {
-            val approved = grant
-            stop()
-            grant = approved
-        }
+            current.thread != graph.threads.selectedThreadId.value ||
+            current.thread !in active) suspendControl()
     }
 
     internal suspend fun listen(graph: AppGraph, rootfs: File) {
@@ -102,14 +109,14 @@ class BrowserRequests(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    stop()
+                    suspendControl()
                 } finally {
                     withContext(NonCancellable + Dispatchers.IO) {
                         if (folder.canonicalFile == folder.absoluteFile) request.delete()
                     }
                 }
             }
-        } finally { stop() }
+        } finally { suspendControl() }
     }
 
     private suspend fun respond(graph: AppGraph, file: File, payload: JSONObject): JSONObject {
@@ -137,15 +144,19 @@ class BrowserRequests(
             graph.shell.selectTab(WorkbenchTab.BROWSER)
             val title = graph.threads.thread(id)?.title.orEmpty()
             val tab = graph.browser.state.value.activeTabId
-            if (grant == (id to tab)) gate.complete(true)
+            val request = PermissionSubject(graph.threads.selectedProjectId.value, id, PermissionKind.BROWSER)
+            subject = request
+            if (permissions.allows(request)) gate.complete(true)
             state.value = PilotStatus(id, title, label, args.optString("url").take(240), !gate.isCompleted, tab)
             try {
                 while (!gate.isCompleted && System.currentTimeMillis() < expires && withContext(Dispatchers.IO) { file.isFile }) {
                     delay(120)
                     validate(graph)
+                    if (permissions.allows(request)) gate.complete(true)
                 }
+                if (!gate.isCompleted) stop()
                 if (!gate.isCompleted || !gate.await() || state.value == null) {
-                    stop()
+                    suspendControl()
                     error("用户拒绝或授权超时，请勿重试")
                 }
                 pilot = BrowserPilot(graph.browser)

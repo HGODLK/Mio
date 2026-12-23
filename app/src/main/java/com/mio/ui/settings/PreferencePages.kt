@@ -75,8 +75,8 @@ internal fun OptionGroup(vararg options: Preference) {
 }
 
 @Composable
-internal fun PreferencePage(graph: AppGraph, page: SettingsSection, scroll: ScrollState, open: (String) -> Unit) {
-    SettingsPage(scroll) {
+internal fun PreferencePage(graph: AppGraph, page: SettingsSection, open: (String) -> Unit) {
+    SettingsBlock {
         when (page) {
             SettingsSection.INTERACTION -> {
                 SettingsGroupTitle("启动", Modifier.searchTarget("startup"))
@@ -111,6 +111,7 @@ internal fun PreferencePage(graph: AppGraph, page: SettingsSection, scroll: Scro
                 OptionGroup(Preference.Duration, Preference.Tokens)
                 SettingsGroupTitle("上下文")
                 SettingsCard { DetailRow("context", open) }
+                PersonalizationSettingsSection(graph, open)
             }
             SettingsSection.WORKSPACES -> {
                 SettingsGroupTitle("目录与访问", Modifier.searchTarget("workspaces"))
@@ -122,25 +123,22 @@ internal fun PreferencePage(graph: AppGraph, page: SettingsSection, scroll: Scro
                 SettingsGroupTitle("文件树", Modifier.searchTarget("tree"))
                 OptionGroup(Preference.Hidden, Preference.Compact, Preference.IgnoreBuild)
                 OfficeOptions(graph.office)
-            }
-            SettingsSection.EXTENSIONS -> {
-                SettingsGroupTitle("连接与审批", Modifier.searchTarget("extensions"))
+                DevicePreferences(graph)
+                SettingsGroupTitle("工具与扩展", Modifier.searchTarget("extensions"))
                 SettingsCard { DetailRow("servers", open) }
-                SettingsGroupTitle("本地扩展")
                 SettingsCard {
                     DetailRow("skills", open)
                     SettingsCardDivider()
                     DetailRow("commands", open)
                 }
             }
-            SettingsSection.STORAGE -> StorageOptions(graph, open)
             else -> Unit
         }
     }
 }
 
 @Composable
-private fun StorageOptions(graph: AppGraph, open: (String) -> Unit) {
+internal fun StorageOptions(graph: AppGraph, open: (String) -> Unit) {
     val captures by graph.browserCaptures.captures.collectAsState()
     val bytes = captures.values.sumOf { list -> list.sumOf { it.sizeBytes.toLong() } }
     var auto by remember { mutableStateOf(WorkbenchPreferences.autoClean) }

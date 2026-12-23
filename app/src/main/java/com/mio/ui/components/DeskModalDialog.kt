@@ -38,6 +38,7 @@ fun DeskModalDialog(
     modifier: Modifier = Modifier,
     properties: DialogProperties = DialogProperties(usePlatformDefaultWidth = false),
     animateSize: Boolean = true,
+    dismissible: Boolean = true,
     content: @Composable ColumnScope.(requestClose: () -> Unit) -> Unit,
 ) {
     val palette = LocalDeskPalette.current
@@ -54,11 +55,11 @@ fun DeskModalDialog(
             }
         }
     }
-    Dialog(onDismissRequest = requestClose, properties = properties) {
+    Dialog(onDismissRequest = { if (dismissible) requestClose() }, properties = properties) {
         // Dialog 是独立窗口，自带 AndroidComposeView 会重置 LocalDensity；在内容最外层补回整体界面缩放。
         ProvideUiScaleDensity {
             com.mio.ui.components.FloatingWindowDim()
-            Box(Modifier.fillMaxSize().graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) }.background(Color.Black.copy(alpha = 0.06f)).clickable(interactionSource = null, indication = null, onClick = requestClose), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) }.background(Color.Black.copy(alpha = 0.06f)).clickable(interactionSource = null, indication = null, enabled = dismissible, onClick = requestClose), contentAlignment = Alignment.Center) {
                 com.mio.ui.components.WindowGlass(animateSize = animateSize,
                     modifier = modifier.graphicsLayer { val p = progress.value.coerceIn(0f, 1f)
                         translationY = -10.dp.toPx() * (1f - p) }.clickable { },

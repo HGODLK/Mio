@@ -42,6 +42,8 @@ class RuntimeController private constructor(private val app: Context) : AgentHos
     @Volatile private var error: String? = null
     @Volatile private var pendingProcess: AgentHostProcess? = null
     @Volatile private var expectedStop = false
+    /** 用户主动退出后为 true，任何入口都不能再启动主机。 */
+    @Volatile private var held = false
     private val probed = AtomicBoolean(false)
     private val homeCarry by lazy { RuntimeHomeCarry(installer.baseDir, File(app.filesDir, "runtime-home-carry")) }
 
@@ -145,6 +147,7 @@ class RuntimeController private constructor(private val app: Context) : AgentHos
     /** 启动 agent-host；所有启动方式统一走 PRoot + manifest.launch.argv。 */
     fun start(onDone: (Throwable?) -> Unit = {}) {
         synchronized(this) {
+            if (held) { onDone(IllegalStateException("Mio 已退出")); return }
             if (phase == Phase.STARTING || phase == Phase.RUNNING) { onDone(null); return }
             if (phase == Phase.INSTALLING) { onDone(IllegalStateException("运行环境还在解包")); return }
             phase = Phase.STARTING
@@ -180,6 +183,36 @@ class RuntimeController private constructor(private val app: Context) : AgentHos
         phase = Phase.STOPPING
         emitStatus()
         worker.execute { process.stop(expected = true) }
+    }
+
+    fun release() { held = false }
+
+    /**
+     * 主动退出：停止主机并等它真正退出，返回仍在运行的对象。阻塞调用，需在 IO 线程执行。
+     * 启动与停止都在同一个单线程队列里，排到这里时进程已经登记或已经失败，不会漏掉启动中的主机。
+     */
+    fun shutdown(timeoutMs: Long): List<String> {
+        synchronized(this) { held = true }
+        val stopped = try {
+            worker.submit<Boolean> {
+                val process = pendingProcess
+                if (process == null) true else {
+                    synchronized(this) { expectedStop = true; phase = Phase.STOPPING }
+                    process.stop(expected = true)
+                    process.awaitExit(timeoutMs)
+                }
+            }.get(timeoutMs + 5_000, java.util.concurrent.TimeUnit.MILLISECONDS)
+        } catch (_: java.util.concurrent.TimeoutException) { false }
+        if (!stopped) return listOf("Agent 主机")
+        synchronized(this) {
+            pendingProcess = null
+            baseUrl = null
+            token = null
+            if (phase in setOf(Phase.STOPPING, Phase.STARTING, Phase.RUNNING)) phase = Phase.INSTALLED
+        }
+        AgentHostService.end(app)
+        emitStatus()
+        return emptyList()
     }
 
     fun reset(keep: Set<ResetKeep> = emptySet(), onDone: (Throwable?) -> Unit) {

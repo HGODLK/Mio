@@ -12,8 +12,10 @@ class DeskOneApplication : Application() {
         // 工作台 WebView 会在 Activity 附加时创建；必须在创建前开启调试。
         WebView.setWebContentsDebuggingEnabled(true)
         com.mio.state.WorkbenchPreferences.init(this)
+        com.mio.state.exit.ExitMarker.init(this)
         container = AppContainer(this)
-        container.start()
+        // 主动退出后，被广播等后台事件拉起的进程不启动容器，等用户打开界面。
+        if (!com.mio.state.exit.ExitMarker.exited) container.start()
     }
 
     override fun onTrimMemory(level: Int) {

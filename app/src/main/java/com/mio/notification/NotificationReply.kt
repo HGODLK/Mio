@@ -42,7 +42,7 @@ internal object NotificationReply {
         val threadId = intent.getStringExtra(DeskNotifications.EXTRA_THREAD_ID) ?: return
         val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(KEY_TEXT)?.toString()?.trim().orEmpty()
         val ticket = intent.getStringExtra(EXTRA_TICKET)
-        val valid = ticket != null && tickets.remove(threadId, ticket)
+        val valid = !com.mio.state.exit.ExitMarker.exited && ticket != null && tickets.remove(threadId, ticket)
         val graph = (context.applicationContext as? DeskOneApplication)?.container?.graph
         val thread = graph?.threads?.thread(threadId)
         val sent = valid && text.isNotEmpty() && thread != null && !thread.archived &&

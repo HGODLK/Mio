@@ -48,6 +48,44 @@ class WorkspaceController(
         workbench?.rememberEditor(projectId, openPaths, selectedPath)
     }
 
+    /** 全部工作区里尚未落盘的编辑。 */
+    internal fun unsavedDrafts(): List<com.mio.state.exit.EditorDraft> = editors.flatMap { (project, tabs) ->
+        tabs.dirtyPaths.mapNotNull { path ->
+            tabs.draft(path)?.let { com.mio.state.exit.EditorDraft(project, path, it.text, it.original, it.hash) }
+        }
+    }
+
+    internal fun restoreDrafts(drafts: List<com.mio.state.exit.EditorDraft>) = drafts.forEach {
+        tabsFor(it.project).restoreDraft(it.path, EditorTabs.Draft(it.text, it.original, it.hash))
+    }
+
+    /** 保存全部工作区的编辑；磁盘已变动或写入失败的文件保持草稿并返回路径。 */
+    internal suspend fun saveAllDrafts(): List<String> {
+        val failed = ArrayList<String>()
+        for (draft in unsavedDrafts()) {
+            val project = repository.projects.find { it.id == draft.project }
+            val hash = if (project == null || (draft.project to draft.path) in saves) null else withContext(Dispatchers.IO) {
+                runCatching {
+                    val file = repository.safeFile(project, draft.path)
+                    check(file.isFile && repository.sha256(file) == draft.hash)
+                    repository.writeText(project, draft.path, draft.text)
+                    repository.sha256(file)
+                }.getOrNull()
+            }
+            if (hash == null) { failed += draft.path; continue }
+            val tabs = tabsFor(draft.project)
+            val latest = tabs.draft(draft.path)?.text ?: draft.text
+            tabs.edit(draft.path, latest, draft.text, hash)
+            if (currentProject?.id != draft.project) continue
+            _state.update { it.copy(dirtyPaths = tabs.dirtyPaths) }
+            if (_state.value.selectedPath == draft.path) {
+                lastDiskHash = hash
+                _state.update { it.copy(editorOriginal = draft.text, editorDirty = it.editorText != draft.text) }
+            }
+        }
+        return failed
+    }
+
     private val saves = mutableSetOf<Pair<String, String>>()
     private var lastDiskHash: String? = null
     private var fileJob: Job? = null

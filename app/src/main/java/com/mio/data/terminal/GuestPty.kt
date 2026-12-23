@@ -93,6 +93,9 @@ class GuestPty(private val context: Context, private val scope: CoroutineScope) 
     }
 
     private val records = LinkedHashMap<String, WorkspaceTerminal>()
+    /** 全部尚未回收的进程，含已关闭标签或被重启替换的旧代；退出时以此为准。 */
+    private val living = java.util.concurrent.ConcurrentHashMap.newKeySet<Run>()
+    @Volatile private var held = false
     private val selectedRecord = MutableStateFlow<WorkspaceTerminal?>(null)
 
     @Volatile private var selectedId: String? = null
@@ -170,6 +173,25 @@ class GuestPty(private val context: Context, private val scope: CoroutineScope) 
         record.run?.requestStop()
     }
 
+    /** 仍在运行的终端数量，跨全部工作区统计。 */
+    val aliveCount: Int get() = records.values.count { it.state.value.alive }
+
+    /** 主动退出：结束全部工作区的全部终端并等待进程回收，返回仍未退出的终端。 */
+    suspend fun shutdown(timeoutMs: Long = 6_000): List<String> {
+        held = true
+        living.forEach { it.requestStop() }
+        withTimeoutOrNull(timeoutMs) { living.toList().forEach { it.join() } }
+        return living.map { "终端 · ${it.record.workspaceName} ${it.record.state.value.number}" }
+    }
+
+    /** 重新打开应用后，已结束的终端恢复为可自动启动。 */
+    fun release() {
+        held = false
+        records.values.forEach { record ->
+            record.state.update { if (it.alive) it else it.copy(status = Status.IDLE, exitCode = null, error = null) }
+        }
+    }
+
     /** 兼容旧入口：结束当前选中工作区的会话。 */
     fun close() = terminate(selectedId)
 
@@ -240,6 +262,7 @@ class GuestPty(private val context: Context, private val scope: CoroutineScope) 
 
     /** 创建新一代 Run：先请求结束旧进程（不阻塞新会话），再同步创建 TerminalSession 并异步启动 Guest 进程。 */
     private fun launchRun(record: WorkspaceTerminal) {
+        if (held) return
         val previous = record.run
         if (previous != null) {
             record.run = null
@@ -365,7 +388,10 @@ class GuestPty(private val context: Context, private val scope: CoroutineScope) 
             session.initializeExternalEmulator(startCols, startRows)
         }
 
+        suspend fun join() { job?.join() }
+
         fun start() {
+            living += this
             job = scope.launch(Dispatchers.IO) {
                 var exitCode = -1
                 try {
@@ -400,6 +426,7 @@ class GuestPty(private val context: Context, private val scope: CoroutineScope) 
                 } finally {
                     outgoing.close()
                     resizeDebouncer.cancel()
+                    living -= this@Run
                 }
             }
         }

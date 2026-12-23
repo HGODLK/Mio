@@ -48,7 +48,6 @@ import java.util.Locale
 @Composable
 internal fun RuntimeSettingsSection(
     graph: AppGraph,
-    scrollState: ScrollState,
     logsExpanded: Boolean,
     onLogsExpandedChange: (Boolean) -> Unit,
 ) {
@@ -78,7 +77,7 @@ internal fun RuntimeSettingsSection(
         if (stickLogBottom && logScroll.maxValue > 0) logScroll.animateScrollTo(logScroll.maxValue)
     }
     LaunchedEffect(Unit) { graph.settings.refreshMemory() }
-    SettingsPage(scrollState) {
+    SettingsBlock {
         SettingsGroupTitle("Agent 主机", Modifier.searchTarget("runtime-host"))
         SettingsCard {
             SettingsRow(
@@ -140,7 +139,6 @@ internal fun RuntimeSettingsSection(
         message?.takeIf { it.isNotBlank() }?.let { text ->
             SettingsCaption(text, Modifier.padding(horizontal = 4.dp))
         }
-        DevicePreferences(graph)
         ToolchainPreferences(graph)
         SettingsGroupTitle("设备内存", Modifier.searchTarget("runtime-memory"))
         SettingsCard {

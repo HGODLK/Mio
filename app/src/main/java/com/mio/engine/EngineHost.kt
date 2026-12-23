@@ -127,6 +127,14 @@ class EngineHost(
 
     fun stop() = runCatching { controller.stop() }
 
+    /** 主动退出：取消在途重启并等待主机退出，返回仍在运行的对象。 */
+    internal suspend fun shutdown(timeoutMs: Long = 12_000): List<String> {
+        restartJob?.cancel()
+        return withContext(Dispatchers.IO) { controller.shutdown(timeoutMs) }
+    }
+
+    internal fun release() = controller.release()
+
     /**
      * 运行中配置（全盘挂载、原生系统提示词）变更后重启 Agent 主机：
      * 先请求停止并等待旧进程进入已停止阶段，再按最新设置启动；空闲时才由设置控制器调用。

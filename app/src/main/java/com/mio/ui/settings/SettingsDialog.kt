@@ -94,8 +94,9 @@ fun SettingsDialog(graph: AppGraph, onDismiss: () -> Unit) {
                 graph.shell.consumeDetailRequest()
             }
             "providers" -> {
-                graph.shell.openSettings(SettingsSection.MODELS)
-                route = SettingsRoute(SettingsSection.MODELS)
+                graph.shell.openSettings(SettingsSection.AGENTS)
+                route = SettingsRoute(SettingsSection.AGENTS)
+                search.id = "providers"
                 graph.shell.consumeDetailRequest()
             }
             else -> graph.shell.consumeDetailRequest()
@@ -146,7 +147,6 @@ fun SettingsDialog(graph: AppGraph, onDismiss: () -> Unit) {
                     fun onDetail(detail: String?) {
                         val section = route.section ?: SettingsCatalog.firstVisible()
                         route = SettingsRoute(section, detail)
-                        if (section == SettingsSection.MODELS) graph.shell.openSettings(SettingsSection.MODELS)
                     }
                     fun onBack() {
                         val next = route.back(wide) ?: return
@@ -192,6 +192,7 @@ fun SettingsDialog(graph: AppGraph, onDismiss: () -> Unit) {
                                         onQueryChange = { query = it },
                                         onSelectSection = ::onSelectSection,
                                         onOpenEntry = ::onOpenEntry,
+                                        onExit = graph.exit::request,
                                         modifier = Modifier
                                             .width(236.dp)
                                             .fillMaxHeight()
@@ -341,6 +342,7 @@ private fun SettingsPageFrame(
                     onQueryChange = onQueryChange,
                     onSelectSection = onSelectSection,
                     onOpenEntry = onOpenEntry,
+                    onExit = graph.exit::request,
                     scrollState = scrollMemory.rootState(),
                 )
                 else -> if (section == SettingsSection.AGENTS && detail == SubagentDetail) {
@@ -357,28 +359,30 @@ private fun SettingsPageFrame(
                 } else {
                     when (section) {
                         SettingsSection.APPEARANCE -> AppearanceSettingsSection(graph, scrollMemory.stateFor(section, null))
-                        SettingsSection.MODELS -> ProviderSettingsPage(
-                            graph = graph,
-                            scrollState = scrollMemory.stateFor(section, null),
-                            onAdd = { onDetail(ProviderDetailNew) },
-                            onEdit = { onDetail(providerDetailKeyFor(it.id)) },
-                        )
-                        SettingsSection.AGENTS -> AgentSettingsSection(graph, scrollMemory.stateFor(section, null)) { onDetail(SubagentDetail) }
-                        SettingsSection.PERSONALIZATION -> PersonalizationSettingsSection(graph, scrollMemory.stateFor(section, null), onDetail)
-                        SettingsSection.CHAT, SettingsSection.EXTENSIONS, SettingsSection.WORKSPACES, SettingsSection.INTERACTION, SettingsSection.STORAGE -> PreferencePage(graph, section, scrollMemory.stateFor(section, null), onDetail)
-                        SettingsSection.FILES -> FileAccessSettingsSection(graph, scrollMemory.stateFor(section, null))
-                        SettingsSection.RUNTIME -> RuntimeSettingsSection(
-                            graph = graph,
-                            scrollState = scrollMemory.stateFor(section, null),
-                            logsExpanded = runtimeLogsExpanded,
-                            onLogsExpandedChange = onRuntimeLogsExpandedChange,
-                        )
                         SettingsSection.ABOUT -> AboutSettingsSection(
                             scrollState = scrollMemory.stateFor(section, null),
                             onOpenRuntime = onOpenRuntime,
                         )
-                        SettingsSection.DEVICES -> ExtraSettings(graph, section, scrollMemory.stateFor(section, null))
-                        SettingsSection.GENERAL -> Unit
+                        else -> SettingsPage(scrollMemory.stateFor(section, null)) {
+                            when (section) {
+                                SettingsSection.AGENTS -> {
+                                    ProviderSettingsPage(
+                                        graph = graph,
+                                        onAdd = { onDetail(ProviderDetailNew) },
+                                        onEdit = { onDetail(providerDetailKeyFor(it.id)) },
+                                    )
+                                    AgentSettingsSection(graph) { onDetail(SubagentDetail) }
+                                }
+                                SettingsSection.PERMISSIONS -> PermissionSettings(graph) {
+                                    onOpenEntry(SettingsCatalog.entries.first { it.id == "file-access" })
+                                }
+                                SettingsSection.RUNTIME -> {
+                                    RuntimeSettingsSection(graph, runtimeLogsExpanded, onRuntimeLogsExpandedChange)
+                                    StorageOptions(graph, onDetail)
+                                }
+                                else -> PreferencePage(graph, section, onDetail)
+                            }
+                        }
                     }
                 }
             }

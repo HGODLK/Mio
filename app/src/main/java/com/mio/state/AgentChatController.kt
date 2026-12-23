@@ -105,6 +105,7 @@ class AgentChatController internal constructor(
     val modelSwitch: ModelSwitchCoordinator,
     private val library: com.mio.tools.Library,
     internal val usb: com.mio.usb.UsbDevices,
+    private val permissions: com.mio.state.permission.PermissionCenter,
 ) {
     enum class HostPhase { DISCONNECTED, CONNECTING, CONNECTED, FAILED }
     data class HostState(val phase: HostPhase = HostPhase.DISCONNECTED, val error: String? = null)
@@ -204,6 +205,11 @@ class AgentChatController internal constructor(
     var onWorkspaceChanged: ((String) -> Unit)? = null
     var reportAction: (String) -> Unit = {}
     private val pendingReplies = mutableSetOf<Pair<String, String>>()
+    /** 按统一策略自动应答工具审批，不处理提问与计划确认。 */
+    internal val autoApproval = com.mio.state.permission.AutoApproval(permissions, scope,
+        pending = { transcripts.mapValues { it.value.pendingApprovals } },
+        workspace = { threads.thread(it)?.projectId },
+        approve = { thread, gate -> approveGate(thread, gate) })
     internal var modelProfiles: () -> List<ProviderRecord> = { emptyList() }
 
     /** 子代理名册、子代理自己的对话展开与历史分页；只消费既有 subagent.* 事件和 subagent-stop / subagent-history。 */
@@ -557,6 +563,7 @@ class AgentChatController internal constructor(
                 }
                 queuedInputs.update { it - threadId }
                 runtime.closedReason = push.reason
+                permissions.forgetThread(threadId)
                 setThreadRunning(threadId, false)
                 val transcript = transcripts.getOrPut(threadId) { AgentTranscript() }
                 transcript.applyEvent(JSONObject().put("type", "notice").put("level", "info").put("text", closedText(push.reason)))
@@ -613,6 +620,7 @@ class AgentChatController internal constructor(
 
     private fun updateThread(threadId: String, transcript: AgentTranscript) {
         library.usage.update { it + (threadId to (transcript.contextUsed to transcript.contextMax)) }
+        autoApproval.check(threadId)
         val thread = threads.thread(threadId) ?: return
         val prefix = thread.editContext
         // 主机窗口 = 当前 transcript 已折叠出的消息；旧版 Claude 过时提示不算有效窗口内容（老数据在线打开时一并清掉）。
@@ -1924,6 +1932,8 @@ class AgentChatController internal constructor(
     }
 
     private fun releaseThread(threadId: String) {
+        permissions.forgetThread(threadId)
+        autoApproval.forget(threadId)
         waiting.clear(threadId)
         setThreadRunning(threadId, false)
         autoOpenJobs.remove(threadId)?.cancel()

@@ -77,7 +77,10 @@ internal fun PilotBar(graph: AppGraph, recoveryTick: Int = 0) {
                 if (current.pending) SettingsChoice("允许本轮", true, requests::allow)
             }
             if (current.pending) {
-                SettingsChoice("允许本次对话", false, requests::allowConversation)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SettingsChoice("本会话无需询问", false, requests::allowConversation)
+                    SettingsChoice("权限设置", false, { graph.shell.openSettings(com.mio.state.SettingsSection.PERMISSIONS) })
+                }
                 Text(
                     current.title + " · " + current.action + " " + current.url,
                     maxLines = 2,
@@ -86,7 +89,7 @@ internal fun PilotBar(graph: AppGraph, recoveryTick: Int = 0) {
                     fontSize = DeskType.detail,
                 )
                 Text(
-                    "允许在当前标签页读取、截图、调整视口与缩放、点击和输入。直接操作网页或点“接管”会立即停止 Agent。敏感操作请接管。",
+                    "允许在当前网页读取、截图、调整视口与缩放、点击和输入。直接操作网页或点“接管”会立即停止 Agent。敏感操作请接管。",
                     color = palette.textSecondary,
                     fontSize = DeskType.caption,
                 )

@@ -47,7 +47,7 @@ object DeskNotifications {
     }
 
     fun post(context: Context, signal: BackgroundTaskSignal): Boolean {
-        if (!canPost(context)) return false
+        if (com.mio.state.exit.ExitMarker.exited || !canPost(context)) return false
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
         ensureChannels(manager)
         val copy = NotificationCopy.of(signal)
