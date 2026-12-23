@@ -94,9 +94,6 @@ internal class SidebarUiState {
     /** 搜索页查询词保留到下次打开搜索，返回主页不清空。 */
     var searchQuery by mutableStateOf("")
 
-    /** Agent 任务页是否只看运行中。 */
-    var tasksOnlyRunning by mutableStateOf(true)
-
     fun open(page: SidebarPage) {
         stack = sidebarPush(stack, page)
     }

@@ -32,6 +32,8 @@ class AgentHostService : Service() {
             startForeground(NOTIFICATION_ID, notification)
         }
         running = true
+        // 系统回收后重建服务时，一并恢复 Agent 主机。
+        (application as? com.mio.DeskOneApplication)?.container?.wakeHost()
         return START_STICKY
     }
 
@@ -58,12 +60,10 @@ class AgentHostService : Service() {
 
         val active: Boolean get() = running
 
-        fun begin(context: Context) {
-            if (running) return
-            runCatching {
-                ContextCompat.startForegroundService(context, Intent(context, AgentHostService::class.java).setAction(ACTION_END + ".START"))
-            }
-        }
+        /** 返回系统是否允许启动；后台启动可能被拒绝。 */
+        fun begin(context: Context): Boolean = running || runCatching {
+            ContextCompat.startForegroundService(context, Intent(context, AgentHostService::class.java).setAction(ACTION_END + ".START"))
+        }.isSuccess
 
         fun end(context: Context) {
             runCatching { context.startService(Intent(context, AgentHostService::class.java).setAction(ACTION_END)) }

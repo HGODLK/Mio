@@ -15,7 +15,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 应用级后台提醒观察器：只订阅现有 StateFlow，不改 AgentChatController / AppContainer。
- * 由 MainActivity 启动一次（进程内幂等），在 container.scope 上持续运行到进程结束。
+ * 由 MainActivity 或计划唤醒启动一次（进程内幂等），在 container.scope 上持续运行到进程结束。
  */
 object BackgroundTaskNotifier {
     private val started = AtomicBoolean(false)
@@ -38,7 +38,8 @@ object BackgroundTaskNotifier {
             combine(
                 current.threads.threads, current.agent.runningThreads, foreground, current.agent.subagents.states,
             ) { threads, running, inForeground, children ->
-                inForeground to tracker.update(threads, running, inForeground, children)
+                val tracked = current.tasks.store.state.value.runs.filter { it.state.active }.mapNotNullTo(HashSet()) { it.thread }
+                inForeground to tracker.update(threads, running, inForeground, children, tracked)
             }.collect { (inForeground, signals) ->
                 if (inForeground) {
                     if (!wasForeground) DeskNotifications.cancelAll(app)

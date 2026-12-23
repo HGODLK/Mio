@@ -41,6 +41,8 @@ class BackgroundTaskTracker {
         runningNow: Set<String>,
         foreground: Boolean,
         children: Map<String, ThreadSubagentState> = emptyMap(),
+        /** 由任务中心跟踪的会话：回合结束不等于任务完成，由任务自己提醒。 */
+        tracked: Set<String> = emptySet(),
     ): List<BackgroundTaskSignal> {
         if (foreground) {
             running = runningNow
@@ -87,7 +89,7 @@ class BackgroundTaskTracker {
         if (finished.isNotEmpty()) {
             for (threadId in finished) {
                 val thread = byId[threadId] ?: continue
-                if (thread.archived) continue
+                if (thread.archived || threadId in tracked) continue
                 val last = thread.messages.lastOrNull()
                 // 被中断/停止的回合不算“已完成”，避免发出误导通知。
                 if (last?.interrupted == true) continue

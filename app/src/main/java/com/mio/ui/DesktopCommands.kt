@@ -11,7 +11,7 @@ internal enum class DesktopCommand(val title: String, val key: Int, val shortcut
     PALETTE("命令与会话", KeyEvent.KEYCODE_K, "Ctrl K"),
     QUICK_OPEN("快速打开文件", KeyEvent.KEYCODE_P, "Ctrl P"),
     REVIEW("审查 Git 变更", KeyEvent.KEYCODE_G, "Ctrl G"),
-    TASKS("Agent 任务", KeyEvent.KEYCODE_J, "Ctrl J"),
+    TASKS("任务中心", KeyEvent.KEYCODE_J, "Ctrl J"),
     NEXT("切换对话", KeyEvent.KEYCODE_TAB, "Ctrl Tab"),
     NEW("新建对话", KeyEvent.KEYCODE_N, "Ctrl N"),
     INPUT("聚焦输入框", KeyEvent.KEYCODE_L, "Ctrl L"),
@@ -28,10 +28,7 @@ internal enum class DesktopCommand(val title: String, val key: Int, val shortcut
             PALETTE -> shell.setCommands(true)
             QUICK_OPEN -> shell.setFiles(true)
             REVIEW -> shell.setReview(true)
-            TASKS -> if (graph.agent.runningThreads.value.isNotEmpty() || graph.agent.subagents.states.value.values.any { it.runningCount > 0 }) {
-                shell.setSidebar(true)
-                com.mio.ui.sidebar.SidebarNavigation.openTasks()
-            }
+            TASKS -> com.mio.task.TaskNavigation.open(graph)
             NEXT -> {
                 val repo = graph.threads
                 val current = repo.selectedThreadId.value

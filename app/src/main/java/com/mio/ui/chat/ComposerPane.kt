@@ -470,6 +470,7 @@ fun ComposerPane(
                     AnchoredPopup(expanded = addExpanded, onDismiss = { addExpanded = false }, anchorBounds = plusAnchor, alignEnd = false, modifier = Modifier.width(210.dp)) {
                         PopupCard {
                             PopupOption("工具与资料库", "上下文、MCP、备份与产物", false) { actions.panel = Page.HOME; addExpanded = false }
+                            PopupOption("完成条件", "达标才算完成，可自动修复", false, enabled = editingThis == null) { com.mio.ui.task.GoalEditing.thread.value = thread.id; addExpanded = false }
                             PopupOption("引用文件", null, false) { mention = displayField.selection; addExpanded = false }
                             val imageDisabledReason = when {
                                 !supportsImages -> "当前模型不支持图片"

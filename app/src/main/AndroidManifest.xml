@@ -14,6 +14,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 定时计划：开机后重新登记；准时唤醒需用户在系统设置中允许，未允许时由系统择机。 -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <!-- Android 11+ 设备文件夹选择器所需；仅用于用户主动选择/同步设备目录，不自动赋予 Agent 整个设备权限。 -->
     <uses-permission
         android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
@@ -76,6 +79,20 @@
         <receiver
             android:name=".notification.NotificationReplyReceiver"
             android:exported="false" />
+
+        <!-- 默认停用，存在启用的计划时才由调度器打开。 -->
+        <receiver
+            android:name=".task.PlanReceiver"
+            android:enabled="false"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
 
         <provider
             android:name="com.mio.ui.office.OfficeReadProvider"

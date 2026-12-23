@@ -29,13 +29,13 @@ internal fun normalizePaneRatio(ratio: Float): Float =
 internal fun minPaneWidth(tab: WorkbenchTab): Float = when (tab) {
     WorkbenchTab.CHAT -> 360f
     WorkbenchTab.BROWSER, WorkbenchTab.CODE, WorkbenchTab.DOCUMENTS, WorkbenchTab.OFFICE, WorkbenchTab.TERMINAL,
-    WorkbenchTab.SERIAL, WorkbenchTab.USB, WorkbenchTab.BLUETOOTH, WorkbenchTab.NETWORK -> 320f
+    WorkbenchTab.SERIAL, WorkbenchTab.USB, WorkbenchTab.BLUETOOTH, WorkbenchTab.NETWORK, WorkbenchTab.TASKS -> 320f
 }
 
 internal fun minPaneHeight(tab: WorkbenchTab): Float = when (tab) {
     WorkbenchTab.CHAT -> 300f
     WorkbenchTab.TERMINAL, WorkbenchTab.SERIAL, WorkbenchTab.USB, WorkbenchTab.BLUETOOTH, WorkbenchTab.NETWORK -> 220f
-    WorkbenchTab.BROWSER, WorkbenchTab.CODE, WorkbenchTab.DOCUMENTS, WorkbenchTab.OFFICE -> 260f
+    WorkbenchTab.BROWSER, WorkbenchTab.CODE, WorkbenchTab.DOCUMENTS, WorkbenchTab.OFFICE, WorkbenchTab.TASKS -> 260f
 }
 
 /** 空间不足时优先保证哪一侧：会话所在的一侧优先，其次按比例压缩。 */

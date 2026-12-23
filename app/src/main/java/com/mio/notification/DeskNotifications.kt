@@ -35,7 +35,7 @@ object DeskNotifications {
     private const val CHANNEL_TASKS = "deskone-background-tasks"
     private const val CHANNEL_AUTH = "deskone-pending-auth"
     private const val NOTIFICATION_ID = 3210
-    private const val TAG_PREFIX = "deskone-bg-"
+    internal const val TAG_PREFIX = "deskone-bg-"
     private const val REQUEST_CODE_BASE = 4200
 
     fun canPost(context: Context): Boolean {
@@ -110,6 +110,12 @@ object DeskNotifications {
             val tag = item.tag ?: continue
             if (tag.startsWith(TAG_PREFIX)) manager.cancel(tag, item.id)
         }
+    }
+
+    /** 任务通知复用现有两个渠道。 */
+    internal fun channel(context: Context, attention: Boolean): String {
+        context.getSystemService(NotificationManager::class.java)?.let(::ensureChannels)
+        return if (attention) CHANNEL_AUTH else CHANNEL_TASKS
     }
 
     private fun ensureChannels(manager: NotificationManager) {

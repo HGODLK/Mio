@@ -13,7 +13,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 enum class WorkbenchTab(val label: String) { CODE("文件"), BROWSER("浏览器"), OFFICE("Office"), DOCUMENTS("文档"), TERMINAL("终端与设备"), CHAT("会话"),
-    SERIAL("串口"), USB("USB"), BLUETOOTH("蓝牙"), NETWORK("局域网") }
+    SERIAL("串口"), USB("USB"), BLUETOOTH("蓝牙"), NETWORK("局域网"),
+    TASKS("任务中心") }
 enum class SettingsSection(val label: String) {
     GENERAL("设置"),
     INTERACTION("通用"),

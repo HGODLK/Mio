@@ -30,6 +30,7 @@ class MainActivity : ComponentActivity() {
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
     private var pendingNotificationThreadId: String? = null
     private var pendingNotificationRetry: String? = null
+    private var pendingTaskRun: String? = null
     private var resumed = false
 
     internal var closeOfficeChild: ((android.app.Activity) -> Boolean)? = null
@@ -125,6 +126,10 @@ class MainActivity : ComponentActivity() {
 
     private fun readNotificationIntent(intent: Intent?) {
         val safeIntent = intent ?: return
+        safeIntent.getStringExtra(com.mio.notification.TaskNotifications.EXTRA_RUN)?.let {
+            pendingTaskRun = it
+            safeIntent.removeExtra(com.mio.notification.TaskNotifications.EXTRA_RUN)
+        }
         val threadId = safeIntent.getStringExtra(DeskNotifications.EXTRA_THREAD_ID)?.takeIf { it.isNotBlank() } ?: return
         pendingNotificationThreadId = threadId
         pendingNotificationRetry = DeskNotifications.takeRetry(threadId, safeIntent.getStringExtra(DeskNotifications.EXTRA_QUICK_RETRY))
@@ -135,9 +140,11 @@ class MainActivity : ComponentActivity() {
 
     /** 打开通知对应的线程；等初始化完成并显示工作台后再消费。 */
     private fun consumeNotificationIntent() {
-        val threadId = pendingNotificationThreadId ?: return
         val graph = container.graph ?: return
         if (!graph.initialization.revealed.value) return
+        pendingTaskRun?.let { com.mio.task.TaskNavigation.fromNotification(graph, it) }
+        pendingTaskRun = null
+        val threadId = pendingNotificationThreadId ?: return
         pendingNotificationThreadId = null
         val retry = pendingNotificationRetry
         pendingNotificationRetry = null

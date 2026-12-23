@@ -71,6 +71,7 @@ import com.mio.core.model.MessageRole
 import com.mio.core.model.SendState
 import com.mio.data.workspace.OfficeFileTypes
 import com.mio.state.WorkbenchTab
+import com.mio.task.sendInput
 import com.mio.theme.LocalDeskPalette
 import com.mio.ui.components.AnchoredPopup
 import com.mio.ui.components.DeskBackdropGlass
@@ -312,6 +313,7 @@ fun ChatPane(
                     draft = com.mio.state.exit.ExitDrafts.merge(draft, listOf(text))
                     ChatDraftMemory.put(thread.id, draft)
                 }
+                if (childTarget == null) com.mio.ui.task.GoalBar(graph, thread)
                 AgentComposerGate(graph, thread) { locked ->
                     if (thread.isDraft) DraftWorkspace(graph, thread, project.name)
                     ComposerPane(
@@ -342,7 +344,7 @@ fun ChatPane(
                             } else {
                                 val text = draft.trim()
                                 if (text.isNotEmpty() || images.isNotEmpty()) {
-                                    val accepted = graph.agent.enqueueOrSend(thread.id, text, images)
+                                    val accepted = graph.sendInput(thread.id, text, images)
                                     if (accepted && thread.messages.isEmpty()) {
                                         graph.threads.thread(thread.id)?.messages?.firstOrNull()?.let { ChatAnimationMemory.expectFirst(thread.id, it.id) }
                                     }

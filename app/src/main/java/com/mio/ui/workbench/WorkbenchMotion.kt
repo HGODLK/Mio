@@ -42,7 +42,7 @@ internal object WorkbenchMotion {
  */
 internal fun toolEnterDirection(tab: WorkbenchTab): Int = when (tab) {
     WorkbenchTab.CODE -> -1
-    WorkbenchTab.BROWSER -> 1
+    WorkbenchTab.BROWSER, WorkbenchTab.TASKS -> 1
     WorkbenchTab.DOCUMENTS, WorkbenchTab.OFFICE -> 2
     WorkbenchTab.TERMINAL, WorkbenchTab.SERIAL, WorkbenchTab.USB, WorkbenchTab.BLUETOOTH, WorkbenchTab.NETWORK -> 2
     WorkbenchTab.CHAT -> 0

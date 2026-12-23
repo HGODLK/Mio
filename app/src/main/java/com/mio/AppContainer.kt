@@ -32,6 +32,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -63,6 +64,8 @@ data class AppGraph(
     val workspaceManager: WorkspaceManagerController,
     val initialization: AgentInitializationController,
     val exit: com.mio.state.exit.ExitCoordinator,
+    val tasks: com.mio.task.TaskCenter,
+    val plans: com.mio.task.PlanScheduler,
 )
 
 /** 应用级依赖容器。所有持久化与网络控制器在这里一次性接线，UI 不直接创建全局状态。 */
@@ -82,6 +85,10 @@ class AppContainer(private val app: Application) {
         private set
     private val started = AtomicBoolean(false)
 
+    /** 任务记录按顺序写盘，不占用主线程；写入失败会在下次更新时重试。 */
+    private val taskWriter: (Runnable) -> Unit = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "mio-tasks") }
+        .let { executor -> { job -> executor.execute { runCatching { job.run() } } } }
+
     private val exitActions = com.mio.state.exit.MioExit(app, cdpProxy) { checkNotNull(graph) }
 
     init {
@@ -90,12 +97,33 @@ class AppContainer(private val app: Application) {
 
     /** 用户打开界面：解除主动退出状态。系统复用旧进程与全新进程都从这里恢复，各只启动一次。 */
     fun onOpened() {
+        if (com.mio.state.exit.ExitMarker.exited) reopened = true
         if (com.mio.state.exit.ExitMarker.exited && graph == null) {
             com.mio.state.exit.ExitMarker.set(false)
             cdpProxy.start()
         }
         graph?.exit?.onReopened()
+        wakeHost()
         start()
+    }
+
+    // 主动退出后重新打开：期间错过的计划只登记，不立即执行。
+    private var reopened = false
+    private var hostWanted = false
+
+    /** 界面、前台服务或任务需要时才启动 Agent 主机；开机登记计划不会带起它。 */
+    fun wakeHost() {
+        hostWanted = true
+        graph?.initialization?.takeIf { it.state.value == com.mio.state.initialization.AgentInitializationState.Idle }?.start()
+    }
+
+    /** 计划唤醒用：等待容器就绪并接上后台提醒。 */
+    internal suspend fun backgroundGraph(): AppGraph? {
+        if (com.mio.state.exit.ExitMarker.exited) return null
+        start()
+        bootstrap.first { it.ready || it.error != null }
+        com.mio.notification.BackgroundTaskNotifier.start(app, scope, bootstrap) { graph }
+        return graph
     }
 
     fun start() {
@@ -203,6 +231,13 @@ class AppContainer(private val app: Application) {
                 pty.select(initialProject)
                 settingsController.refreshMemory()
 
+                val tasks = com.mio.task.TaskCenter(scope, com.mio.task.TaskStore(java.io.File(app.filesDir, "state/tasks.json"), later = taskWriter),
+                    com.mio.task.MioTaskHost(app, threadRepository, agentController, engineHost, settingsController.agentBackend::value,
+                        ::wakeHost, shell::showToast, workspaceRepository))
+                val plans = com.mio.task.PlanScheduler(app, scope, tasks, threadRepository::project) { plan ->
+                    threadRepository.thread(plan.thread.orEmpty())?.let { !it.archived && it.backend == plan.backend && it.projectId == plan.project } == true
+                }
+
                 graph = AppGraph(
                     library = library,
                     shell = shell,
@@ -224,13 +259,17 @@ class AppContainer(private val app: Application) {
                     workspaceManager = workspaceManager,
                     initialization = initializationController,
                     exit = com.mio.state.exit.ExitCoordinator(scope, exitActions),
+                    tasks = tasks,
+                    plans = plans,
                 )
                 exitActions.restoreDrafts()
                 com.mio.notification.ReplyDrafts.of(app).reconcile(threadRepository.threads.value)
                 _bootstrap.value = BootstrapState(ready = true)
                 agentController.initialize()
                 toolchainController.start()
-                initializationController.start()
+                if (hostWanted) initializationController.start()
+                tasks.start()
+                plans.start(resumed = reopened)
             } catch (error: Exception) {
                 _bootstrap.value = BootstrapState(ready = false, error = "初始化失败：${error.message ?: "未知错误"}")
             }

@@ -31,6 +31,8 @@ internal class MioExit(private val context: Context, private val cdp: CdpLoopbac
                 val children = g.agent.subagents.states.value.filterKeys { it !in running }.values.sumOf { it.runningCount }
                 if (children > 0) add("$children 个子代理")
                 if (g.pty.aliveCount > 0) add("${g.pty.aliveCount} 个终端及其中的命令")
+                val plans = g.tasks.store.state.value.plans.count { it.enabled }
+                if (plans > 0) add("$plans 个定时计划在重新打开前不会触发")
                 if (devices > 0) add("$devices 个串口或蓝牙连接")
                 if (queued.isNotEmpty()) add("${queued.size} 条排队消息会转为草稿，不会发送" +
                     if (queued.any { it.images.isNotEmpty() }) "；其中的图片需重新添加" else "")
@@ -77,6 +79,8 @@ internal class MioExit(private val context: Context, private val cdp: CdpLoopbac
 
     override fun close() {
         ExitMarker.set(true)
+        graph().plans.suspendAll()
+        graph().tasks.suspendAll()
         graph().initialization.shutdown()
     }
 
@@ -88,6 +92,7 @@ internal class MioExit(private val context: Context, private val cdp: CdpLoopbac
         cdp.start()
         g.initialization.restart()
         g.agent.usb.refresh()
+        g.plans.start(resumed = true)
     }
 
     override val steps = listOf(

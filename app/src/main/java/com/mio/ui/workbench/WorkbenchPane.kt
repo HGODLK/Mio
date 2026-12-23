@@ -40,6 +40,10 @@ internal fun ToolPane(graph: AppGraph, tab: WorkbenchTab, title: Modifier = Modi
         WorkbenchTab.OFFICE -> OfficeTabPane(graph, Modifier.fillMaxSize())
         WorkbenchTab.TERMINAL -> DeviceHub(graph, title)
         WorkbenchTab.SERIAL, WorkbenchTab.USB, WorkbenchTab.BLUETOOTH, WorkbenchTab.NETWORK -> com.mio.usb.DevicePage(graph, tab)
+        WorkbenchTab.TASKS -> com.mio.ui.task.TaskCenterPane(graph, Modifier.fillMaxSize()) { thread ->
+            graph.threads.selectThread(thread.id)
+            graph.shell.revealChat()
+        }
         WorkbenchTab.CHAT -> Unit
     }
 }

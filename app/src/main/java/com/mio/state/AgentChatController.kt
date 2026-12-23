@@ -2232,7 +2232,12 @@ class AgentChatController internal constructor(
         }
     }
 
-    private suspend fun performModelSwitch(threadId: String, target: String): Result<String> {
+    /** 为后台任务会话选定模型；只影响这个会话，不改变默认模型。 */
+    internal suspend fun useModel(threadId: String, model: String) {
+        modelSwitch.switchModel(threadId, model) { performModelSwitch(threadId, model, remember = false) }?.getOrThrow()
+    }
+
+    private suspend fun performModelSwitch(threadId: String, target: String, remember: Boolean = true): Result<String> {
         val opened = ensureChannel() ?: return Result.failure(IllegalStateException(unavailableMessage()))
         val thread = threads.thread(threadId) ?: return Result.failure(IllegalStateException("对话不存在"))
         val existingRuntime = runtimes[threadId]
@@ -2285,8 +2290,8 @@ class AgentChatController internal constructor(
             caps = verifySource(caps)
             if (!equivalentModel(thread, caps, target)) error("后端未确认 $target 仍在当前来源生效")
             publishCapabilities(threadId, caps)
-            choices.saveDefault(thread, "model", target)
-            if (caps.validEffort(caps.effort) != null) choices.remember(thread, caps)
+            if (remember) choices.saveDefault(thread, "model", target)
+            if (remember && caps.validEffort(caps.effort) != null) choices.remember(thread, caps)
             return Result.success(target)
         } catch (error: CancellationException) {
             throw error

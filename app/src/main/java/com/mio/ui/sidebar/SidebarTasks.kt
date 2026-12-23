@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material3.Icon
@@ -39,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mio.AppGraph
 import com.mio.motion.deskTween
+import com.mio.state.isPhone
 import com.mio.core.model.AgentTask
 import com.mio.core.model.ChatThread
 import com.mio.core.model.Project
@@ -166,7 +166,7 @@ internal fun SidebarRunningTasksEntry(
                 ) {
                     Icon(Icons.Rounded.Dashboard, null, tint = palette.accent, modifier = Modifier.size(15.dp))
                     Text(
-                        "Agent 任务 · 运行中 $taskCount",
+                        "任务 · 运行中 $taskCount",
                         color = palette.textPrimary,
                         fontSize = DeskType.detail,
                         fontWeight = FontWeight.Medium,
@@ -200,7 +200,7 @@ internal fun SidebarRunningTasksEntry(
     }
 }
 
-/** 内部任务页：按工作区与会话分组展示全部/运行中任务，待授权优先，支持停止、追加与跳转。 */
+/** 侧栏里的任务中心，可转成独立窗口。 */
 @Composable
 internal fun SidebarTasksPage(
     graph: AppGraph,
@@ -210,81 +210,24 @@ internal fun SidebarTasksPage(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalDeskPalette.current
-    val threads by graph.threads.threads.collectAsState()
-    val projects by graph.threads.projects.collectAsState()
-    val running = activeTaskThreads(graph)
     val shell by graph.shell.state.collectAsState()
     val notice by graph.agent.notice.collectAsState()
-    val groups = remember(threads, projects, running, uiState.tasksOnlyRunning) {
-        groupSidebarTasks(threads, projects, running, includeOnlyRunning = uiState.tasksOnlyRunning)
-    }
-    val pending = groups.sumOf { group -> group.tasks.count { it.task.gate != null || it.task.question != null } }
     Column(modifier.fillMaxSize()) {
-        SidebarPageHeader("Agent 任务", onBack = { uiState.back() }, onCollapse = onCollapse)
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                "${running.size} 个活动会话 · $pending 项待处理",
-                color = palette.textSecondary,
-                fontSize = DeskType.caption,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                if (uiState.tasksOnlyRunning) "显示全部" else "只看运行中",
-                color = palette.accent,
-                fontSize = DeskType.caption,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable { uiState.tasksOnlyRunning = !uiState.tasksOnlyRunning }
-                    .padding(horizontal = 6.dp, vertical = 5.dp),
-            )
+        SidebarPageHeader("任务中心", onBack = { uiState.back() }, onCollapse = onCollapse)
+        if (!shell.isPhone) SidebarTextAction("在独立窗口打开", modifier = Modifier.padding(start = 6.dp)) {
+            uiState.back()
+            graph.shell.selectTab(com.mio.state.WorkbenchTab.TASKS)
         }
-        shell.toast?.let {
-            Text(it.text, color = palette.approval, fontSize = DeskType.caption, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
+        (shell.toast?.text ?: notice)?.let {
+            Text(it, color = palette.approval, fontSize = DeskType.caption, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.clickable { graph.agent.clearNotice() }.padding(horizontal = 12.dp, vertical = 2.dp))
         }
-        notice?.let {
-            Text(
-                it,
-                color = palette.approval,
-                fontSize = DeskType.caption,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .padding(horizontal = 12.dp, vertical = 2.dp)
-                    .clickable { graph.agent.clearNotice() },
-            )
-        }
-        Column(
-            Modifier.weight(1f).fillMaxWidth()
-                .verticalScroll(uiState.scrollMemory.stateFor(uiState.page))
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            if (groups.isEmpty()) {
-                SidebarSectionHint(if (uiState.tasksOnlyRunning) "暂无运行中的任务" else "暂无任务")
-            }
-            groups.forEach { group ->
-                key(group.projectId) {
-                    SidebarSectionHeading(group.title)
-                    group.tasks.forEach { task ->
-                        key(task.thread.id) {
-                            SidebarTaskRow(graph = graph, task = task, onJump = {
-                                graph.agent.selectSubagent(task.thread.id, null)
-                                onJump(task.thread)
-                            })
-                        }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                }
-            }
-        }
+        com.mio.ui.task.TaskCenterPane(graph, Modifier.weight(1f).fillMaxWidth(), onJump)
     }
 }
 
 @Composable
-private fun SidebarTaskRow(
+internal fun SidebarTaskRow(
     graph: AppGraph,
     task: SidebarTask,
     onJump: () -> Unit,

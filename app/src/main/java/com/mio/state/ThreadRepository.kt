@@ -113,6 +113,16 @@ class ThreadRepository(
         return created
     }
 
+    /** 后台任务的独立会话：不切换用户当前的选择，也不占用草稿。 */
+    internal fun createTask(projectId: String, backend: AgentBackend, source: com.mio.core.model.ModelSourceRef?, title: String): ChatThread {
+        val created = ChatThread(id = "task-" + UUID.randomUUID(), projectId = projectId, title = title, backend = backend,
+            modelSource = source?.source, modelChannelId = source?.channelId, modelChannelName = source?.channelName,
+            titleKind = com.mio.core.model.TitleKind.MANUAL)
+        _threads.update { listOf(created) + it }
+        schedulePersist()
+        return created
+    }
+
     fun bindDraft(threadId: String, projectId: String): Boolean {
         val source = thread(threadId) ?: return false
         if (project(projectId) == null || !source.canRebind()) return false
