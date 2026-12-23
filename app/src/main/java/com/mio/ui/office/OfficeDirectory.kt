@@ -31,7 +31,7 @@ internal fun inDirectory(path: String, folder: String?): Boolean =
     folder == null || path.substringBeforeLast('/', "") == folder
 
 @Composable
-internal fun OfficeDirectory(controller: com.mio.state.OfficeController, project: String, files: List<WorkspaceFile>, selected: String?, open: (String) -> Unit) {
+internal fun OfficeDirectory(controller: com.mio.state.OfficeController, project: String, files: List<WorkspaceFile>, selected: String?, quote: (String) -> com.mio.ui.quote.QuotePayload?, open: (String) -> Unit) {
     var query by remember(project) { mutableStateOf("") }
     var folder by remember(project) { mutableStateOf<String?>(null) }
     var choosing by remember(project) { mutableStateOf(false) }
@@ -69,7 +69,7 @@ internal fun OfficeDirectory(controller: com.mio.state.OfficeController, project
                 LazyColumn(Modifier.fillMaxSize().officeSelection(list, index), state = list) {
                     if (visible.isEmpty()) item { Text("没有匹配文件", color = palette.textMuted, modifier = Modifier.padding(8.dp)) }
                     items(visible, key = { it.relativePath }) { file ->
-                        OfficeFileRow(file, file.relativePath == selected) {
+                        OfficeFileRow(file, file.relativePath == selected, { quote(file.relativePath) }) {
                             if (file.relativePath != selected) open(file.relativePath)
                         }
                     }

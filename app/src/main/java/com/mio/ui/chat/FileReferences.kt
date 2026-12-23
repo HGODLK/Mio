@@ -51,10 +51,12 @@ internal class FileReferences(private val color: Color) : VisualTransformation {
                 plain(it.range.first)
                 val start = length
                 val end = it.range.last + 1
-                val name = it.value.drop(1).trim('"').substringAfterLast('/')
+                val inner = it.value.drop(1).trim('"')
+                val quoted = com.mio.ui.quote.quoteLabel(inner)
+                val name = quoted ?: inner.substringAfterLast('/')
                 // 全角空位与文件名绑定，绘制位置跟随文本排版、换行和滚动。
                 append("\u3000\u2060\u00a0")
-                addStringAnnotation("file-icon", it.value.drop(1).trim('"'), start, start + 1)
+                addStringAnnotation("file-icon", quoted?.substringBefore(':') ?: inner, start, start + 1)
                 withStyle(SpanStyle(color = color, textDecoration = TextDecoration.Underline)) { append(name) }
                 for (i in start + 1..length) back.add(if (i - start < length - i) pos else end)
                 for (i in pos + 1..end) forward[i] = if (i - pos < end - i) start else length
@@ -70,7 +72,8 @@ internal class FileReferences(private val color: Color) : VisualTransformation {
 }
 
 @Composable
-internal fun referenceIcons(layout: State<TextLayoutResult?>): Modifier {
+internal fun referenceIcons(layout: State<TextLayoutResult?>, drop: State<Int?>): Modifier {
+    val caret = LocalDeskPalette.current.accent
     val dark = LocalDeskPalette.current.base.luminance() < .4f
     val cache = remember(dark) { android.util.LruCache<Pair<String, Int>, androidx.compose.ui.graphics.ImageBitmap>(32) }
     return Modifier.drawWithCache {
@@ -87,6 +90,11 @@ internal fun referenceIcons(layout: State<TextLayoutResult?>): Modifier {
         onDrawWithContent {
             drawContent()
             icons.forEach { (image, origin) -> drawImage(image, origin) }
+            // 拖动引用时标出将要插入的位置。
+            drop.value?.takeIf { result != null && it <= result.layoutInput.text.length }?.let {
+                val line = checkNotNull(result).getCursorRect(it)
+                drawRoundRect(caret, Offset(line.left - 1.dp.toPx(), line.top), androidx.compose.ui.geometry.Size(2.5.dp.toPx(), line.height), androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()))
+            }
         }
     }
 }

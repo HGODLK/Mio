@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mio.motion.deskTween
 import com.mio.AppGraph
+import com.mio.ui.quote.quotePath
 import com.mio.core.model.DocxBlock
 import com.mio.core.model.OfficeDocument
 import com.mio.core.model.SheetPreview
@@ -141,7 +142,8 @@ fun OfficeTabPane(graph: AppGraph, modifier: Modifier = Modifier, documents: Boo
             togglePreview = { embedded = !embedded }, enterFullscreen = { immersive = true })
         DeskDivider()
         Row(Modifier.weight(1f).fillMaxWidth()) {
-            OfficeDirectory(controller, state.projectId, state.files, state.selectedPath, controller::selectFile)
+            OfficeDirectory(controller, state.projectId, state.files, state.selectedPath,
+                { path -> graph.workspace.quotePath(path, false)?.let { com.mio.ui.quote.QuotePayload(listOf(it)) } }, controller::selectFile)
             Box(Modifier.width(1.dp).fillMaxHeight().background(palette.subtle))
             val content = Modifier.weight(1f).fillMaxHeight().retainedSwitch(
                 state.projectId to selected,
@@ -184,11 +186,11 @@ fun OfficeTabPane(graph: AppGraph, modifier: Modifier = Modifier, documents: Boo
 }
 
 @Composable
-internal fun OfficeFileRow(file: WorkspaceFile, selected: Boolean, onClick: () -> Unit) {
+internal fun OfficeFileRow(file: WorkspaceFile, selected: Boolean, quote: () -> com.mio.ui.quote.QuotePayload?, onClick: () -> Unit) {
     val palette = LocalDeskPalette.current
     val nameColor = if (selected) palette.textPrimary else palette.textSecondary
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
-        .fileDrag(file.relativePath, 21).selectable(selected = selected, interactionSource = null, indication = null, onClick = onClick)) {
+        .fileDrag(file.relativePath, 21, quote).selectable(selected = selected, interactionSource = null, indication = null, onClick = onClick)) {
         Column(Modifier.padding(horizontal = 10.dp, vertical = 9.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 com.mio.ui.components.FileSymbol(file.relativePath, 22.dp)

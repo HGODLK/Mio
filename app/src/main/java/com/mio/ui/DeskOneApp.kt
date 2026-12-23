@@ -50,6 +50,7 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mio.AppContainer
 import com.mio.AppGraph
+import com.mio.ui.command.handleShortcut
 import com.mio.core.model.DeskLayoutMode
 import com.mio.core.model.UiScalePolicy
 import com.mio.motion.deskTween
@@ -154,7 +155,7 @@ fun DeskOneApp(container: AppContainer) {
                             onRevealed = { graph.initialization.markRevealed() },
                         ) {
                             com.mio.ui.permission.GateActionsHost(graph) {
-                                FileDragHost { DeskOneReady(graph = graph, lightTheme = light, mode = mode) }
+                                FileDragHost(graph) { DeskOneReady(graph = graph, lightTheme = light, mode = mode) }
                             }
                             com.mio.usb.DeviceWindows(graph)
                         }
@@ -232,7 +233,7 @@ private fun DeskOneReady(graph: AppGraph, lightTheme: Boolean, mode: DeskLayoutM
     val drawer = androidx.compose.runtime.remember { com.mio.motion.DrawerMotion(shell.sidebarOpen) }
     drawer.Follow(shell.sidebarOpen)
     Box(Modifier.fillMaxSize().background(palette.lowest)
-        .then(drawer.gestures(shell.sidebarOpen, graph.shell::setSidebar)).onPreviewKeyEvent { graph.handleShortcut(it.nativeKeyEvent) }) {
+        .then(drawer.gestures(shell.sidebarOpen, graph.shell::setSidebar)).onPreviewKeyEvent { graph.handleShortcut(it.nativeKeyEvent, view.findFocus() is com.termux.view.TerminalView) }) {
         LaunchedEffect(mode.ratio) { graph.shell.onLayoutMode(mode) }
 
         val overlayOpen = shell.sidebarOpen
@@ -256,6 +257,7 @@ private fun DeskOneReady(graph: AppGraph, lightTheme: Boolean, mode: DeskLayoutM
             if (shell.reviewOpen) com.mio.ui.git.ChangeReviewDialog(graph)
             if (shell.filesOpen) FileChooser(graph, { graph.shell.setFiles(false) })
             if (shell.commandsOpen) CommandPalette(graph)
+            com.mio.ui.command.CommandConfirm()
             if (shell.settingsOpen) {
                 SettingsDialog(graph = graph, onDismiss = { graph.shell.closeSettings() })
             }

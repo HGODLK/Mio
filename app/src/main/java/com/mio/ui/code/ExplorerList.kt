@@ -38,6 +38,8 @@ internal fun ExplorerList(
     list: LazyListState = rememberLazyListState(),
     status: Map<String, String> = emptyMap(),
     dirty: Set<String> = emptySet(),
+    picked: List<String>? = null,
+    quote: (ExplorerRow) -> com.mio.ui.quote.QuotePayload? = { null },
     menu: (ExplorerRow, Rect) -> Unit = { _, _ -> },
     activate: (ExplorerRow) -> Unit,
 ) {
@@ -73,8 +75,8 @@ internal fun ExplorerList(
                 exit = shrinkVertically(deskTween(240), shrinkTowards = Alignment.Top) +
                     slideOutVertically(deskTween(240)) { -it / 8 } + fadeOut(deskTween(160)),
             ) {
-                ExplorerItem(row, row.path == cursor, row.path in open, status[row.path], row.path in dirty,
-                    { if (present) activate(row) }, { if (present) menu(row, it) })
+                ExplorerItem(row, if (picked != null) row.path in picked else row.path == cursor, row.path in open, status[row.path], row.path in dirty,
+                    { if (present) activate(row) }, { if (present) menu(row, it) }, quote = { quote(row) })
             }
         }
     }

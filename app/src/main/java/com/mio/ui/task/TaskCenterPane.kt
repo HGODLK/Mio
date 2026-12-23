@@ -44,6 +44,10 @@ internal fun TaskCenterPane(graph: AppGraph, modifier: Modifier = Modifier, onOp
 
     // 首次进入时，有待处理事项就先显示它们。
     LaunchedEffect(Unit) { if (target == null && items.any { it.section == TaskSection.ATTENTION }) section = TaskSection.ATTENTION }
+    val compose by TaskNavigation.compose.collectAsState()
+    LaunchedEffect(compose) {
+        if (compose) { section = TaskSection.PLANS; editing = newPlan(graph); TaskNavigation.compose.value = false }
+    }
     LaunchedEffect(target) {
         val id = target ?: return@LaunchedEffect
         val item = items.find { it.run?.id == id }

@@ -1,6 +1,7 @@
 package com.mio.usb
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -62,11 +63,16 @@ internal fun SerialMonitor(link: SerialLink, session: SerialSession?) {
     }
 
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        SerialMode.entries.forEach { WindowChip(it.label, it == link.mode) { link.mode = it } }
+        SerialMode.entries.forEach { WindowChip(it.label, it == link.mode) { link.mode = it; link.picked = null } }
         if (session != null) TaskPick("", (speeds + baud).distinct().sorted().map { it to "$it bps" }, baud, enabled = !active) { session.changeSpeed(scope, it) }
         TaskAction(if (link.paused) "继续显示" else "暂停显示") { link.paused = !link.paused }
         TaskAction("清空") { link.buffer.clear() }
         SerialExport(link, frame)
+        if (link.mode != SerialMode.PLOT) {
+            WindowChip("选行引用", link.picked != null) { link.picked = if (link.picked == null) emptySet() else null }
+            val picked = link.picked.orEmpty()
+            if (picked.isNotEmpty()) com.mio.ui.QuoteHandle("引用 ${picked.size} 行") { quoteSerial(link, frame, picked) }
+        }
     }
     Text(buildString {
         append("收 ${size(totals.received)} · 发 ${size(totals.sent)}")
@@ -83,7 +89,7 @@ internal fun SerialMonitor(link: SerialLink, session: SerialSession?) {
     Box(Modifier.fillMaxWidth().height(260.dp).clip(RoundedCornerShape(12.dp)).background(palette.subtle).retainedSwitch(frameMode, direction = direction, opaque = false)) {
         when (frameMode) {
             SerialMode.TEXT -> SerialTextView(link, frame.lines)
-            SerialMode.HEX -> SerialHexView(frame)
+            SerialMode.HEX -> SerialHexView(link, frame)
             SerialMode.PLOT -> SerialPlotView(link, frame)
         }
     }
@@ -107,6 +113,27 @@ internal fun size(bytes: Long) = when {
     else -> "%.1f MB".format(bytes / 1048576.0)
 }
 
+/** 选行时点按切换，平时保留系统的文字选择。 */
+@Composable
+private fun PickOrSelect(picking: Boolean, content: @Composable () -> Unit) { if (picking) content() else SelectionContainer(content = content) }
+
+@Composable
+private fun Modifier.pickLine(link: SerialLink, id: Long): Modifier {
+    val picked = link.picked ?: return this
+    return fillMaxWidth().background(if (id in picked) LocalDeskPalette.current.accentSoft else androidx.compose.ui.graphics.Color.Transparent)
+        .clickable { link.picked = if (id in picked) picked - id else picked + id }.padding(vertical = 4.dp)
+}
+
+private fun quoteSerial(link: SerialLink, frame: SerialFrame, picked: Set<Long>): com.mio.ui.quote.QuotePayload? {
+    val hex = link.mode == SerialMode.HEX
+    val lines = if (hex) (0 until (frame.hex.size + 15) / 16).filter { frame.offset + it * 16L in picked }
+        .map { hexRow(frame.offset + it * 16L, frame.hex, it * 16, minOf(it * 16 + 16, frame.hex.size)) }
+    else frame.lines.filter { it.id in picked }.map { it.stamped() }
+    if (lines.isEmpty()) return null
+    link.picked = null
+    return com.mio.ui.quote.QuotePayload(listOf(com.mio.ui.quote.QuoteItem.Snippet(null, "串口 ${lines.size} 行", "串口 ${link.label} 的${if (hex) "十六进制数据" else "收发记录"}", lines.joinToString("\n"))))
+}
+
 @Composable
 private fun SerialTextView(link: SerialLink, lines: List<SerialLine>) {
     val palette = LocalDeskPalette.current
@@ -117,20 +144,20 @@ private fun SerialTextView(link: SerialLink, lines: List<SerialLine>) {
     LaunchedEffect(list) { snapshotFlow { list.isScrollInProgress }.collect { if (!it) follow = !list.canScrollForward } }
     LaunchedEffect(shown.lastOrNull(), shown.size) { if (follow && shown.isNotEmpty()) list.scrollToItem(shown.lastIndex) }
     if (shown.isEmpty()) return Text(if (lines.isEmpty()) "等待串口输出…" else "没有符合过滤的内容", Modifier.padding(12.dp), color = palette.textMuted, fontSize = DeskType.caption)
-    SelectionContainer {
+    PickOrSelect(link.picked != null) {
         LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(10.dp)) {
             items(shown, key = { it.id }) { line ->
                 Text(if (link.stamps) line.stamped() else when (line.flow) {
                     SerialFlow.OUT -> "→ " + line.text; SerialFlow.EVENT -> "— " + line.text; SerialFlow.IN -> line.text
                 }, color = when (line.flow) { SerialFlow.OUT -> palette.accent; SerialFlow.EVENT -> palette.textMuted; SerialFlow.IN -> palette.textPrimary },
-                    fontFamily = MonoFamily, fontSize = DeskType.caption)
+                    fontFamily = MonoFamily, fontSize = DeskType.caption, modifier = Modifier.pickLine(link, line.id))
             }
         }
     }
 }
 
 @Composable
-private fun SerialHexView(frame: SerialFrame) {
+private fun SerialHexView(link: SerialLink, frame: SerialFrame) {
     val palette = LocalDeskPalette.current
     val list = rememberLazyListState()
     var follow by remember { mutableStateOf(true) }
@@ -138,14 +165,15 @@ private fun SerialHexView(frame: SerialFrame) {
     LaunchedEffect(list) { snapshotFlow { list.isScrollInProgress }.collect { if (!it) follow = !list.canScrollForward } }
     LaunchedEffect(frame) { if (follow && rows > 0) list.scrollToItem(rows - 1) }
     if (rows == 0) return Text("等待串口数据…", Modifier.padding(12.dp), color = palette.textMuted, fontSize = DeskType.caption)
-    SelectionContainer(Modifier.horizontalScroll(rememberScrollState())) {
+    Box(Modifier.horizontalScroll(rememberScrollState())) { PickOrSelect(link.picked != null) {
         LazyColumn(Modifier.width(640.dp).fillMaxHeight(), list, contentPadding = PaddingValues(10.dp)) {
             items(rows, key = { frame.offset + it * 16L }) { row ->
+                val start = frame.offset + row * 16L
                 Text(hexRow(frame.offset + row * 16L, frame.hex, row * 16, minOf(row * 16 + 16, frame.hex.size)),
-                    color = palette.textPrimary, fontFamily = MonoFamily, fontSize = DeskType.caption, maxLines = 1, softWrap = false)
+                    color = palette.textPrimary, fontFamily = MonoFamily, fontSize = DeskType.caption, maxLines = 1, softWrap = false, modifier = Modifier.pickLine(link, start))
             }
         }
-    }
+    } }
 }
 
 @Composable

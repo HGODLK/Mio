@@ -214,6 +214,7 @@ private fun TerminalBody(
         if (owner.isNotEmpty()) graph.pty.ensureStarted(owner)
     }
     val generation = state.generation
+    var client by remember(owner, generation) { mutableStateOf<DeskTerminalViewClient?>(null) }
     val session = remember(owner, generation) { graph.pty.terminalSession(owner, generation) }
     // TerminalView 按物理像素计算字号/行高/列行：这里必须用设备真实 density 与系统 fontScale，
     // 不能用被“整体界面缩放”放大后的 LocalDensity，否则界面缩放会改变终端实际字号和 PTY 列行。
@@ -252,7 +253,16 @@ private fun TerminalBody(
                     session = session,
                     textSizePx = textSizePx,
                     modifier = Modifier.fillMaxSize(),
+                    onClient = { client = it },
                 )
+            }
+        }
+        androidx.compose.animation.AnimatedVisibility(client?.selecting == true, Modifier.align(Alignment.BottomEnd).padding(12.dp),
+            enter = androidx.compose.animation.fadeIn(deskTween(140)), exit = androidx.compose.animation.fadeOut(deskTween(110))) {
+            com.mio.ui.QuoteHandle("引用到对话") {
+                client?.takeSelection()?.let { text ->
+                    com.mio.ui.quote.QuotePayload(listOf(com.mio.ui.quote.QuoteItem.Snippet(null, "终端 ${state.number}", "终端 ${state.number}（${state.workspaceName}）的输出", text)))
+                }
             }
         }
         if (session != null) {
@@ -399,6 +409,7 @@ private fun TerminalAndroidHost(
     session: TerminalSession,
     textSizePx: Int,
     modifier: Modifier = Modifier,
+    onClient: (DeskTerminalViewClient) -> Unit,
 ) {
     AndroidView<FrameLayout>(
         modifier = modifier,
@@ -416,6 +427,7 @@ private fun TerminalAndroidHost(
                 setTerminalCursorBlinkerRate(TerminalConfig.CURSOR_BLINK_MS)
             }
             client.view = view
+            onClient(client)
             graph.pty.bind(owner, generation, client)
             view.attachSession(session)
 

@@ -14,6 +14,8 @@ internal class SerialLink(val label: String) {
     var paused by mutableStateOf(false)
     var stamps by mutableStateOf(false)
     var filter by mutableStateOf("")
+    /** 选行引用；文本视图存行编号，HEX 视图存行偏移。 */
+    var picked by mutableStateOf<Set<Long>?>(null)
     var draft by mutableStateOf("")
     var hexInput by mutableStateOf(false)
     var ending by mutableStateOf(SerialEnding.LF)

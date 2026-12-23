@@ -21,7 +21,7 @@ import com.mio.ui.task.TaskAction
 @Composable
 internal fun ColumnScope.ReviewLines(
     patch: ReviewPatch, split: Boolean, verb: String,
-    stage: ((ChangeBlock) -> Unit)?, revert: ((ChangeBlock) -> Unit)?, quote: ((ChangeBlock) -> Unit)? = null,
+    stage: ((ChangeBlock) -> Unit)?, revert: ((ChangeBlock) -> Unit)?, quote: ((ChangeBlock) -> com.mio.ui.quote.QuotePayload?)? = null,
 ) {
     val palette = LocalDeskPalette.current
     LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
@@ -33,7 +33,7 @@ internal fun ColumnScope.ReviewLines(
                     verticalAlignment = Alignment.CenterVertically) {
                     Text("  −${block.a + 1}  +${block.b + 1}", Modifier.weight(1f), color = palette.textMuted,
                         fontFamily = MonoFamily, fontSize = DeskType.caption)
-                    if (quote != null) TaskAction("引用") { quote(block) }
+                    if (quote != null) com.mio.ui.QuoteHandle("引用") { quote(block) }
                     if (revert != null) TaskAction("撤销到草稿") { revert(block) }
                     if (stage != null) TaskAction(verb + "块") { stage(block) }
                 }

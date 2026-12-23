@@ -69,6 +69,8 @@ data class ShellUiState(
     val reviewOpen: Boolean = false,
     val filesOpen: Boolean = false,
     val commandsOpen: Boolean = false,
+    /** 只显示命令，不混入会话搜索。 */
+    val commandsOnly: Boolean = false,
     val toast: AppToast? = null,
     /** 跨页深链：设置弹窗消费后清空，例如运行时失败横幅的“查看日志”。 */
     val detailRequest: String? = null,
@@ -113,7 +115,7 @@ class ShellController(
     fun focusComposer() = _state.update { it.copy(composerFocus = it.composerFocus + 1) }
     fun setReview(open: Boolean) = _state.update { it.copy(reviewOpen = open) }
     fun setFiles(open: Boolean) = _state.update { it.copy(filesOpen = open) }
-    fun setCommands(open: Boolean) = _state.update { it.copy(commandsOpen = open) }
+    fun setCommands(open: Boolean, only: Boolean = false) = _state.update { it.copy(commandsOpen = open, commandsOnly = only) }
     fun toggleTerminalPanel() = togglePanel(WorkbenchTab.TERMINAL)
 
     fun revealChat() {

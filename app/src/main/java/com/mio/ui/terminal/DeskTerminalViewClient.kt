@@ -1,5 +1,7 @@
 package com.mio.ui.terminal
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.util.Log
@@ -77,7 +79,19 @@ internal class DeskTerminalViewClient(
 
     override fun isTerminalViewSelected(): Boolean = view?.hasFocus() == true
 
-    override fun copyModeChanged(copyMode: Boolean) = Unit
+    /** 正在选择文字；界面据此显示引用手柄。 */
+    var selecting by androidx.compose.runtime.mutableStateOf(false)
+        private set
+
+    override fun copyModeChanged(copyMode: Boolean) { selecting = copyMode }
+
+    /** 取出选中的输出并结束选择。 */
+    fun takeSelection(): String? {
+        val target = view ?: return null
+        val text = target.selectedText ?: target.storedSelectedText
+        target.post { target.stopTextSelectionMode() }
+        return text?.takeIf { it.isNotBlank() }
+    }
 
     override fun onKeyDown(keyCode: Int, e: KeyEvent, session: TerminalSession): Boolean {
         // 仅 Ctrl+Shift+C/V 用于复制粘贴；Ctrl+C(0x03)、Ctrl+V(0x16) 继续交给终端。

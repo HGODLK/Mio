@@ -61,7 +61,7 @@ internal class MioExit(private val context: Context, private val cdp: CdpLoopbac
         val chats = (ChatDraftMemory.snapshot().keys + queued.keys).associateWith { id ->
             ExitDrafts.merge(ChatDraftMemory.get(id), queued[id].orEmpty().map { it.text })
         }.filterValues { it.isNotBlank() }
-        val drafts = ExitDrafts(chats, g.workspace.unsavedDrafts())
+        val drafts = ExitDrafts(chats, g.workspace.unsavedDrafts(), chats.values.flatMap(com.mio.ui.quote.QuoteStore::used).distinctBy { it.id })
         withContext(Dispatchers.IO) { drafts.save(draftFile) }
         queued.keys.forEach { id ->
             g.agent.waiting.clear(id)
@@ -72,6 +72,7 @@ internal class MioExit(private val context: Context, private val cdp: CdpLoopbac
     /** 启动时恢复一次；恢复后即删除，避免旧草稿反复覆盖新内容。 */
     suspend fun restoreDrafts() {
         val drafts = withContext(Dispatchers.IO) { ExitDrafts.load(draftFile) }
+        com.mio.ui.quote.QuoteStore.restore(drafts.quotes)
         drafts.chats.forEach { (id, text) -> if (ChatDraftMemory.get(id).isBlank()) ChatDraftMemory.put(id, text) }
         graph().workspace.restoreDrafts(drafts.editors)
         withContext(Dispatchers.IO) { draftFile.delete() }

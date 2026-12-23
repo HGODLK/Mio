@@ -247,13 +247,31 @@ fun ComposerPane(
     val displayField = if (field.text == draft) field else TextFieldValue(draft, androidx.compose.ui.text.TextRange(draft.length))
     androidx.compose.runtime.SideEffect { if (field != displayField) field = displayField }
     val inputFocus = remember { FocusRequester() }
+    val referenceLayout = remember(thread.id) { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
+    val inputBox = remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+    val dropMark = remember { mutableStateOf<Int?>(null) }
+    // 记录最近一次插入或移除引用前后的内容，只在草稿没有再变化时可撤销。
+    var undo by remember(thread.id, child?.agentId) { mutableStateOf<Pair<String, TextFieldValue>?>(null) }
+    fun replaceReferences(next: TextFieldValue) {
+        undo = next.text to displayField
+        field = next
+        onDraftChange(next.text)
+    }
+    fun locate(point: androidx.compose.ui.geometry.Offset?): Int? {
+        val box = inputBox.value?.takeIf { it.isAttached }
+        val layout = referenceLayout.value
+        if (point == null || box == null || layout == null) { dropMark.value = null; return null }
+        val shown = layout.getOffsetForPosition(box.windowToLocal(point))
+        val mapping = FileReferences(palette.accent).filter(androidx.compose.ui.text.AnnotatedString(displayField.text)).offsetMapping
+        val at = mapping.transformedToOriginal(shown.coerceIn(0, mapping.originalToTransformed(displayField.text.length)))
+        dropMark.value = mapping.originalToTransformed(at)
+        return at
+    }
     var mention by remember(thread.id, child?.agentId) { mutableStateOf<androidx.compose.ui.text.TextRange?>(null) }
     mention?.let { range ->
         com.mio.ui.FileChooser(graph, { mention = null; inputFocus.requestFocus() }) { path ->
-            val reference = if (path.any { it.isWhitespace() }) "@\"$path\" " else "@$path "
-            val updated = draft.replaceRange(range.min, range.max, reference)
-            field = TextFieldValue(updated, androidx.compose.ui.text.TextRange(range.min + reference.length))
-            onDraftChange(updated)
+            field = com.mio.ui.quote.insertReferences(TextFieldValue(draft, range), listOf(com.mio.ui.quote.pathToken(path)))
+            onDraftChange(field.text)
         }
     }
     val shell by graph.shell.state.collectAsState()
@@ -347,13 +365,8 @@ fun ComposerPane(
         DeskBackdropGlass(
             backdropLayer = backdropLayer,
             backdropBounds = backdropBounds,
-            modifier = Modifier.fileDrop(!locked) { path ->
-                val range = displayField.selection
-                val spacer = if (range.min > 0 && !draft[range.min - 1].isWhitespace()) " " else ""
-                val ref = spacer + if (path.any { it.isWhitespace() }) "@\"$path\" " else "@$path "
-                val updated = draft.replaceRange(range.min, range.max, ref)
-                field = TextFieldValue(updated, androidx.compose.ui.text.TextRange(range.min + ref.length))
-                onDraftChange(updated)
+            modifier = Modifier.fileDrop(!locked, ::locate) { tokens, at ->
+                replaceReferences(com.mio.ui.quote.insertReferences(displayField, tokens, at))
                 inputFocus.requestFocus()
             }.fillMaxWidth().animateContentSize(deskTween(240), alignment = Alignment.BottomCenter),
             shape = RoundedCornerShape(DeskGlassDefaults.ComposerCornerRadius),
@@ -423,7 +436,10 @@ fun ComposerPane(
                 if (pendingImages.isNotEmpty() && !supportsImages) Text("当前模型不支持图片，已选图片不允许发送，请先移除。", color = palette.danger, fontSize = DeskType.caption, modifier = Modifier.padding(bottom = 6.dp))
                 if (child == null) imageMessage?.let { Text(it, color = palette.approval, fontSize = DeskType.caption, modifier = Modifier.padding(bottom = 6.dp)) }
 
-                val referenceLayout = remember(thread.id) { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
+                com.mio.ui.quote.QuoteStrip(draft, undo?.takeIf { it.first == draft }?.let { saved -> { undo = null; field = saved.second; onDraftChange(saved.second.text) } }) { id ->
+                    val text = com.mio.ui.quote.removeQuote(draft, id)
+                    replaceReferences(TextFieldValue(text, androidx.compose.ui.text.TextRange(displayField.selection.end.coerceAtMost(text.length))))
+                }
                 BasicTextField(
                     enabled = !locked,
                     onTextLayout = { referenceLayout.value = it },
@@ -445,7 +461,7 @@ fun ComposerPane(
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = { submit() }),
                     modifier = Modifier.focusRequester(inputFocus).fillMaxWidth().heightIn(min = 24.dp, max = 176.dp).animateContentSize(deskTween(210))
-                        .verticalScroll(rememberScrollState()).then(referenceIcons(referenceLayout)),
+                        .verticalScroll(rememberScrollState()).onGloballyPositioned { inputBox.value = it }.then(referenceIcons(referenceLayout, dropMark)),
                     decorationBox = { inner ->
                         Box {
                             if (draft.isEmpty()) {

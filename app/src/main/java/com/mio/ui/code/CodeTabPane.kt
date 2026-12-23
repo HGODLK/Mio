@@ -71,6 +71,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.provider.OpenableColumns
 import com.mio.AppGraph
+import com.mio.ui.quote.quoteCode
 import com.mio.core.model.DiffLineType
 import com.mio.core.model.FileDiff
 import com.mio.core.model.WorkspaceFile
@@ -303,6 +304,7 @@ private fun EditorPane(graph: AppGraph, modifier: Modifier = Modifier) {
                         onTextChange = graph.workspace::onEditorChange,
                         language = languageFor(path),
                         modifier = Modifier.fillMaxSize(),
+                        quote = { text, range -> graph.workspace.quoteCode(path, text, range) },
                     )
                 }
             }
@@ -446,13 +448,16 @@ private fun CodeTextField(
     onTextChange: (String) -> Unit,
     language: String,
     modifier: Modifier = Modifier,
+    quote: (String, androidx.compose.ui.text.TextRange) -> com.mio.ui.quote.QuotePayload?,
 ) {
     val palette = LocalDeskPalette.current
     val transformation = remember(language, palette.dshAccent, palette.textMuted, palette.claudeAccent, palette.cdp) {
         CodeSyntaxTransformation(language, palette)
     }
+    var field by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(text)) }
+    val shown = if (field.text == text) field else androidx.compose.ui.text.input.TextFieldValue(text, androidx.compose.ui.text.TextRange(field.selection.end.coerceAtMost(text.length)))
     val lineNumbers = remember(text) { (1..(text.count { it == '\n' } + 1)).joinToString("\n") }
-    Box(modifier.verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState())) {
+    Box(modifier) { Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState())) {
         Row(Modifier.padding(12.dp)) {
             Text(
                 lineNumbers,
@@ -464,13 +469,18 @@ private fun CodeTextField(
                 modifier = Modifier.width(42.dp).padding(end = 10.dp),
             )
             BasicTextField(
-                value = text,
-                onValueChange = onTextChange,
+                value = shown,
+                onValueChange = { next -> field = next; if (next.text != text) onTextChange(next.text) },
                 textStyle = TextStyle(color = palette.textPrimary, fontSize = DeskType.body, lineHeight = 20.sp, fontFamily = MonoFamily),
                 cursorBrush = SolidColor(palette.accent),
                 visualTransformation = transformation,
                 modifier = Modifier.widthIn(min = 700.dp),
             )
+        }
+    }
+        androidx.compose.animation.AnimatedVisibility(!shown.selection.collapsed, Modifier.align(Alignment.BottomEnd).padding(12.dp),
+            enter = androidx.compose.animation.fadeIn(deskTween(140)), exit = androidx.compose.animation.fadeOut(deskTween(110))) {
+            com.mio.ui.QuoteHandle("引用到对话") { quote(shown.text, shown.selection) }
         }
     }
 }

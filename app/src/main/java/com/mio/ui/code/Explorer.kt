@@ -39,6 +39,7 @@ import com.mio.theme.*
 import com.mio.ui.chat.PopupCard
 import com.mio.ui.chat.PopupOption
 import com.mio.ui.components.*
+import com.mio.ui.quote.quotePath
 import com.mio.ui.storage.DeviceWorkspaceFlow
 
 @Composable
@@ -55,6 +56,9 @@ internal fun Explorer(graph: AppGraph, state: WorkspaceUiState, onOperation: (Fi
     var menu by remember { mutableStateOf<Rect?>(null) }
     var deviceWorkspaceOpen by remember { mutableStateOf(false) }
     var anchor by remember { mutableStateOf(Rect.Zero) }
+    // 多选引用：按点选顺序插入。
+    var picked by remember(snapshot) { mutableStateOf<List<String>?>(null) }
+    val quoting = com.mio.ui.LocalQuoteDrag.current
     val focus = remember { FocusRequester() }
     val list = rememberLazyListState(snapshot.firstIndex, snapshot.firstOffset)
     val selected = rememberUpdatedState(state.selectedPath)
@@ -128,7 +132,11 @@ internal fun Explorer(graph: AppGraph, state: WorkspaceUiState, onOperation: (Fi
             if (list.layoutInfo.visibleItemsInfo.none { it.key == cursor }) list.scrollToItem(index)
         }
     }
+    fun payload(paths: List<String>) = com.mio.ui.quote.QuotePayload(paths.mapNotNull { path ->
+        graph.workspace.quotePath(path, dirs.values.any { files -> files.any { it.relativePath == path && it.isDirectory } })
+    }).takeIf { it.items.isNotEmpty() }
     fun activate(row: ExplorerRow) {
+        picked?.let { list -> if (!row.folder) { picked = if (row.path in list) list - row.path else list + row.path; return } }
         cursor = row.path
         if (!row.folder) {
             // 图片与音视频走文档工作台端内预览，其余文件仍进入代码编辑器。
@@ -149,6 +157,8 @@ internal fun Explorer(graph: AppGraph, state: WorkspaceUiState, onOperation: (Fi
         val path = current?.path
         val dir = if (current?.folder == true) path.orEmpty() else path?.substringBeforeLast('/', "").orEmpty()
         when (name) {
+            "引用到对话" -> path?.let { quoting?.send(payload(listOf(it))) }
+            "多选引用" -> picked = listOfNotNull(path)
             "导入文件" -> onImport()
             "设备文件" -> deviceWorkspaceOpen = true
             "删除" -> path?.let(onDelete)
@@ -186,7 +196,7 @@ internal fun Explorer(graph: AppGraph, state: WorkspaceUiState, onOperation: (Fi
         AnchoredPopup(menu != null, { menu = null }, anchorBounds = menu ?: anchor, alignEnd = false, modifier = Modifier.width(222.dp)) {
             PopupCard {
                 val options = listOf("新建文件", "新建文件夹", "导入文件", "设备文件") + if (current == null) emptyList()
-                    else listOf("重命名", "复制到（相对路径）", "移动到（相对路径）", "删除")
+                    else listOf("引用到对话", "多选引用", "重命名", "复制到（相对路径）", "移动到（相对路径）", "删除")
                 options.forEach { name -> PopupOption(name, null, false) { action(name) } }
             }
         }
@@ -198,7 +208,7 @@ internal fun Explorer(graph: AppGraph, state: WorkspaceUiState, onOperation: (Fi
                     onClick = { graph.workspace.refresh() })
             }
         }
-        ExplorerList(rows, open, cursor, Modifier.fillMaxSize().focusRequester(focus).onPreviewKeyEvent { event ->
+        ExplorerList(rows, open, cursor, Modifier.fillMaxWidth().weight(1f).focusRequester(focus).onPreviewKeyEvent { event ->
             if (event.type != KeyEventType.KeyDown || rows.isEmpty() || event.isCtrlPressed || event.isAltPressed) return@onPreviewKeyEvent false
             val index = rows.indexOf(current)
             when (event.key) {
@@ -216,9 +226,16 @@ internal fun Explorer(graph: AppGraph, state: WorkspaceUiState, onOperation: (Fi
                 else -> return@onPreviewKeyEvent false
             }
             true
-        }.focusable(), list = list, status = status, dirty = state.dirtyPaths,
+        }.focusable(), list = list, status = status, dirty = state.dirtyPaths, picked = picked,
+            quote = { row -> payload(picked?.takeIf { row.path in it } ?: listOf(row.path)) },
             menu = { row, bounds -> cursor = row.path; menu = bounds },
             activate = { row -> focus.requestFocus(); activate(row) })
+        com.mio.ui.settings.SettingsReveal(picked != null) {
+            Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                com.mio.ui.QuoteHandle("引用 ${picked?.size ?: 0} 项") { payload(picked.orEmpty()).also { if (it != null) picked = null } }
+                com.mio.ui.task.TaskAction("取消", palette.textSecondary) { picked = null }
+            }
+        }
     }
     if (deviceWorkspaceOpen) {
         DeviceWorkspaceFlow(graph = graph, onClose = { deviceWorkspaceOpen = false },
@@ -232,7 +249,8 @@ internal fun Explorer(graph: AppGraph, state: WorkspaceUiState, onOperation: (Fi
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ExplorerItem(row: ExplorerRow, selected: Boolean, expanded: Boolean, status: String?, dirty: Boolean,
-                         activate: () -> Unit, menu: (Rect) -> Unit, modifier: Modifier = Modifier) {
+                         activate: () -> Unit, menu: (Rect) -> Unit, modifier: Modifier = Modifier,
+                         quote: () -> com.mio.ui.quote.QuotePayload? = { null }) {
     val p = LocalDeskPalette.current
     val source = remember { MutableInteractionSource() }
     val hovered by source.collectIsHoveredAsState()
@@ -264,8 +282,7 @@ internal fun ExplorerItem(row: ExplorerRow, selected: Boolean, expanded: Boolean
                     }
                 }
             }
-        }.then(if (row.folder) Modifier.combinedClickable(interactionSource = source, indication = null,
-            onClick = activate, onLongClick = { menu(bounds) }) else Modifier.fileDrag(row.path, indent + 12) { latest(bounds) }
+        }.then(Modifier.fileDrag(row.path, indent + 12, quote) { latest(bounds) }
             .combinedClickable(interactionSource = source, indication = null, onClick = activate))
         .padding(start = (4 + indent).dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         if (row.folder) {

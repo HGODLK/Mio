@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 /** 通知、侧栏和命令共用的定位请求；任务中心消费后清空。 */
 internal object TaskNavigation {
     val run = MutableStateFlow<String?>(null)
+    /** 请求打开新建计划。 */
+    val compose = MutableStateFlow(false)
 
     /** 独立窗口已打开时聚焦它，否则打开侧栏里的任务中心。 */
     fun open(graph: AppGraph, id: String? = null) {

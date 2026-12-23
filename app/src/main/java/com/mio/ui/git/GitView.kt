@@ -147,7 +147,7 @@ private fun ColumnScope.GitFile(board: GitBoard, split: Boolean) {
                     graph.workspace.previewRevert(name, patch.after.text, patch.applyBlock(block, true)!!.text)
                     graph.shell.selectTab(WorkbenchTab.CODE)
                 }
-            })
+            }, { block -> com.mio.ui.quote.quoteDiff(board.project.id, patch, block, if (changes) if (view.path.staged) "已暂存" else "未暂存" else "提交 ${board.commit?.short.orEmpty()}") })
     }
 }
 

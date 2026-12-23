@@ -34,6 +34,7 @@ internal fun CompactWorkbenchMenu(graph: AppGraph, panes: List<WorkbenchTab>) {
                         graph.shell.togglePanel(tab)
                     }
                 }
+                PopupOption("命令面板", null, false) { expanded = false; graph.shell.setCommands(true, only = true) }
             }
         }
     }

@@ -17,7 +17,7 @@ import com.mio.notification.BackgroundTaskNotifier
 import com.mio.notification.DeskNotifications
 import com.mio.notification.NotificationPermission
 import com.mio.ui.DeskOneApp
-import com.mio.ui.handleShortcut
+import com.mio.ui.command.handleShortcut
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
@@ -88,7 +88,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onKeyShortcut(keyCode: Int, event: android.view.KeyEvent): Boolean =
-        container.graph?.takeIf { it.initialization.revealed.value }?.handleShortcut(event) == true || super.onKeyShortcut(keyCode, event)
+        container.graph?.takeIf { it.initialization.revealed.value }?.handleShortcut(event, currentFocus?.findFocus() is com.termux.view.TerminalView) == true || super.onKeyShortcut(keyCode, event)
 
     override fun onStart() {
         super.onStart()
