@@ -81,6 +81,10 @@ fun GitTreePopover(graph: AppGraph, onDismiss: () -> Unit) {
                 onDismiss()
                 graph.shell.setReview(true)
             }.padding(horizontal = 8.dp, vertical = 4.dp))
+            Text("完整视图", color = palette.accent, fontSize = DeskType.caption, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
+                onDismiss()
+                graph.shell.selectTab(WorkbenchTab.GIT)
+            }.padding(horizontal = 8.dp, vertical = 4.dp))
             Text("刷新", color = palette.accent, fontSize = DeskType.caption, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
                 graph.workspace.refresh(true)
             }.padding(horizontal = 8.dp, vertical = 4.dp))

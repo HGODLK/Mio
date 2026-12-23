@@ -89,6 +89,7 @@ class GitWorkspaceService(private val root: File) {
         require(message.isNotBlank()) { "提交说明不能为空" }
         openRepository().use { repo ->
             Git(repo).use { git ->
+                check(git.status().call().conflicting.isEmpty()) { "还有未解决的冲突" }
                 if (!stagedOnly) {
                     git.add().addFilepattern(".").call()
                     git.add().setUpdate(true).addFilepattern(".").call()

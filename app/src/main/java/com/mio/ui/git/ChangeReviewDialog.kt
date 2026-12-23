@@ -4,11 +4,9 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Refresh
@@ -27,7 +25,6 @@ import com.mio.motion.deskTween
 import com.mio.state.WorkbenchTab
 import com.mio.theme.DeskType
 import com.mio.theme.LocalDeskPalette
-import com.mio.theme.MonoFamily
 import com.mio.ui.components.DeskIconButton
 import com.mio.ui.components.DeskModalDialog
 import kotlinx.coroutines.Dispatchers
@@ -94,6 +91,7 @@ internal fun ChangeReviewDialog(graph: AppGraph) {
     DeskModalDialog({ graph.shell.setReview(false) }, Modifier.widthIn(max = 1200.dp).fillMaxWidth(0.96f).fillMaxHeight(0.9f)) { close ->
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("审查 · ${project.name}", Modifier.weight(1f), color = palette.textPrimary, fontSize = DeskType.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Action("完整视图") { graph.shell.selectTab(WorkbenchTab.GIT); close() }
             Action(if (split) "行内对比" else "左右对比") { split = !split }
             DeskIconButton(Icons.Rounded.Refresh, "刷新", { revision++ }, enabled = !busy)
             DeskIconButton(Icons.Rounded.Close, "关闭", close)
@@ -159,56 +157,4 @@ private fun Action(label: String, click: () -> Unit) {
     val palette = LocalDeskPalette.current
     Text(label, Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = click).padding(horizontal = 9.dp, vertical = 7.dp),
         color = palette.accent, fontSize = DeskType.detail)
-}
-
-@Composable
-private fun ColumnScope.ReviewLines(
-    patch: ReviewPatch, split: Boolean, verb: String,
-    stage: (ChangeBlock) -> Unit, revert: ((ChangeBlock) -> Unit)?,
-) {
-    val palette = LocalDeskPalette.current
-    LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
-        patch.blocks.forEachIndexed { index, block ->
-            item {
-                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp).background(palette.low, RoundedCornerShape(9.dp)),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text("  −${block.a + 1}  +${block.b + 1}", Modifier.weight(1f), color = palette.textMuted,
-                        fontFamily = MonoFamily, fontSize = DeskType.caption)
-                    if (revert != null) Action("撤销到草稿") { revert(block) }
-                    Action(verb + "块") { stage(block) }
-                }
-            }
-            val preceding = minOf(2, block.a - (patch.blocks.getOrNull(index - 1)?.endA ?: 0))
-            items(preceding) { i -> CodeLine(patch.left[block.a - preceding + i], 0, Modifier.fillMaxWidth()) }
-            val removed = block.endA - block.a
-            val added = block.endB - block.b
-            if (split) {
-                items(maxOf(removed, added)) { i ->
-                    Row(Modifier.fillMaxWidth()) {
-                        CodeLine(if (i < removed) patch.left[block.a + i] else null, -1, Modifier.weight(1f))
-                        CodeLine(if (i < added) patch.right[block.b + i] else null, 1, Modifier.weight(1f))
-                    }
-                }
-            } else {
-                items(removed) { CodeLine(patch.left[block.a + it], -1, Modifier.fillMaxWidth()) }
-                items(added) { CodeLine(patch.right[block.b + it], 1, Modifier.fillMaxWidth()) }
-            }
-            if (index == patch.blocks.lastIndex) {
-                items(minOf(2, patch.left.size - block.endA)) { CodeLine(patch.left[block.endA + it], 0, Modifier.fillMaxWidth()) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CodeLine(line: String?, kind: Int, modifier: Modifier) {
-    val palette = LocalDeskPalette.current
-    val bg = when { line == null || kind == 0 -> palette.base; kind > 0 -> palette.diffAddBg; else -> palette.diffDelBg }
-    Box(modifier.background(bg).padding(horizontal = 6.dp, vertical = 2.dp)) {
-        if (line != null) SelectionContainer {
-            val prefix = when (kind) { 1 -> "+ "; -1 -> "− "; else -> "  " }
-            Text(prefix + line.trimEnd('\r', '\n') + if (line.endsWith('\n')) "" else "  ↵ 无末尾换行",
-                color = palette.textPrimary, fontSize = DeskType.caption, fontFamily = MonoFamily)
-        }
-    }
 }

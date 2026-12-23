@@ -6,7 +6,7 @@ import com.mio.core.model.DeskRatio
 internal const val MAX_WINDOWS = 4
 
 /** 默认共用“终端与设备”一窗的工具页，也可各自拆成独立窗口。 */
-internal val devicePages = listOf(WorkbenchTab.SERIAL, WorkbenchTab.USB, WorkbenchTab.BLUETOOTH, WorkbenchTab.NETWORK)
+internal val devicePages = listOf(WorkbenchTab.SERIAL, WorkbenchTab.USB, WorkbenchTab.BLUETOOTH, WorkbenchTab.NETWORK, WorkbenchTab.PORTS)
 
 internal fun ShellUiState.isShown(tab: WorkbenchTab): Boolean =
     tab in panes && tab !in minimized && !(tab == WorkbenchTab.CHAT && chatCollapsed)

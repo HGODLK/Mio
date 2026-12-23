@@ -178,6 +178,8 @@ class WorkspaceController(
         }
     }
 
+    internal fun folder(project: Project) = repository.root(project)
+
     internal fun reviewFor(project: Project) =
         com.mio.data.workspace.ChangeReview(repository.root(project))
 

@@ -39,11 +39,12 @@ internal fun ToolPane(graph: AppGraph, tab: WorkbenchTab, title: Modifier = Modi
         WorkbenchTab.DOCUMENTS -> OfficeTabPane(graph, Modifier.fillMaxSize(), documents = true)
         WorkbenchTab.OFFICE -> OfficeTabPane(graph, Modifier.fillMaxSize())
         WorkbenchTab.TERMINAL -> DeviceHub(graph, title)
-        WorkbenchTab.SERIAL, WorkbenchTab.USB, WorkbenchTab.BLUETOOTH, WorkbenchTab.NETWORK -> com.mio.usb.DevicePage(graph, tab)
+        WorkbenchTab.SERIAL, WorkbenchTab.USB, WorkbenchTab.BLUETOOTH, WorkbenchTab.NETWORK, WorkbenchTab.PORTS -> com.mio.usb.DevicePage(graph, tab)
         WorkbenchTab.TASKS -> com.mio.ui.task.TaskCenterPane(graph, Modifier.fillMaxSize()) { thread ->
             graph.threads.selectThread(thread.id)
             graph.shell.revealChat()
         }
+        WorkbenchTab.GIT -> com.mio.ui.git.GitView(graph, Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 6.dp))
         WorkbenchTab.CHAT -> Unit
     }
 }

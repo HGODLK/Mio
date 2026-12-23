@@ -252,6 +252,14 @@ class GuestPty(private val context: Context, private val scope: CoroutineScope) 
     /** 纯文本滚动镜像快照（最近 10000 行），用于诊断/导出；屏幕回滚由模拟器 transcript 负责。 */
     fun transcript(owner: String): String = records[owner]?.run?.scrollback?.snapshot().orEmpty()
 
+    /** 全部工作区中存活终端的近期输出与进程编号，用于识别它们启动的本机服务。 */
+    internal fun outputs(): List<Output> = records.values.filter { it.state.value.alive }.map { record ->
+        val state = record.state.value
+        Output(record.id, state.workspaceId, state.number, record.run?.scrollback?.snapshot().orEmpty().takeLast(30_000), record.run?.pid)
+    }
+
+    internal class Output(val id: String, val project: String, val number: Int, val text: String, val pid: Int?)
+
     fun isAlive(owner: String): Boolean = records[owner]?.state?.value?.alive == true
 
     private fun recordOf(projectId: String?): WorkspaceTerminal? =
@@ -389,6 +397,9 @@ class GuestPty(private val context: Context, private val scope: CoroutineScope) 
         }
 
         suspend fun join() { job?.join() }
+
+        /** Android 未公开进程编号接口，从描述文字读取；读不到时视为无法确认。 */
+        val pid: Int? get() = process?.takeIf { it.isAlive }?.let { Regex("pid=(\\d+)").find(it.toString())?.groupValues?.get(1)?.toIntOrNull() }
 
         fun start() {
             living += this

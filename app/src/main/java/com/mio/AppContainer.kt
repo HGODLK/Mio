@@ -66,6 +66,7 @@ data class AppGraph(
     val exit: com.mio.state.exit.ExitCoordinator,
     val tasks: com.mio.task.TaskCenter,
     val plans: com.mio.task.PlanScheduler,
+    val ports: com.mio.ports.PortController,
 )
 
 /** 应用级依赖容器。所有持久化与网络控制器在这里一次性接线，UI 不直接创建全局状态。 */
@@ -261,6 +262,10 @@ class AppContainer(private val app: Application) {
                     exit = com.mio.state.exit.ExitCoordinator(scope, exitActions),
                     tasks = tasks,
                     plans = plans,
+                    ports = com.mio.ports.PortController(pty, {
+                        val project = threadRepository.selectedProjectId.value
+                        threadRepository.threads.value.filter { it.projectId == project && !it.archived }.sortedByDescending { it.updatedAt }.take(5)
+                    }) { setOfNotNull(9222, engineHost.status.value.baseUrl?.let { android.net.Uri.parse(it).port }) },
                 )
                 exitActions.restoreDrafts()
                 com.mio.notification.ReplyDrafts.of(app).reconcile(threadRepository.threads.value)

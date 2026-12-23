@@ -14,6 +14,42 @@ import org.eclipse.jgit.lib.FileMode
 import org.eclipse.jgit.lib.Repository
 import org.eclipse.jgit.treewalk.TreeWalk
 
+/** 一份差异；二进制或过大时只有大小与原因。 */
+internal class FileView(val path: ReviewPath, val before: Long?, val after: Long?, val patch: ReviewPatch?, val reason: String?) {
+    companion object {
+        fun of(path: ReviewPath, before: () -> Long?, after: () -> Long?, load: () -> ReviewPatch): FileView {
+            val result = runCatching(load)
+            val reason = when (val error = result.exceptionOrNull()) {
+                null -> null
+                is org.eclipse.jgit.errors.LargeObjectException -> "文件超过 1 MB，不展开内容"
+                is IllegalArgumentException -> error.message ?: "无法显示内容"
+                else -> throw error
+            }
+            return FileView(path, before(), after(), result.getOrNull(), reason)
+        }
+    }
+}
+
+internal data class GitGroups(
+    val staged: List<String> = emptyList(), val unstaged: List<String> = emptyList(),
+    val untracked: List<String> = emptyList(), val conflicts: List<String> = emptyList(),
+) { val count get() = (staged + unstaged + untracked + conflicts).distinct().size }
+
+internal const val REVIEW_LIMIT = 1_000_000
+
+internal fun readBlob(repo: Repository, id: org.eclipse.jgit.lib.ObjectId, mode: FileMode): ReviewBlob {
+    require(mode == FileMode.REGULAR_FILE || mode == FileMode.EXECUTABLE_FILE) { "暂不支持链接或子模块" }
+    return textBlob(repo.open(id, Constants.OBJ_BLOB).getBytes(REVIEW_LIMIT), mode)
+}
+
+internal fun textBlob(bytes: ByteArray, mode: FileMode): ReviewBlob {
+    require(mode == FileMode.REGULAR_FILE || mode == FileMode.EXECUTABLE_FILE) { "暂不支持链接或子模块" }
+    val text = bytes.toString(Charsets.UTF_8)
+    require(!RawText.isBinary(bytes) && text.toByteArray().contentEquals(bytes)) { "二进制或非 UTF-8 文件，不展开内容" }
+    require(text.count { it == '\n' } <= 30000) { "文件行数过多，不展开内容" }
+    return ReviewBlob(text, mode)
+}
+
 internal data class ReviewPath(val name: String, val staged: Boolean)
 internal data class ReviewBlob(val text: String, val mode: FileMode)
 internal data class ChangeBlock(val a: Int, val endA: Int, val b: Int, val endB: Int)
@@ -51,7 +87,7 @@ internal data class ReviewPatch(val path: ReviewPath, val before: ReviewBlob?, v
 
 /** 审查只改暂存区，不覆盖工作副本。 */
 internal class ChangeReview(private val root: File) {
-    private val limit = 1_000_000
+    private val limit = REVIEW_LIMIT
 
     val initialized get() = File(root, ".git").isDirectory
 
@@ -68,6 +104,37 @@ internal class ChangeReview(private val root: File) {
             (staged - s.conflicting).sorted().map { ReviewPath(it, true) }
     }
 
+    fun groups(): GitGroups = Git.open(root).use { git ->
+        val s = git.status().call()
+        GitGroups((s.added + s.changed + s.removed - s.conflicting).sorted(), (s.modified + s.missing - s.conflicting).sorted(),
+            (s.untracked - s.conflicting).sorted(), s.conflicting.sorted())
+    }
+
+    fun view(path: ReviewPath): FileView = Git.open(root).use { git ->
+        val repo = git.repository
+        fun size(id: org.eclipse.jgit.lib.ObjectId?) = id?.let { runCatching { repo.open(it, Constants.OBJ_BLOB).size }.getOrNull() }
+        val cached = { size(repo.readDirCache().getEntry(path.name)?.objectId) }
+        FileView.of(path, { if (path.staged) size(repo.resolve("HEAD:${path.name}")) else cached() },
+            { if (path.staged) cached() else File(root, path.name).takeIf { it.isFile }?.length() }) { load(path) }
+    }
+
+    /** 整个文件暂存或取消暂存，也适用于二进制和超大文件。 */
+    fun moveFile(path: ReviewPath) = Git.open(root).use { git ->
+        if (!path.staged) {
+            if (Files.exists(File(root, path.name).toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) git.add().addFilepattern(path.name).call()
+            else git.rm().setCached(true).addFilepattern(path.name).call()
+        } else if (git.repository.resolve(Constants.HEAD) == null) git.rm().setCached(true).addFilepattern(path.name).call()
+        else git.reset().addPath(path.name).call()
+        Unit
+    }
+
+    /** 冲突标记清除后才允许标记为已解决。 */
+    fun resolve(name: String) {
+        val file = File(root, name)
+        if (file.isFile && file.length() <= limit) check(file.useLines { lines -> lines.none { it.startsWith("<<<<<<< ") || it.startsWith(">>>>>>> ") } }) { "文件里还有冲突标记" }
+        moveFile(ReviewPath(name, false))
+    }
+
     fun load(path: ReviewPath): ReviewPatch = Git.open(root).use { git ->
         load(git.repository, git.repository.readDirCache(), path)
     }
@@ -77,13 +144,7 @@ internal class ChangeReview(private val root: File) {
         require(name.isNotBlank() && name.split('/').none { it in setOf(".", "..", ".git", "") })
         val entry = index.getEntry(name)
         require(entry == null || entry.stage == 0 && !entry.isSkipWorkTree && !entry.isAssumeValid) { "请先处理索引冲突" }
-        fun blob(bytes: ByteArray, mode: FileMode): ReviewBlob {
-            require(mode == FileMode.REGULAR_FILE || mode == FileMode.EXECUTABLE_FILE) { "暂不支持链接或子模块" }
-            val text = bytes.toString(Charsets.UTF_8)
-            require(!RawText.isBinary(bytes) && text.toByteArray().contentEquals(bytes)) { "仅支持 UTF-8 文本" }
-            require(text.count { it == '\n' } <= 30000) { "文件行数过多，请使用外部 Git 工具" }
-            return ReviewBlob(text, mode)
-        }
+        fun blob(bytes: ByteArray, mode: FileMode) = textBlob(bytes, mode)
         val cached = entry?.let { blob(repo.open(it.objectId, Constants.OBJ_BLOB).getBytes(limit), it.fileMode) }
         if (path.staged) {
             val head = repo.resolve("HEAD^{tree}")?.let { tree ->

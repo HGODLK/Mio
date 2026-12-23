@@ -28,7 +28,7 @@ internal fun CompactWorkbenchMenu(graph: AppGraph, panes: List<WorkbenchTab>) {
     AnchoredPopup(expanded, { expanded = false }, anchor) {
         WindowGlass(shape = RoundedCornerShape(16.dp)) {
             Column(Modifier.width(164.dp).padding(6.dp)) {
-                for ((tab, name) in listOf(WorkbenchTab.CODE to "文件", WorkbenchTab.BROWSER to "浏览器", WorkbenchTab.DOCUMENTS to "文档", WorkbenchTab.OFFICE to "Office")) {
+                for ((tab, name) in listOf(WorkbenchTab.CODE to "文件", WorkbenchTab.BROWSER to "浏览器", WorkbenchTab.DOCUMENTS to "文档", WorkbenchTab.OFFICE to "Office", WorkbenchTab.GIT to "Git", WorkbenchTab.TASKS to "任务中心")) {
                     PopupOption(name, null, tab in panes) {
                         expanded = false
                         graph.shell.togglePanel(tab)

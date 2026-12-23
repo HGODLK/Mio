@@ -37,6 +37,7 @@ internal fun DevicePage(graph: com.mio.AppGraph, page: WorkbenchTab) {
             WorkbenchTab.USB -> UsbPanel(usb)
             WorkbenchTab.BLUETOOTH -> BluetoothPanel(usb.radio)
             WorkbenchTab.NETWORK -> NetworkPanel(usb.network)
+            WorkbenchTab.PORTS -> com.mio.ports.PortsPanel(graph)
             else -> SerialPage(usb)
         }
     }
@@ -47,6 +48,7 @@ private fun SerialPage(usb: UsbDevices) {
     val palette = LocalDeskPalette.current
     val devices by usb.devices.collectAsState()
     val sessions by usb.sessions.collectAsState()
+    val links by usb.links.collectAsState()
     val message by usb.message.collectAsState()
     val busy by usb.busy.collectAsState()
     if (message.isNotBlank()) Text(message, color = palette.danger)
@@ -59,55 +61,15 @@ private fun SerialPage(usb: UsbDevices) {
                 if (session == null) usb.connect(device, com.mio.state.WorkbenchPreferences.baud) else usb.disconnect(device.key)
             }, enabled = device.key !in busy) { Text(if (session == null) "连接" else "断开") }
         }
-        if (session != null) SerialMonitor(session)
+        val link = links[device.label]
+        if (link != null) SerialMonitor(link, session)
     }
-}
-
-@Composable
-private fun SerialMonitor(session: SerialSession) {
-    val palette = LocalDeskPalette.current
-    val baud by session.speed.collectAsState()
-    val log by session.monitor.collectAsState()
-    val active by session.active.collectAsState()
-    val status by session.status.collectAsState()
-    val scope = rememberCoroutineScope()
-    val scroll = rememberScrollState()
-    val context = androidx.compose.ui.platform.LocalContext.current
-    var menu by remember { mutableStateOf(false) }
-    var anchor by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
-    val speeds = listOf(9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600)
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(if (active) "容器读写中" else "串口监视器", Modifier.weight(1f), color = palette.textSecondary)
-        TextButton({ menu = true }, enabled = !active,
-            modifier = com.mio.ui.components.BoundsReporter { anchor = it }) { Text("$baud bps ⌄") }
-        com.mio.ui.components.AnchoredPopup(menu && !active, { menu = false }, anchor, Modifier.width(164.dp)) {
-            com.mio.ui.chat.PopupCard {
-                speeds.forEach { value ->
-                    com.mio.ui.chat.PopupOption("$value bps", null, value == baud) {
-                        menu = false
-                        session.changeSpeed(scope, value)
-                    }
-                }
-            }
+    // 设备已拔出但仍有记录时，可以继续查看和导出。
+    for (link in links.values) if (devices.none { it.label == link.label }) key(link.label) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(link.label + " · 已断开", Modifier.weight(1f), color = palette.textSecondary)
+            TextButton({ usb.links.value -= link.label }) { Text("移除记录") }
         }
-        TextButton({ session.monitor.value = "" }) { Text("清空") }
-    }
-    if (status.isNotEmpty()) Text(status, color = palette.danger)
-    LaunchedEffect(log) { if (!scroll.isScrollInProgress) scroll.scrollTo(scroll.maxValue) }
-    SelectionContainer {
-        Text(log.ifBlank { "等待串口输出…" }, Modifier.fillMaxWidth().height(156.dp)
-            .background(palette.subtle, RoundedCornerShape(12.dp)).padding(10.dp).verticalScroll(scroll),
-            fontFamily = MonoFamily, fontSize = DeskType.caption, color = palette.textPrimary)
-    }
-    val command = session.command + " monitor " + baud
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("容器串口终端 · Ctrl+] 退出", Modifier.weight(1f), color = palette.textSecondary, fontSize = DeskType.detail)
-        TextButton({ com.mio.ui.chat.copyToClipboard(context, command) }) { Text("复制命令") }
-    }
-    SelectionContainer {
-        Text(command, fontFamily = MonoFamily, color = palette.textPrimary, fontSize = DeskType.caption)
-    }
-    TextButton({ com.mio.ui.chat.copyToClipboard(context, session.command + " pty " + baud) }) {
-        Text("复制虚拟串口命令")
+        SerialMonitor(link, null)
     }
 }

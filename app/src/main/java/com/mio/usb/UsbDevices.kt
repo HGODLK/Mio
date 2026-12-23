@@ -18,6 +18,9 @@ internal class UsbDevices(private val app: Context, private val scope: Coroutine
     val approvals = DeviceApprovals(permissions)
     val devices = MutableStateFlow<List<SerialDevice>>(emptyList())
     val sessions = MutableStateFlow<Map<String, SerialSession>>(emptyMap())
+    /** 按设备型号保留的收发历史与显示设置；拔插、重连和切换显示方式都不清空。 */
+    val links = MutableStateFlow<Map<String, SerialLink>>(emptyMap())
+    private fun link(label: String) = links.value[label] ?: SerialLink(label).also { new -> links.update { it + (label to new) } }
     val message = MutableStateFlow("")
     val busy = MutableStateFlow<Set<String>>(emptySet())
     private val deviceTerms = Regex("(?i)usb|ble\\b|蓝牙|串口|设备|局域网|调试|烧录|adb|fastboot|dfu|jtag|esp32|stm32|树莓派|开发板")
@@ -134,7 +137,7 @@ internal class UsbDevices(private val app: Context, private val scope: Coroutine
                     try {
                         port.open(connection)
                         port.setParameters(speed, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
-                        SerialSession(device.label, port, speed, { confirm(device, it) }) { broken ->
+                        SerialSession(device.label, port, speed, link(device.label), { confirm(device, it) }) { broken ->
                             scope.launch {
                                 if (sessions.value[key] === broken) {
                                     message.value = "串口连接已中断"
@@ -151,6 +154,7 @@ internal class UsbDevices(private val app: Context, private val scope: Coroutine
                 if (devices.value.none { it.key == key }) withContext(Dispatchers.IO) { session.close() }
                 else {
                     sessions.update { it + (key to session) }
+                    link(device.label).buffer.event("已连接，波特率 $speed")
                     session.start(scope)
                 }
             } catch (_: Exception) {
@@ -175,6 +179,7 @@ internal class UsbDevices(private val app: Context, private val scope: Coroutine
         val open = sessions.value.values.toList()
         sessions.value = emptyMap()
         withContext(Dispatchers.IO) { open.forEach { it.close() } }
+        links.value = emptyMap()
     }
 
     fun disconnect(key: String) {

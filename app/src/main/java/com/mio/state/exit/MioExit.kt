@@ -98,6 +98,7 @@ internal class MioExit(private val context: Context, private val cdp: CdpLoopbac
     override val steps = listOf(
         ExitStep("正在结束终端") { graph().pty.shutdown() },
         ExitStep("正在断开设备与浏览器") {
+            graph().ports.clear()
             graph().browserRequests.stop()
             graph().agent.usb.shutdown()
             cdp.stop()
