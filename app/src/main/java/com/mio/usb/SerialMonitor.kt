@@ -52,7 +52,7 @@ internal fun SerialMonitor(link: SerialLink, session: SerialSession?) {
         while (true) {
             val version = link.buffer.totals.value.version
             // 暂停只停显示；切换显示方式时仍补一帧。
-            if (version != seen && (!link.paused || frameMode != link.mode)) {
+            if (version != seen && (!link.paused && link.picked == null || frameMode != link.mode)) {
                 val mode = link.mode
                 frame = withContext(Dispatchers.Default) { reader.read(mode) }
                 frameMode = mode
