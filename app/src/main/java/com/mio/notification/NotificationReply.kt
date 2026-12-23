@@ -10,11 +10,18 @@ import android.graphics.drawable.Icon
 import android.os.Build
 import com.mio.DeskOneApplication
 import com.mio.R
+import com.mio.state.Delivery
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.takeWhile
+import kotlinx.coroutines.launch
 
 /** 通知里的“回复”动作：把输入直接发到对应会话，不打开界面。 */
 internal object NotificationReply {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private const val KEY_TEXT = "reply"
     private const val EXTRA_TICKET = "com.mio.notification.REPLY_TICKET"
 
@@ -45,9 +52,32 @@ internal object NotificationReply {
         val valid = !com.mio.state.exit.ExitMarker.exited && ticket != null && tickets.remove(threadId, ticket)
         val graph = (context.applicationContext as? DeskOneApplication)?.container?.graph
         val thread = graph?.threads?.thread(threadId)
-        val sent = valid && text.isNotEmpty() && thread != null && !thread.archived &&
-            graph.agent.enqueueOrSend(threadId, text, emptyList())
-        DeskNotifications.postReplyResult(context, threadId, sent)
+        if (text.isEmpty()) return DeskNotifications.postReplyResult(context, threadId, null)
+        // 先留底再发送：发送失败或进程被回收都能在会话里找回。
+        val drafts = ReplyDrafts.of(context)
+        val draft = ReplyDraft(UUID.randomUUID().toString(), threadId, text)
+        drafts.track(draft)
+        val delivery = if (valid && thread != null && !thread.archived) graph.agent.submit(threadId, text, emptyList()) else null
+        if (graph == null || delivery == null) {
+            drafts.release(draft.id)
+            return DeskNotifications.postReplyResult(context, threadId, null)
+        }
+        drafts.track(draft.copy(delivery = delivery))
+        watch(context.applicationContext, graph, drafts, draft.id, threadId, delivery)
+    }
+
+    private fun watch(context: Context, graph: com.mio.AppGraph, drafts: ReplyDrafts, id: String, threadId: String, delivery: String) {
+        scope.launch {
+            var last: Delivery? = null
+            graph.agent.delivery(threadId, delivery).takeWhile { state ->
+                last = state
+                if (state == Delivery.QUEUED || state == Delivery.SENDING) DeskNotifications.postReplyResult(context, threadId, state)
+                state == Delivery.QUEUED || state == Delivery.SENDING
+            }.collect {}
+            // 失败的消息已留在会话里，可直接编辑重发，不必再留一份草稿；排队条目被用户处理后同样清掉。
+            drafts.remove(id)
+            if (last != null) DeskNotifications.postReplyResult(context, threadId, last)
+        }
     }
 }
 

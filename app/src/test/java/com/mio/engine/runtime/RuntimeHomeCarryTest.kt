@@ -73,4 +73,17 @@ class RuntimeHomeCarryTest {
         subject().restore()
         assertEquals("现有", File(base, "rootfs/root/a").readText())
     }
+
+    @Test fun 恢复阶段来自真实磁盘状态() {
+        assertNull(subject().pending())
+        put("runtime/runtime.retiring", "")
+        assertEquals(RecoveryStage.CLEANING, subject().pending())
+        File(base, "runtime.retiring").delete()
+        put("runtime-home-carry/keep", "用户")
+        assertEquals(RecoveryStage.UNPACKING, subject().pending())
+        put("runtime/rootfs/etc/ok", "新")
+        assertEquals(RecoveryStage.RESTORING, subject().pending())
+        subject().restore()
+        assertNull(subject().pending())
+    }
 }

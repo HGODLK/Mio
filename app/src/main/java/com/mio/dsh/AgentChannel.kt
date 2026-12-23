@@ -437,6 +437,14 @@ class AgentChannel(private val client: DshClient, private val scope: CoroutineSc
         request("rename", JSONObject().put("key", key).put("title", title))
     }
 
+    /** 用会话当前的服务与模型生成标题，不改会话；后端没有独立问答能力时抛出不支持。 */
+    suspend fun title(key: String, text: String): String? = try {
+        request("title", JSONObject().put("key", key).put("text", text), 60_000L)?.optString("title")?.takeIf { it.isNotBlank() }
+    } catch (error: DshRemoteException) {
+        if (error.code == "unsupported") throw UnsupportedOperationException(error.message, error)
+        throw error
+    }
+
     // ── 子代理 ───────────────────────────────────────────────────────────────
 
     /** 停止一个子代理；false 表示后端不认得这个 id（能力标志 subagents）。 */

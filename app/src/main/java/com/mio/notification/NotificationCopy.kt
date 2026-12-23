@@ -36,6 +36,16 @@ data class NotificationCopy(
             )
         }
 
+        /** 快捷回复的进度；为空表示没有受理。 */
+        internal fun reply(state: com.mio.state.Delivery?): NotificationCopy = when (state) {
+            com.mio.state.Delivery.QUEUED -> NotificationCopy("回复已排队", "当前回合结束后发送，点击查看")
+            com.mio.state.Delivery.SENDING -> NotificationCopy("回复发送中", "等待 Agent 确认")
+            com.mio.state.Delivery.SENT -> NotificationCopy("回复已发送", "Agent 正在继续处理")
+            com.mio.state.Delivery.FAILED -> NotificationCopy("回复发送失败", "内容已保留在会话中，点击编辑后重发")
+            com.mio.state.Delivery.UNKNOWN -> NotificationCopy("回复状态待确认", "点击打开会话核对，不会自动重发")
+            null -> NotificationCopy("回复未发送", "内容已保存为草稿，点击打开会话后重发")
+        }
+
         private fun categoryLabel(category: ErrorCategory?): String = when (category) {
             ErrorCategory.NETWORK -> "网络"
             ErrorCategory.MODEL -> "模型"

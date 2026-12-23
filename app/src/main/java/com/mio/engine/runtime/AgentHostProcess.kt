@@ -83,7 +83,7 @@ class AgentHostProcess(
         val modules = listOf(
             "hub.js", "browser-mcp.mjs", "acp-env.js", "deskone-acp.mjs",
             "channels.js", "api-keys.js", "commands.js", "gateway.js", "login.js",
-            "subagent-settings.js", "subagent-messages.js", "agent-install.js", "agy-history.mjs", "mio-login.mjs", "mio-account.mjs",
+            "subagent-settings.js", "subagent-messages.js", "agent-install.js", "agy-history.mjs", "mio-login.mjs", "mio-account.mjs", "mio-title.mjs",
         ).map { name ->
             File(tmp, name).also { file ->
                 context.assets.open(name).use { input -> file.outputStream().use { input.copyTo(it) } }

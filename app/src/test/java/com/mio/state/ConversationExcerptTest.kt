@@ -21,7 +21,7 @@ class ConversationExcerptTest {
         val excerpt = thread.excerpt("next")
         assertFalse(excerpt.contains("过程"))
         assertFalse(excerpt.contains("待编辑"))
-        assertEquals("项目(1)", thread.keepBranchTitle("项目"))
+        assertEquals("项目(1)", thread.withHostTitle("项目").title)
     }
 
     @Test fun 压缩保留目标及最近一轮() {

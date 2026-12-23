@@ -55,6 +55,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.compose.animation.togetherWith
 import com.mio.AppGraph
 import com.mio.core.model.AgentBackend
 import com.mio.core.model.AgentTask
@@ -181,13 +182,20 @@ internal fun SidebarThreadRow(
         }
         AgentMark(thread.backend)
         Column(Modifier.weight(1f)) {
-            Text(
-                text = thread.title,
-                color = if (selected) palette.textPrimary else palette.textSecondary,
-                fontSize = DeskType.detail,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            // 标题晚到时原位淡变，不动整行。
+            androidx.compose.animation.AnimatedContent(thread.title, transitionSpec = {
+                androidx.compose.animation.fadeIn(com.mio.motion.deskTween(180)) togetherWith
+                    androidx.compose.animation.fadeOut(com.mio.motion.deskTween(120)) using null
+            }, label = "会话标题") { title ->
+                Text(
+                    text = title,
+                    color = if (selected) palette.textPrimary else palette.textSecondary,
+                    fontSize = DeskType.detail,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             val secondary = listOfNotNull(
                 subtitle,
                 thread.backend.takeIf { it != AgentBackend.NONE }?.label,

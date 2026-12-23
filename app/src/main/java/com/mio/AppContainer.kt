@@ -226,6 +226,7 @@ class AppContainer(private val app: Application) {
                     exit = com.mio.state.exit.ExitCoordinator(scope, exitActions),
                 )
                 exitActions.restoreDrafts()
+                com.mio.notification.ReplyDrafts.of(app).reconcile(threadRepository.threads.value)
                 _bootstrap.value = BootstrapState(ready = true)
                 agentController.initialize()
                 toolchainController.start()

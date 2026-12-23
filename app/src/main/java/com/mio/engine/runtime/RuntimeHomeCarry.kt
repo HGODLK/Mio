@@ -2,6 +2,14 @@ package com.mio.engine.runtime
 
 import java.io.File
 
+/** 整套重装的真实阶段；用户目录在放回之前始终保留在环境之外。 */
+enum class RecoveryStage(val label: String) {
+    CLEANING("清理旧环境，用户目录已单独保留"),
+    UNPACKING("解包新环境，用户目录已单独保留"),
+    RESTORING("放回用户目录"),
+    RESTORED("用户目录已恢复"),
+}
+
 /**
  * 运行环境无法原位升级、必须整套重装时，保住用户的 /root（登录、会话、工作区）。
  * 只在同一文件系统内改名，不复制，因此不受剩余空间影响；任何一步失败都抛出，
@@ -13,6 +21,14 @@ internal class RuntimeHomeCarry(private val base: File, private val carry: File)
     // 清理未完成的标记：存在期间残缺的旧环境不能参与安装或升级判断。
     private val retiring = File(base, "runtime.retiring")
     val interrupted: Boolean get() = retiring.exists()
+
+    /** 从磁盘标记判断真实进度，进程重启后仍然准确；没有未完成的重装时为空。 */
+    fun pending(): RecoveryStage? = when {
+        interrupted -> RecoveryStage.CLEANING
+        carry.isDirectory && !rootfs.isDirectory -> RecoveryStage.UNPACKING
+        carry.isDirectory -> RecoveryStage.RESTORING
+        else -> null
+    }
 
     /** 把用户目录移出旧环境，再清掉旧环境。上次中断留下的 carry 才是用户数据，不能被覆盖。 */
     fun retire() {

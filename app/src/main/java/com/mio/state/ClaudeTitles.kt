@@ -26,7 +26,7 @@ internal class ClaudeTitles(private val projects: File, private val threads: Thr
                     delay(pause)
                     val missing = threads.threads.value.filter {
                         it.backend == AgentBackend.CLAUDE_CODE && !it.isDraft && !it.archived &&
-                            it.remoteSessionId != null && nativeTitle(it.title) == null
+                            it.remoteSessionId != null && it.titlePending
                     }
                     if (missing.isEmpty()) break
                     val titles = withContext(Dispatchers.IO) {
@@ -36,7 +36,7 @@ internal class ClaudeTitles(private val projects: File, private val threads: Thr
                         val key = thread.remoteSessionId ?: continue
                         val title = titles[key.substringAfter('/')] ?: continue
                         threads.updateThread(thread.id, persistNow = true) {
-                            if (it.remoteSessionId == key && nativeTitle(it.title) == null) it.copy(title = title) else it
+                            if (it.remoteSessionId == key && it.titlePending) it.withHostTitle(title) else it
                         }
                     }
                 }

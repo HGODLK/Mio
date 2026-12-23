@@ -31,7 +31,9 @@ internal fun HostNotice(graph: AppGraph, engine: EngineStatus) {
         }
     }
     val failure = hostFailure(engine, timeout)
-    val label = failure ?: if (switching) "正在切换工作区…" else "正在连接 Agent 主机…"
+    val recovery = engine.recovery?.takeIf { it != com.mio.engine.runtime.RecoveryStage.RESTORED }
+    val label = failure?.let { reason -> recovery?.let { "环境重装未完成：${it.label}\n$reason" } ?: reason }
+        ?: if (recovery != null) "正在重装环境：${recovery.label}" else if (switching) "正在切换工作区…" else "正在连接 Agent 主机…"
     val last = remember { mutableStateOf(label) }
     SideEffect { if (!engine.ready) last.value = label }
     SpringReveal(!engine.ready) {
@@ -40,7 +42,9 @@ internal fun HostNotice(graph: AppGraph, engine: EngineStatus) {
             Text(if (engine.ready) last.value else label, color = palette.textSecondary, fontSize = DeskType.caption)
             if (failure != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CompactAction("重试") { graph.settings.startRuntime() }
+                    CompactAction(if (recovery == null) "重试" else "继续重装") {
+                        if (recovery == null) graph.settings.startRuntime() else graph.settings.installRuntime()
+                    }
                     CompactAction("查看日志") { graph.shell.openRuntimeLogs() }
                 }
             }

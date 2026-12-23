@@ -483,6 +483,11 @@ export function createAgentCommands(hub, {
       await hub.rename(str(message.key, 1024) ?? '', title);
       return {};
     },
+    async title(message) {
+      const text = str(message.text, 4096);
+      if (!text?.trim()) throw bad('text is required');
+      return { title: await hub.title(str(message.key, 1024) ?? '', text) };
+    },
     async 'task-stop'(message) {
       return { stopped: await hub.stopTask(str(message.key, 1024) ?? '', taskIdOf(message)) };
     },

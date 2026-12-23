@@ -43,6 +43,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -180,6 +181,9 @@ class AgentChatController internal constructor(
     private var started = false
     private val claudeTitles = ClaudeTitles(claudeProjects, threads, scope)
     private val dshTitles = DshTitles(scope, threads)
+    private val titles = ThreadTitles(scope, threads, { Preference.AutoTitle.enabled }) { key, excerpt ->
+        channelOrNull()?.title(key, excerpt)
+    }
     private val transcripts = ConcurrentHashMap<String, AgentTranscript>()
     /** 每个会话当前已加载的事件窗口（更早页 + 最新页 + 实时推送事件），与 transcript 的折叠结果对应。 */
     private val histories = ConcurrentHashMap<String, ThreadHistory>()
@@ -535,6 +539,7 @@ class AgentChatController internal constructor(
                     events.any { it.optString("type") == "turn.end" }) claudeTitles.refresh()
                 if (liveRuntime?.backendId in setOf(AgentBackend.DSH.wire, AgentBackend.CODEX.wire) &&
                     events.any { it.optString("type") == "turn.end" }) channelOrNull()?.let(dshTitles::refresh)
+                if (events.any { it.optString("type") == "turn.end" }) titles.onTurnEnd(threadId)
                 val pendingLocal = threads.thread(threadId)?.messages?.any {
                     it.role == MessageRole.USER && (it.sendState == SendState.SENDING || it.sendState == SendState.ACCEPTED)
                 } == true
@@ -635,16 +640,17 @@ class AgentChatController internal constructor(
         // 记录本页在合并结果里的实际消息 id（含 turn-N 撞车后缀、乐观消息被主机回显后的 id），供 UI 按主机窗口渲染。
         val windowIds = LinkedHashSet<String>()
         val retained = thread.messages.takeWhile { it.retained }
-        val messages = retained + withoutLegacyClaudeNotices(mergeLocalMessages(thread.messages.drop(retained.size), adjusted, windowIds))
+        // 缺少凭据的提示只以主机当前状态为准，本地旧提示不再合并回来。
+        val local = thread.messages.drop(retained.size).filterNot(::isAuthNotice)
+        val messages = retained + withoutLegacyClaudeNotices(mergeLocalMessages(local, adjusted, windowIds))
         // 先更新窗口 id：即使正文与标题都没变（或为空窗口移除条目），窗口状态也要与本次 transcript 同步。
         publishWindowMessageIds(threadId, windowIds)
-        val hostTitle = nativeTitle(transcript.title)
-        // 标题只采用 Agent 整理后通过 session.title / session.ready 回传的标题；不再用首条用户消息本地截断生成。
-        val title = thread.keepBranchTitle(hostTitle)
+        val titled = thread.withHostTitle(transcript.title)
+        // 首条用户消息只作临时预览，模型标题到达后替换；手改与分支名不受影响。
         // 消息与标题都没有变化时（纯状态/标题事件、无关推送）不更新时间戳，避免无意义的线程落盘。
-        if (messages == thread.messages && title == thread.title) return
+        if (messages == thread.messages && titled === thread) return
         threads.updateThread(threadId) { current ->
-            current.copy(messages = messages, title = title, updatedAt = System.currentTimeMillis())
+            current.withHostTitle(transcript.title).copy(messages = messages, updatedAt = if (messages == thread.messages) current.updatedAt else System.currentTimeMillis())
         }
     }
 
@@ -1140,17 +1146,26 @@ class AgentChatController internal constructor(
             library.injection(thread), library.officeHint(text, thread), usb.guide(text)).filter { it.isNotBlank() }.joinToString("\n")
     }
 
-    internal fun enqueueOrSend(threadId: String, text: String, images: List<AgentInputImage>): Boolean {
+    internal fun enqueueOrSend(threadId: String, text: String, images: List<AgentInputImage>): Boolean =
+        submit(threadId, text, images) != null
+
+    /** 返回可跟踪的凭据；为空表示没有受理。受理只代表已排队或正在发送，结果以 [delivery] 为准。 */
+    internal fun submit(threadId: String, text: String, images: List<AgentInputImage>): String? {
+        if (text.isBlank() && images.isEmpty()) return null
+        val id = UUID.randomUUID().toString()
         if (threadId !in runningThreads.value) {
             waiting.paused.remove(threadId)
-            return send(threadId, text, images)
+            return id.takeIf { send(threadId, text, images, clientMessageId = id) }
         }
-        if (text.isBlank() && images.isEmpty()) return false
-        val item = WaitingInput(text, images)
-        waiting.add(threadId, item)
-        if (Preference.Send.value == 1) guide(threadId, item.id)
-        return true
+        waiting.add(threadId, WaitingInput(text, images, id))
+        if (Preference.Send.value == 1) guide(threadId, id)
+        return id
     }
+
+    /** 排队 → 发送中 → 已受理或失败；流程结束或条目被用户删除时为 null。 */
+    internal fun delivery(threadId: String, id: String): Flow<Delivery?> = combine(threads.threads, waiting.state) { all, queue ->
+        deliveryOf(all.find { it.id == threadId }, queue[threadId].orEmpty(), id)
+    }.distinctUntilChanged()
 
     internal fun finishWaitingEdit(threadId: String) {
         waiting.editing.remove(threadId)
@@ -1161,7 +1176,7 @@ class AgentChatController internal constructor(
         if (threadId in waiting.editing) return
         if (threadId in waiting.paused || threadId in waiting.guiding || threadId in runningThreads.value) return
         val next = waiting.items(threadId).firstOrNull() ?: return
-        if (send(threadId, next.text, next.images)) waiting.remove(threadId, next.id)
+        if (send(threadId, next.text, next.images, clientMessageId = next.id)) waiting.remove(threadId, next.id)
     }
 
     internal fun guide(threadId: String, id: String) {
@@ -1169,7 +1184,7 @@ class AgentChatController internal constructor(
         scope.launch {
             try {
                 val next = waiting.items(threadId).find { it.id == id } ?: return@launch
-                if (send(threadId, next.text, next.images)) {
+                if (send(threadId, next.text, next.images, clientMessageId = next.id)) {
                     waiting.remove(threadId, id)
                     waiting.paused.remove(threadId)
                 } else reportAction("暂时无法引导，消息仍在排队")
@@ -1182,7 +1197,8 @@ class AgentChatController internal constructor(
         }
     }
 
-    fun send(threadId: String, rawText: String, images: List<AgentInputImage> = emptyList(), replaceMessageId: String? = null): Boolean {
+    fun send(threadId: String, rawText: String, images: List<AgentInputImage> = emptyList(), replaceMessageId: String? = null,
+             clientMessageId: String = UUID.randomUUID().toString()): Boolean {
         if (rawText.isBlank() && images.isEmpty()) return false
         val thread = threads.thread(threadId) ?: return false
         if (agentMismatch(thread.backend, activeBackend.value)) return false
@@ -1230,7 +1246,6 @@ class AgentChatController internal constructor(
                 }
             }
         }
-        val clientMessageId = UUID.randomUUID().toString()
         val text = rawText.ifBlank { "请查看并描述所附图片。" }
         val prefix = if (thread.messages.none { !it.retained && it.role == MessageRole.USER && it.id != replaceMessageId }) thread.editContext.orEmpty() else ""
         val optimistic = ChatMessage(
@@ -1247,6 +1262,7 @@ class AgentChatController internal constructor(
         setThreadRunning(threadId, true)
         if (!steering) threads.project(thread.projectId)?.let { library.artifacts.begin(thread, it, text) }
         threads.appendMessage(threadId, optimistic)
+        titles.preview(threadId)
         if (images.isNotEmpty()) scope.launch {
             runCatching { sentImages.persist(optimistic.imageIds) }.onFailure { _notice.value = "图片未能保存到本地历史" }
         }
@@ -1420,13 +1436,12 @@ class AgentChatController internal constructor(
             _sourceModels.update { it + ("${runtime.backendId}/official" to attachment.capabilities.models) }
         }
         threads.updateThread(thread.id, persistNow = !thread.isDraft) { current ->
-            current.copy(
+            current.withHostTitle(transcript.title).copy(
                 remoteSessionId = key.ifEmpty { current.remoteSessionId },
                 prepared = prepared,
                 modelSource = source?.source ?: current.modelSource,
                 modelChannelId = source?.channelId ?: current.modelChannelId,
                 modelChannelName = source?.channelName ?: current.modelChannelName,
-                title = current.keepBranchTitle(nativeTitle(transcript.title)),
                 contextTrayVisible = false,
             )
         }
@@ -1607,6 +1622,7 @@ class AgentChatController internal constructor(
                             prepared = snapshot.prepared,
                             messages = snapshot.messages,
                             title = snapshot.title,
+                            titleKind = snapshot.titleKind,
                             editContext = snapshot.editContext,
                         )
                     }

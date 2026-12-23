@@ -15,6 +15,7 @@ internal enum class Preference(val title: String, val values: List<String> = emp
     Tools("工具调用", listOf("自动", "展开", "折叠"), 0),
     Combine("合并连续工具调用"), Captures("在工具详情中显示截图"),
     Wrap("代码块自动换行", initial = 0), Follow("自动跟随回复"),
+    AutoTitle("自动整理会话标题"),
     Send("回复时发送", listOf("排队", "立即引导"), 0),
     Hidden("显示隐藏文件", initial = 0), Compact("合并单一路径目录"),
     IgnoreBuild("隐藏常见构建目录", initial = 0),

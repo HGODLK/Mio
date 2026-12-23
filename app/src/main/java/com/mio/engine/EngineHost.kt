@@ -33,6 +33,7 @@ data class EngineStatus(
     val nodeVersion: String? = null,
     val error: String? = null,
     val recentLogs: List<String> = emptyList(),
+    val recovery: com.mio.engine.runtime.RecoveryStage? = null,
 ) {
     val ready: Boolean get() = phase == "running" && !baseUrl.isNullOrBlank() && !token.isNullOrBlank()
     val runtimeBundled: Boolean get() = bundledVersion != null
@@ -238,6 +239,7 @@ class EngineHost(
             nodeVersion = map.string("nodeVersion"),
             error = map.string("error"),
             recentLogs = logs,
+            recovery = map.string("recovery")?.let(com.mio.engine.runtime.RecoveryStage::valueOf),
         )
     }
 

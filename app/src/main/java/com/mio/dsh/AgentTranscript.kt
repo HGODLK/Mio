@@ -505,6 +505,8 @@ class AgentTranscript(private val lane: Boolean = false) {
                     "error" -> notice("error", text, event.str("key"))
                     "warning" -> notice("warning", text, event.str("key"))
                     "info" -> notice("info", text, event.str("key"))
+                    // 状态已恢复，撤销同一来源先前的提示。
+                    "clear" -> event.str("key")?.let { remove(noticeKeys.remove(it)) }
                 }
             }
             "compaction.start" -> notice("info", "正在压缩上下文", "compaction-start")

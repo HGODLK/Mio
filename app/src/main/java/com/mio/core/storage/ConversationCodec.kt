@@ -3,6 +3,7 @@ package com.mio.core.storage
 import com.mio.core.model.AgentBackend
 import com.mio.core.model.ChatMessage
 import com.mio.core.model.ChatThread
+import com.mio.core.model.TitleKind
 import com.mio.core.model.DiffLine
 import com.mio.core.model.DiffLineType
 import com.mio.core.model.FileDiff
@@ -86,6 +87,7 @@ internal object ConversationCodec {
         .put("modelChannelName", thread.modelChannelName ?: JSONObject.NULL)
         .put("editContext", thread.editContext)
         .put("archived", thread.archived)
+        .put("titleKind", thread.titleKind?.name ?: JSONObject.NULL)
         .put("messages", JSONArray().apply { thread.messages.forEach { put(messageToJson(it)) } })
 
     fun threadFromJson(json: JSONObject): ChatThread {
@@ -109,6 +111,7 @@ internal object ConversationCodec {
             modelChannelName = json.optNullableString("modelChannelName"),
             editContext = json.optNullableString("editContext"),
             archived = json.optBoolean("archived", false),
+            titleKind = json.optNullableString("titleKind")?.let { name -> TitleKind.entries.find { it.name == name } },
         )
     }
 

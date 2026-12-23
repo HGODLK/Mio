@@ -29,7 +29,7 @@ internal class DshTitles(private val scope: CoroutineScope, private val threads:
                     if (channel.isClosed()) return@launch
                     val missing = threads.threads.value.filter {
                         it.backend in setOf(AgentBackend.DSH, AgentBackend.CODEX) && !it.isDraft && !it.archived &&
-                            it.remoteSessionId != null && nativeTitle(it.title) == null
+                            it.remoteSessionId != null && it.titlePending
                     }
                     if (missing.isEmpty()) break
                     for ((backend, targets) in missing.groupBy { it.backend }) {
@@ -45,14 +45,9 @@ internal class DshTitles(private val scope: CoroutineScope, private val threads:
                             val row = entries[key.substringAfter('/')] ?: entries[key]
                             val title = nativeTitle(stripPerTurnInjection(row?.title.orEmpty()))?.takeUnless {
                                 it.startsWith("<!-- deskone:") || it.startsWith("参考上下文（字符数）") || it.startsWith("Model metadata for ")
-                            } ?: if (backend == AgentBackend.CODEX && pause == 8000L) {
-                                thread.messages.firstOrNull { it.role == com.mio.core.model.MessageRole.USER }
-                                    ?.content?.let(::stripPerTurnInjection)?.trim()?.lineSequence()?.firstOrNull()
-                                    ?.take(48)?.takeIf { it.isNotBlank() }
-                            } else null
-                            if (title == null) continue
+                            } ?: continue
                             threads.updateThread(thread.id, persistNow = true) {
-                                if (it.remoteSessionId == key && nativeTitle(it.title) == null) it.copy(title = title) else it
+                                if (it.remoteSessionId == key && it.titlePending) it.withHostTitle(title) else it
                             }
                         }
                     }

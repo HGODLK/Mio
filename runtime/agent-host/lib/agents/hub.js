@@ -60,6 +60,7 @@ import { DEFAULT_MODE_OPTION, isAutoApprovablePermission, isBypassMode, SessionM
 import { SessionSettings } from './session-settings.js';
 import { SubagentSettingsStore, subagentBackendOptions, subagentCapabilitiesAll } from './subagent-settings.js';
 import { SUBAGENT_SEND_PLACEMENT, buildSubagentSendPrompt, subagentIdOf, subagentMessagingTool, subagentSendProblem } from './subagent-messages.js';
+import { generateTitle } from './mio-title.mjs';
 import { FileUploads } from './file-upload.js';
 import { readInstructionFile, writeInstructionFile } from './instruction-files.js';
 import { newId } from '../hive/feed.js';
@@ -2236,6 +2237,12 @@ export class AgentHub {
   /** The new title comes back as a session.title event. */
   async rename(key, title) {
     await this.#capability(key, 'rename', 'cannot be renamed').rename(title);
+  }
+
+  /** 只生成并返回标题，不改会话本身；没有独立问答能力的后端会报不支持。 */
+  async title(key, excerpt) {
+    const query = this.#capability(key, 'sideQuery', 'cannot generate a title');
+    return generateTitle(query, excerpt, { signal: AbortSignal.timeout(45_000) });
   }
 
   async stopTask(key, taskId) {

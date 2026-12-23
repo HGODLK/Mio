@@ -91,6 +91,7 @@ internal fun RuntimeSettingsSection(
                     )
                 },
             )
+            RuntimeRecovery(graph, status)
             if (!status.runtimeBundled) {
                 SettingsCardBody {
                     Text(

@@ -11416,9 +11416,9 @@ var CLAUDE_BACKEND_LABEL = "Claude Agent";
 function claudeResumeCommand(sessionId) {
   return `dsh-tui --backend claude --resume ${sessionId}`;
 }
-var VALIDATED_SDK_VERSION = "0.3.355";
+var VALIDATED_SDK_VERSION = "0.3.357";
 var CLAUDE_SDK_SPECIFIER = `@anthropic-ai/claude-agent-sdk@${VALIDATED_SDK_VERSION}`;
-var VALIDATED_CLI_VERSIONS = ["2.1.355", "2.1.353", "2.1.346"];
+var VALIDATED_CLI_VERSIONS = ["2.1.357", "2.1.355", "2.1.353", "2.1.346"];
 var CLI_CAPABILITY = {
   /** `command_lifecycle` frames: user rows land on `started`. */
   lifecycle: "msg_lifecycle_v1",
@@ -14347,12 +14347,11 @@ function buildSideQueryOptions(input) {
   return {
     abortController: input.abortController,
     cwd: input.cwd,
-    resume: input.resume,
-    forkSession: true,
+    ...input.resume === void 0 ? {} : { resume: input.resume, forkSession: true },
     persistSession: false,
     tools: [],
     maxTurns: 1,
-    systemPrompt: { type: "preset", preset: "claude_code" },
+    systemPrompt: input.resume === void 0 ? "Answer directly in one short line. No tools are available." : { type: "preset", preset: "claude_code" },
     settingSources: SETTING_SOURCES,
     includePartialMessages: true,
     canUseTool: () => Promise.resolve({ behavior: "deny", message: "No tools are available to a side question" }),
@@ -17704,7 +17703,7 @@ function createClaudeSideQuery(deps) {
     async ask(prompt, options = {}) {
       const { signal, onText } = options;
       if (disposed || signal?.aborted) return { answer: null };
-      if (!deps.persisted()) return { answer: null, error: claudeText("claude-side-query-empty") };
+      if (options.fresh !== true && !deps.persisted()) return { answer: null, error: claudeText("claude-side-query-empty") };
       const abortController = new AbortController();
       const onAbort = () => {
         abortController.abort();
@@ -17720,7 +17719,7 @@ function createClaudeSideQuery(deps) {
           prompt: singlePrompt(prompt),
           options: buildSideQueryOptions({
             cwd: deps.cwd,
-            resume: deps.sessionId(),
+            ...options.fresh === true ? {} : { resume: deps.sessionId() },
             env: spawn3.env,
             ...flagSettings === void 0 ? {} : { settingsFile: flagSettings.path },
             executable: spawn3.executable,
@@ -19692,7 +19691,7 @@ var CODEX_BACKEND_LABEL = "Codex";
 function codexResumeCommand(threadId) {
   return `dsh-tui --backend codex --resume ${threadId}`;
 }
-var VALIDATED_CODEX_VERSIONS = ["0.179.0", "0.177.4"];
+var VALIDATED_CODEX_VERSIONS = ["0.180.0", "0.179.0", "0.177.4"];
 var MIN_CODEX_VERSION = "0.144.0";
 var MIN_CODEX_BEFORE_TURN_FORK_VERSION = "0.160.1";
 function parseCodexVersion(text2) {
@@ -20131,6 +20130,29 @@ function createCodexAuth(deps) {
       }
     }
   };
+  // 登录成功或来源不再缺失时，撤销先前的缺少凭据提示，后加入的会话也不再重放。
+  const settle = () => {
+    if (source === "missing" || !notices2.delete("codex-auth-required")) return;
+    for (const listener of [...listeners]) {
+      try {
+        listener({ key: "codex-auth-required", level: "clear", text: "" });
+      } catch {
+        debug("codex auth: notice listener failed");
+      }
+    }
+  };
+  const confirmMissing = async () => {
+    if (source !== "missing" || !route.firstParty) return false;
+    const version = epoch;
+    const generation = hub.generation;
+    try {
+      const status = rec4(await hub.call(CLIENT.getAuthStatus, { includeToken: false, refreshToken: false }));
+      return epoch === version && hub.generation === generation && source === "missing" && status?.authMethod === null && status.requiresOpenaiAuth === true;
+    } catch {
+      debug("codex auth: missing credential could not be confirmed");
+      return false;
+    }
+  };
   const disable = () => {
     epoch += 1;
     injected = void 0;
@@ -20186,6 +20208,7 @@ function createCodexAuth(deps) {
         source = ownSource;
         subscription = str3(account?.planType);
       }
+      settle();
       return result?.account === null && result.requiresOpenaiAuth === true;
     } catch {
       debug("codex auth: account/read failed");
@@ -20226,6 +20249,8 @@ function createCodexAuth(deps) {
   });
   hub.onGlobal((method, params) => {
     if (method === NOTIFY.accountLoginCompleted && params.loginId == null && params.success === false && injected !== void 0) failed("codex-auth-login-failed");
+    // 其他窗口或官方命令完成登录后，重新核对一次账号。
+    if (method === NOTIFY.accountLoginCompleted && params.success === true && source === "missing") void readOwnAccount();
   });
   const select = async () => {
     route = codexAuthRoute(config, env, deps.channel !== void 0);
@@ -20252,7 +20277,8 @@ function createCodexAuth(deps) {
         failed("codex-auth-refresh-failed");
       }
     }
-    if (source === "missing") note("codex-auth-required", "warning", codexText("codex-auth-login-needed"));
+    settle();
+    if (await confirmMissing()) note("codex-auth-required", "warning", codexText("codex-auth-login-needed"));
   };
   const runtime = {
     get source() {
@@ -20295,7 +20321,7 @@ function createCodexAuth(deps) {
       skipStoredCredential = false;
       epoch += 1;
       injected = void 0;
-      notices2.clear();
+      notices2.delete("codex-auth");
       try {
         config = rec4(rec4(await hub.call(CLIENT.configRead, { includeLayers: false, cwd: deps.cwd }))?.config);
       } catch {
@@ -20347,6 +20373,7 @@ function createCodexAuth(deps) {
           externalLoaded = false;
           ownSource = "codex-login";
           source = "codex-login";
+          settle();
         }
         finish(params.success === true);
       };
@@ -20396,6 +20423,7 @@ function createCodexAuth(deps) {
         externalLoaded = false;
         ownSource = "api-key";
         source = "api-key";
+        settle();
       } catch {
         throw new Error(codexText("codex-auth-login-failed"));
       }
@@ -24732,8 +24760,10 @@ function createCodexSideQuery(deps) {
   const cancelAll = () => {
     for (const controller of active) controller.abort();
   };
-  const forkSideThread = async () => {
+  const forkSideThread = async (fresh) => {
     const rails = { cwd: deps.cwd, model: deps.settings.model, approvalPolicy: "never", sandbox: "read-only" };
+    // 不带原对话的临时会话，供生成标题等独立小任务使用。
+    if (fresh) return rec4(await deps.hub.call(CLIENT.threadStart, { ...rails, ephemeral: true, developerInstructions: "Answer directly in one short line. Do not call tools." }));
     const instructions = "Answer the side question using the existing conversation. Do not call tools, modify files, create goals, or start agents. Give one concise answer.";
     try {
       return rec4(await deps.hub.call(CLIENT.threadFork, { threadId: deps.threadId(), ephemeral: true, excludeTurns: true, ...rails, developerInstructions: instructions }));
@@ -24773,7 +24803,7 @@ function createCodexSideQuery(deps) {
       signal.addEventListener("abort", abort, { once: true });
       const run = async () => {
         try {
-          const response = await forkSideThread();
+          const response = await forkSideThread(options.fresh === true);
           childId = str3(rec4(response?.thread)?.id);
           if (childId === void 0) throw new Error(codexText("codex-side-open-failed"));
           if (signal.aborted || closed || deps.closed()) return { answer: null };
@@ -29439,6 +29469,7 @@ async function instructionFileSave(session, path, text2) {
 export {
   ACP_PRESETS,
   VALIDATED_SDK_VERSION as CLAUDE_SDK_VERSION,
+  createCodexAuth,
   // DeskOne：供运行时单测直接验证子代理注入选项与 Codex config 合并。
   buildQueryOptions,
   resolveCodexStartOptions,

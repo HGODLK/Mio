@@ -17,18 +17,6 @@ import { installPackages, managerCommand, runManager } from './package-install.j
 const DSH_VERSION = '0.3.0-rc.4';
 const PREVIOUS_AGY = {
   "linux_amd64": {
-    "version": "1.6.1",
-    "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.1-5833254750781440/linux-x64/cli_linux_x64.tar.gz",
-    "sha512": "30b9f46b8d3574f6b264ea4599d98ef026e32b46e0bcb1605221d8e2796968adf7ab5e5fafefde73719bca5fc3cc481fdc2716061d0463c76961533e3ebcf2c0"
-  },
-  "linux_arm64": {
-    "version": "1.6.1",
-    "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.1-5833254750781440/linux-arm/cli_linux_arm64.tar.gz",
-    "sha512": "285b61051acd1d6ff45caf837e7ec8c967fd19ebaae3f9f497f1e1518d90c7eed0cff59a5d210d59f52488655868e405f4fef4cd3d9c9908cd7288edf75cd474"
-  }
-};
-const AGY_BUILDS = {
-  "linux_amd64": {
     "version": "1.6.2",
     "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.2-5702762789470208/linux-x64/cli_linux_x64.tar.gz",
     "sha512": "97ce6d696c04f8cc871a92097c043e0f9d092298963a7ec2af8d9b5f72d83dc2b62ebb067fbf2ab8d4d06bbabb91408504dbfd24f93f557fd39d40088cdae971"
@@ -39,7 +27,19 @@ const AGY_BUILDS = {
     "sha512": "5c5bdf9015fb5df32726e4e79d87ff19739288135281958f8c79291e2b14421283a454c3933600cc11dc0e4bc905bc62103d09df5b53046604afea968a35d05d"
   }
 };
-const CODEX_VERSION = '0.179.0';
+const AGY_BUILDS = {
+  "linux_amd64": {
+    "version": "1.6.3",
+    "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.3-6436761342181376/linux-x64/cli_linux_x64.tar.gz",
+    "sha512": "f54007ef7aaafea36535459780c4450f86bf37c402503a87d880363645400eab63fda19fcf2deb55e451bbf901968ece1590e648a91e43be3ac072314ce1104f"
+  },
+  "linux_arm64": {
+    "version": "1.6.3",
+    "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.3-6436761342181376/linux-arm/cli_linux_arm64.tar.gz",
+    "sha512": "2dfabab22d081f94d9b6abfddd2a06dc2afacbd64fc13889d128f644c1cdc1742db510351c38925a12d1f5da2c7c9bab5ce88f938df62517d8205e4e25b741a6"
+  }
+};
+const CODEX_VERSION = '0.180.0';
 const PI_VERSION = '1.10.0';
 const PI_ACP_VERSION = '0.0.36';
 const MB = 1 << 20;
@@ -257,7 +257,7 @@ export async function availableVersions(id, module, root) {
   const latest = data['dist-tags']?.latest;
   if (!validVersion(latest)) throw new Error('版本清单不可用');
   const versions = Object.keys(data.versions).reverse().filter(v => validVersion(v) && !v.includes('-')).slice(0, 30);
-  const prior = { codex: '0.177.4', claude: '0.3.353' }[id];
+  const prior = { codex: '0.179.0', claude: '0.3.355' }[id];
   if (prior && data.versions[prior] && !versions.includes(prior)) versions.push(prior);
   return { latest, versions };
 }

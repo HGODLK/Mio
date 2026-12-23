@@ -21,6 +21,12 @@ internal fun isAgentDiagnostic(event: JSONObject) =
     event.optString("type") == "notice" && event.optString("level") != "error" &&
         isDiagnosticText(event.optString("text").trim())
 
+private val authNotices = setOf("Codex 需要凭据：用 /login 登录", "Codex needs credentials: sign in with /login")
+
+/** 本地留存的缺少凭据提示；主机仍确认缺失时会重新下发。 */
+internal fun isAuthNotice(message: ChatMessage) =
+    message.role == MessageRole.ASSISTANT && noticeId.matches(message.id) && message.content.trim() in authNotices
+
 internal fun isAgentDiagnostic(message: ChatMessage): Boolean {
     if (message.role != MessageRole.ASSISTANT || !noticeId.matches(message.id) || message.error != null ||
         message.thinking.isNotEmpty() || message.toolCalls.isNotEmpty() || message.imageIds.isNotEmpty()) return false

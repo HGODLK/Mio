@@ -44,6 +44,7 @@ class RuntimeController private constructor(private val app: Context) : AgentHos
     @Volatile private var expectedStop = false
     /** 用户主动退出后为 true，任何入口都不能再启动主机。 */
     @Volatile private var held = false
+    @Volatile private var restored = false
     private val probed = AtomicBoolean(false)
     private val homeCarry by lazy { RuntimeHomeCarry(installer.baseDir, File(app.filesDir, "runtime-home-carry")) }
 
@@ -75,9 +76,14 @@ class RuntimeController private constructor(private val app: Context) : AgentHos
             "agentHostVersion" to info.agentHostVersion,
             "nodeVersion" to info.nodeVersion,
             "abi" to info.abi,
+            "recovery" to recovery()?.name,
             "recentLogs" to recentLogs(20),
         )
     }
+
+    /** 本次运行内真正放回过用户目录才报告已恢复，失败或中断仍显示未完成的阶段。 */
+    private fun recovery(): RecoveryStage? = runCatching { homeCarry.pending() }.getOrNull()
+        ?: RecoveryStage.RESTORED.takeIf { restored }
 
     private fun emitStatus() {
         val event = mapOf("type" to "status", "status" to runCatching { status() }.getOrNull())
@@ -130,7 +136,9 @@ class RuntimeController private constructor(private val app: Context) : AgentHos
     }
 
     private fun restoreUserHome() {
+        val carried = homeCarry.pending() != null
         homeCarry.restore()
+        if (carried && homeCarry.pending() == null) restored = true
         // 旧版本重装中断时留下的工作区副本：只补缺失文件，全部成功后才删除。
         val legacy = File(app.filesDir, "runtime-legacy-workspace")
         if (!legacy.isDirectory) return
@@ -226,6 +234,7 @@ class RuntimeController private constructor(private val app: Context) : AgentHos
                 homeCarry.prepareReset()
                 installer.reset(keep.flatMap { it.paths })
                 homeCarry.forget()
+                restored = false
                 runtimeLogs.resumeDisk()
                 synchronized(this) {
                     pendingProcess = null

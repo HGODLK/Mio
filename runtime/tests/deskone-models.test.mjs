@@ -11,14 +11,14 @@ test('DeskOne 0.0.1 内置推荐安装版本', () => {
   try {
     for (const platform of ['linux_amd64', 'linux_arm64']) {
       agyRelease.platform = platform;
-      assert.equal(installationOf('acp:agy').version, '1.6.2');
+      assert.equal(installationOf('acp:agy').version, '1.6.3');
     }
-    assert.equal(installationOf('claude', { CLAUDE_SDK_VERSION }).version, '0.3.355');
+    assert.equal(installationOf('claude', { CLAUDE_SDK_VERSION }).version, '0.3.357');
     assert.equal(installationOf('acp:dsh').version, '0.3.0-rc.4');
     const spec = installationOf('codex');
-    assert.equal(spec.version, '0.179.0');
-    assert.equal(versionMismatch(spec, 'codex-cli 0.179.0'), false);
-    assert.equal(versionMismatch(spec, '0.177.5'), true);
+    assert.equal(spec.version, '0.180.0');
+    assert.equal(versionMismatch(spec, 'codex-cli 0.180.0'), false);
+    assert.equal(versionMismatch(spec, '0.179.0'), true);
   } finally { agyRelease.platform = before; }
 });
 

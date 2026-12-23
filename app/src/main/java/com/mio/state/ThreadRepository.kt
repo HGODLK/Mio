@@ -133,6 +133,7 @@ class ThreadRepository(
             id = "draft-" + UUID.randomUUID().toString(),
             projectId = projectId,
             title = branchTitle(source),
+            titleKind = com.mio.core.model.TitleKind.BRANCH,
             contextTrayVisible = true,
             createdAt = now,
             updatedAt = now,
@@ -156,7 +157,7 @@ class ThreadRepository(
 
     internal fun cleanContext(source: ChatThread, history: String): ChatThread {
         val next = ChatThread(id = "draft-" + UUID.randomUUID(), projectId = source.projectId,
-            title = source.title + " · 精选上下文", backend = source.backend, modelSource = source.modelSource,
+            title = source.title + " · 精选上下文", titleKind = com.mio.core.model.TitleKind.BRANCH, backend = source.backend, modelSource = source.modelSource,
             modelChannelId = source.modelChannelId, modelChannelName = source.modelChannelName,
             editContext = history.takeIf { it.isNotEmpty() }?.let { "以下为用户保留的历史记录\n$it\n\n" })
         _threads.update { listOf(next) + it }
@@ -197,11 +198,8 @@ class ThreadRepository(
         val liveByKey = live.associateBy { it.key }
         var titleChanged = false
         val synced = current.map { thread ->
-            val hostTitle = nativeTitle(thread.remoteSessionId?.let { liveByKey[it]?.title })
-            if (thread.keepBranchTitle(hostTitle) != thread.title && hostTitle != null) {
-                titleChanged = true
-                thread.copy(title = hostTitle)
-            } else thread
+            thread.withHostTitle(thread.remoteSessionId?.let { liveByKey[it]?.title })
+                .also { if (it !== thread) titleChanged = true }
         }
         val added = live.filter { it.key.isNotEmpty() && it.key !in known }.distinctBy { it.key }.mapNotNull { session ->
             val backend = AgentBackend.fromWire(session.backendId)
@@ -237,7 +235,7 @@ class ThreadRepository(
     }
 
     fun renameThread(threadId: String, title: String) {
-        updateThread(threadId, persistNow = true) { it.copy(title = title.ifBlank { it.title }, updatedAt = System.currentTimeMillis()) }
+        updateThread(threadId, persistNow = true) { it.copy(title = title.ifBlank { it.title }, titleKind = com.mio.core.model.TitleKind.MANUAL, updatedAt = System.currentTimeMillis()) }
     }
 
     fun togglePin(threadId: String) {

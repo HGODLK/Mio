@@ -83,16 +83,17 @@ object DeskNotifications {
     }
 
     /** 替换原通知以结束系统的“发送中”状态；直接撤下在新版 Android 上可能残留。 */
-    internal fun postReplyResult(context: Context, threadId: String, sent: Boolean) {
+    internal fun postReplyResult(context: Context, threadId: String, state: com.mio.state.Delivery?) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         val signal = BackgroundTaskSignal(threadId, BackgroundSignalKind.COMPLETED)
         val open = pendingIntent(context, signal, quickRetry = false)
+        val copy = NotificationCopy.reply(state)
         val notification = Notification.Builder(context, CHANNEL_TASKS)
             .setSmallIcon(R.drawable.ic_deskone)
-            .setContentTitle(if (sent) "回复已发送" else "回复未发送")
-            .setContentText(if (sent) "Agent 正在继续处理" else "点击打开会话后重新发送")
+            .setContentTitle(copy.title)
+            .setContentText(copy.text)
             .setOnlyAlertOnce(true)
-            .apply { if (sent) setTimeoutAfter(4_000L) }
+            .apply { if (state == com.mio.state.Delivery.SENT) setTimeoutAfter(4_000L) }
             .setAutoCancel(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setContentIntent(open)

@@ -308,6 +308,10 @@ fun ChatPane(
                     .onSizeChanged { composerHeightPx = it.height }
                     .padding(bottom = 12.dp),
             ) {
+                if (childTarget == null) ReplyDraftBar(thread.id) { text ->
+                    draft = com.mio.state.exit.ExitDrafts.merge(draft, listOf(text))
+                    ChatDraftMemory.put(thread.id, draft)
+                }
                 AgentComposerGate(graph, thread) { locked ->
                     if (thread.isDraft) DraftWorkspace(graph, thread, project.name)
                     ComposerPane(

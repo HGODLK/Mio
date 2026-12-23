@@ -99,6 +99,8 @@ data class ChatMessage(
     val interrupted: Boolean = false,
 )
 
+enum class TitleKind { PLACEHOLDER, PREVIEW, MODEL, MANUAL, BRANCH }
+
 data class ChatThread(
     val id: String,
     val projectId: String,
@@ -117,6 +119,8 @@ data class ChatThread(
     val modelChannelName: String? = null,
     val editContext: String? = null,
     val archived: Boolean = false,
+    /** 标题来源；旧记录为 null，读取时按内容推断。 */
+    val titleKind: TitleKind? = null,
 ) {
     val isDraft: Boolean get() = !archived && messages.isEmpty() && (prepared || (remoteSessionId.isNullOrBlank() && id.startsWith("draft-")))
 }

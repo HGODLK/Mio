@@ -16,10 +16,6 @@ internal fun ChatThread.excerpt(until: String? = null, inclusive: Boolean = fals
         body.takeLast(budget).ifBlank { null }).joinToString("\n")
 }
 
-private val branchSuffix = Regex("""\(\d+\)$""")
-internal fun ChatThread.keepBranchTitle(hostTitle: String?): String =
-    if (hostTitle == null || branchSuffix.containsMatchIn(title)) title else hostTitle
-
 private const val LOCAL_HISTORY = "retained:"
 internal val com.mio.core.model.ChatMessage.retained: Boolean get() = id.startsWith(LOCAL_HISTORY)
 
