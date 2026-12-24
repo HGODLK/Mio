@@ -1,14 +1,12 @@
 package com.mio.ui.workbench
 
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -25,7 +23,10 @@ import com.mio.state.*
 import com.mio.theme.DeskType
 import com.mio.theme.LocalDeskPalette
 import com.mio.ui.components.DeskIconButton
+import com.mio.ui.components.SlideRow
+import com.mio.ui.components.keepVisible
 import com.mio.ui.terminal.TerminalDrawer
+import com.mio.ui.terminal.TerminalTab
 import com.mio.usb.DevicePage
 
 /** 终端与设备合并窗：页签切换内容，关闭窗口只隐藏，不断开设备也不结束终端。 */
@@ -34,19 +35,20 @@ internal fun DeviceHub(graph: AppGraph, title: Modifier) {
     val state by graph.shell.state.collectAsState()
     val page = state.hubContent
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().height(38.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (!state.isPhone) Text("⠿", title.padding(horizontal = 8.dp, vertical = 6.dp), color = LocalDeskPalette.current.textMuted, fontSize = DeskType.detail)
-            HubTabs(graph, state, page, Modifier.weight(1f, fill = false))
-            // 页签右侧的空白同样可以拖动窗口。
-            if (!state.isPhone) Box(Modifier.weight(.35f).fillMaxHeight().then(title))
-            DeskIconButton(Icons.Rounded.Shield, "权限管理", { graph.shell.openSettings(SettingsSection.PERMISSIONS) }, size = 26.dp, iconSize = 15.dp)
+        Row(Modifier.fillMaxWidth().height(40.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            // 标题手势只挂一次；页签右侧的空白同样可以拖动窗口。
+            Row(Modifier.weight(1f).fillMaxHeight().then(if (state.isPhone) Modifier else title), verticalAlignment = Alignment.CenterVertically) {
+                if (!state.isPhone) Text("⠿", Modifier.padding(horizontal = 8.dp, vertical = 6.dp), color = LocalDeskPalette.current.textMuted, fontSize = DeskType.detail)
+                HubTabs(graph, state, page, Modifier.weight(1f, fill = false))
+            }
+            HubActions(graph, page)
             WindowButtons(graph, WorkbenchTab.TERMINAL)
         }
         val previous = remember { mutableStateOf(page) }
         val direction = remember(page) { hubOrder(page).compareTo(hubOrder(previous.value)) }
         SideEffect { previous.value = page }
         Box(Modifier.weight(1f).fillMaxWidth().retainedSwitch(page, direction = direction)) {
-            if (page == WorkbenchTab.TERMINAL) TerminalDrawer(graph, persistent = true) else DevicePage(graph, page)
+            if (page == WorkbenchTab.TERMINAL) TerminalDrawer(graph) else DevicePage(graph, page)
         }
     }
 }
@@ -55,12 +57,14 @@ private fun hubOrder(tab: WorkbenchTab) = devicePages.indexOf(tab)
 
 @Composable
 private fun HubTabs(graph: AppGraph, state: ShellUiState, page: WorkbenchTab, modifier: Modifier) {
-    Row(modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        for (tab in listOf(WorkbenchTab.TERMINAL) + devicePages) key(tab) {
+    val scroll = rememberScrollState()
+    SlideRow(modifier, scroll, spacing = 4.dp) {
+        TerminalTab(graph.pty, page == WorkbenchTab.TERMINAL, Modifier.keepVisible(page == WorkbenchTab.TERMINAL, scroll)) { graph.shell.openDevices(WorkbenchTab.TERMINAL) }
+        for (tab in devicePages) key(tab) {
             var offset by remember { mutableStateOf(Offset.Zero) }
             var held by remember { mutableStateOf(false) }
             // 长按拖出页签即拆成独立窗口；拖动距离不够时回到原位。
-            val pull = if (tab == WorkbenchTab.TERMINAL || state.isPhone || tab in state.panes) Modifier else Modifier.pointerInput(tab) {
+            val pull = if (state.isPhone || tab in state.panes) Modifier else Modifier.pointerInput(tab) {
                 detectDragGesturesAfterLongPress(
                     onDragStart = { held = true },
                     onDragEnd = {
@@ -70,8 +74,8 @@ private fun HubTabs(graph: AppGraph, state: ShellUiState, page: WorkbenchTab, mo
                     onDragCancel = { offset = Offset.Zero; held = false },
                 ) { change, amount -> change.consume(); offset += amount }
             }
-            WindowChip(if (tab == WorkbenchTab.TERMINAL) "终端" else tab.label, tab == page,
-                pull.zIndex(if (held) 1f else 0f).graphicsLayer {
+            WindowChip(tab.label, tab == page,
+                Modifier.zIndex(if (held) 1f else 0f).keepVisible(tab == page, scroll).then(pull).graphicsLayer {
                     translationX = offset.x; translationY = offset.y; alpha = if (held) .82f else 1f
                 }) {
                 // 已拆出的页点按后聚焦它自己的窗口。

@@ -1,11 +1,14 @@
 package com.mio.ui.workbench
 
 import androidx.compose.animation.*
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
@@ -128,8 +132,7 @@ internal fun WindowShelf(graph: AppGraph, state: ShellUiState) {
     if (hidden.isNotEmpty()) last = hidden
     AnimatedVisibility(hidden.isNotEmpty(), enter = expandVertically(deskTween(220)) + fadeIn(deskTween(180)),
         exit = shrinkVertically(deskTween(200)) + fadeOut(deskTween(140))) {
-        Row(Modifier.fillMaxWidth().height(40.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        SlideRow(Modifier.fillMaxWidth().height(40.dp).padding(horizontal = 8.dp)) {
             for (tab in hidden.ifEmpty { last }) key(tab) {
                 WindowChip(if (tab == WorkbenchTab.CHAT) "返回会话" else tab.label, false) { graph.shell.restorePane(tab) }
             }
@@ -140,10 +143,10 @@ internal fun WindowShelf(graph: AppGraph, state: ShellUiState) {
 /** 窄屏的窗口切换条：列出已打开的内容。 */
 @Composable
 internal fun PhoneWindows(graph: AppGraph, state: ShellUiState, modifier: Modifier = Modifier) {
-    Row(modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically) {
+    val scroll = rememberScrollState()
+    SlideRow(modifier, scroll) {
         for (tab in state.panes) if (tab != WorkbenchTab.CHAT) key(tab) {
-            WindowChip(tab.label, tab == state.activeTab) { graph.shell.restorePane(tab) }
+            WindowChip(tab.label, tab == state.activeTab, Modifier.keepVisible(tab == state.activeTab, scroll)) { graph.shell.restorePane(tab) }
         }
     }
 }
@@ -152,8 +155,11 @@ internal fun PhoneWindows(graph: AppGraph, state: ShellUiState, modifier: Modifi
 internal fun WindowChip(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val palette = LocalDeskPalette.current
     val background by animateColorAsState(if (selected) palette.selected else palette.high, deskTween(180), label = "窗口标签")
-    Box(modifier.height(30.dp).clip(RoundedCornerShape(DeskGlassDefaults.MenuRowCornerRadius)).background(background)
-        .clickable(onClick = onClick).padding(horizontal = 11.dp), contentAlignment = Alignment.Center) {
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val scale = animateFloatAsState(if (pressed) .95f else 1f, deskTween(if (pressed) 80 else 160), label = "窗口标签按压")
+    Box(modifier.height(30.dp).graphicsLayer { scaleX = scale.value; scaleY = scale.value }.clip(RoundedCornerShape(DeskGlassDefaults.MenuRowCornerRadius)).background(background)
+        .clickable(source, LocalIndication.current, onClick = onClick).padding(horizontal = 11.dp), contentAlignment = Alignment.Center) {
         Text(label, color = if (selected) palette.textPrimary else palette.textSecondary, fontSize = DeskType.detail, maxLines = 1)
     }
 }

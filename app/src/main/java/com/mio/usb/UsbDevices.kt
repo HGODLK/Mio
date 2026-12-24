@@ -21,6 +21,8 @@ internal class UsbDevices(private val app: Context, private val scope: Coroutine
     /** 按设备型号保留的收发历史与显示设置；拔插、重连和切换显示方式都不清空。 */
     val links = MutableStateFlow<Map<String, SerialLink>>(emptyMap())
     private fun link(label: String) = links.value[label] ?: SerialLink(label).also { new -> links.update { it + (label to new) } }
+    /** 串口页当前查看的设备，只影响显示。 */
+    val chosen = MutableStateFlow<SerialChoice?>(null)
     val message = MutableStateFlow("")
     val busy = MutableStateFlow<Set<String>>(emptySet())
     private val deviceTerms = Regex("(?i)usb|ble\\b|蓝牙|串口|设备|局域网|调试|烧录|adb|fastboot|dfu|jtag|esp32|stm32|树莓派|开发板")

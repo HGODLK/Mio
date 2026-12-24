@@ -29,9 +29,6 @@ object TerminalConfig {
     /** 终端正文内容边距。 */
     const val CONTENT_PADDING_DP = 10
 
-    /** 标题行高度，与其他工具窗口标题行一致。 */
-    const val TITLE_ROW_DP = 32
-
     const val TERMINAL_BACKGROUND = 0xFF0E1014.toInt()
     const val TERMINAL_FOREGROUND = 0xFFDDE3EB.toInt()
     const val TERMINAL_CURSOR = 0xFFDDE3EB.toInt()

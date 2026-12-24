@@ -114,7 +114,22 @@ internal class DeskTerminalViewClient(
 
     override fun onLongPress(event: MotionEvent): Boolean = false
 
-    override fun readControlKey(): Boolean = false
+    /** 辅助键的 Ctrl 对下一个按键生效。 */
+    var control by androidx.compose.runtime.mutableStateOf(false)
+    var focused by androidx.compose.runtime.mutableStateOf(false)
+
+    /** 发送辅助键；方向键随终端的光标键模式编码。 */
+    fun press(keyCode: Int) {
+        val target = view?.takeIf { it.mTermSession != null && it.mEmulator != null } ?: return
+        target.handleKeyCode(keyCode, if (control) com.termux.terminal.KeyHandler.KEYMOD_CTRL else 0)
+        control = false
+    }
+
+    fun type(char: Char) {
+        view?.inputCodePoint(TerminalView.KEY_EVENT_SOURCE_VIRTUAL_KEYBOARD, char.code, false, false)
+    }
+
+    override fun readControlKey(): Boolean = control
 
     override fun readAltKey(): Boolean = false
 
@@ -122,7 +137,10 @@ internal class DeskTerminalViewClient(
 
     override fun readFnKey(): Boolean = false
 
-    override fun onCodePoint(codePoint: Int, ctrlDown: Boolean, session: TerminalSession): Boolean = false
+    override fun onCodePoint(codePoint: Int, ctrlDown: Boolean, session: TerminalSession): Boolean {
+        control = false
+        return false
+    }
 
     override fun onEmulatorSet() {
         val target = view ?: return

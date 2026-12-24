@@ -1,13 +1,15 @@
 package com.mio.usb
 
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -19,11 +21,13 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
+import com.mio.motion.deskTween
 import com.mio.theme.DeskPalette
 import com.mio.theme.DeskType
 import com.mio.theme.LocalDeskPalette
 import com.mio.theme.MonoFamily
-import com.mio.ui.settings.SettingsField
+import com.mio.ui.components.SlideRow
+import com.mio.ui.components.keepVisible
 import com.mio.ui.task.TaskAction
 import com.mio.ui.task.TaskPick
 import com.mio.ui.workbench.WindowChip
@@ -63,11 +67,12 @@ internal fun SerialPlotView(link: SerialLink, frame: SerialFrame) {
         if (min > max) 0.0 to 1.0 else if (min == max) min - 1 to max + 1 else (max - min).let { min - it * .06 to max + it * .06 }
     }
     Column(Modifier.fillMaxSize().padding(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.height(36.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(picked?.let { sample -> serialStamp.format(Instant.ofEpochMilli(sample.time)) + "  " + shown.mapNotNull { name -> sample.values?.get(name)?.let { "$name ${number(it)}" } }.joinToString("  ") }
                 ?: "${number(bounds.first)} ～ ${number(bounds.second)}", Modifier.weight(1f), color = palette.textSecondary, fontSize = DeskType.micro, fontFamily = MonoFamily, maxLines = 2)
-            TaskAction(if (held == null) "冻结" else "恢复实时") {
-                if (held == null) { held = frame.samples; view = range } else { held = null; view = null; cursor = null }
+            // 拖动或缩放后才出现；单纯停住画面用工具栏的暂停。
+            androidx.compose.animation.AnimatedVisibility(held != null, enter = fadeIn(deskTween(160)), exit = fadeOut(deskTween(120))) {
+                TaskAction("恢复实时") { held = null; view = null; cursor = null }
             }
         }
         Canvas(Modifier.fillMaxWidth().weight(1f).clip(androidx.compose.ui.graphics.RectangleShape)
@@ -114,35 +119,27 @@ internal fun SerialPlotView(link: SerialLink, frame: SerialFrame) {
     }
 }
 
-private fun number(value: Double) = if (abs(value) >= 1e6 || value != 0.0 && abs(value) < 1e-3) "%.3e".format(value) else "%.4f".format(value).trimEnd('0').trimEnd('.')
+internal fun number(value: Double) = if (abs(value) >= 1e6 || value != 0.0 && abs(value) < 1e-3) "%.3e".format(value) else "%.4f".format(value).trimEnd('0').trimEnd('.')
 
-@OptIn(ExperimentalLayoutApi::class)
+/** 波形选项：时间窗与通道，一行内左右滑动。 */
 @Composable
-internal fun PlotOptions(link: SerialLink, frame: SerialFrame) {
+internal fun PlotStrip(link: SerialLink, frame: SerialFrame) {
     val palette = LocalDeskPalette.current
-    var low by remember(link) { mutableStateOf(link.fixed?.first?.let(::number).orEmpty()) }
-    var high by remember(link) { mutableStateOf(link.fixed?.second?.let(::number).orEmpty()) }
-    fun apply() {
-        val a = low.toDoubleOrNull(); val b = high.toDoubleOrNull()
-        link.fixed = if (a != null && b != null && a < b) a to b else null
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            frame.channels.forEach { name ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
+    val scroll = rememberScrollState()
+    var tapped by remember(link) { mutableStateOf<String?>(null) }
+    SlideRow(Modifier.fillMaxWidth(), scroll) {
+        TaskPick("", listOf(5_000L to "5 秒", 30_000L to "30 秒", 60_000L to "1 分钟", 300_000L to "5 分钟", 0L to "全部"), link.window) { link.window = it }
+        frame.channels.forEach { name ->
+            key(name) {
+                Row(Modifier.keepVisible(tapped == name, scroll), verticalAlignment = Alignment.CenterVertically) {
                     // 点圆点换颜色，点名称显示或隐藏。
-                    Box(Modifier.size(30.dp).clip(CircleShape).clickable(onClickLabel = "更换“$name”的颜色") { link.colors[name] = (link.colors[name] ?: frame.channels.indexOf(name)) + 1 }, contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(34.dp).clip(CircleShape).clickable(onClickLabel = "更换“$name”的颜色") { link.colors[name] = (link.colors[name] ?: frame.channels.indexOf(name)) + 1 }, contentAlignment = Alignment.Center) {
                         Box(Modifier.size(11.dp).background(link.color(name, frame.channels, palette), CircleShape))
                     }
-                    WindowChip(name, link.hidden[name] != true) { link.hidden[name] = link.hidden[name] != true }
+                    WindowChip(name, link.hidden[name] != true, Modifier.height(34.dp)) { tapped = name; link.hidden[name] = link.hidden[name] != true }
                 }
             }
         }
-        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            TaskPick("", listOf(5_000L to "5 秒", 30_000L to "30 秒", 60_000L to "1 分钟", 300_000L to "5 分钟", 0L to "全部"), link.window) { link.window = it }
-            SettingsField("纵轴下限", low, { low = it; apply() }, Modifier.weight(1f), placeholder = "自动")
-            SettingsField("纵轴上限", high, { high = it; apply() }, Modifier.weight(1f), placeholder = "自动")
-        }
-        if (frame.invalid > 0) Text("${frame.invalid} 行无法识别，未绘制", color = palette.approval, fontSize = DeskType.caption)
+        if (frame.invalid > 0) Text("${frame.invalid} 行无法识别", color = palette.approval, fontSize = DeskType.caption, maxLines = 1)
     }
 }

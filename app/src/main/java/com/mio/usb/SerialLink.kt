@@ -14,6 +14,10 @@ internal class SerialLink(val label: String) {
     var paused by mutableStateOf(false)
     var stamps by mutableStateOf(false)
     var filter by mutableStateOf("")
+    var filterOpen by mutableStateOf(false)
+    /** 最近显示的一帧。暂停或选行时离开再回来，仍看到同一画面，行编号也不变。 */
+    var frame by mutableStateOf(SerialFrame())
+    var frameMode by mutableStateOf(mode)
     /** 选行引用；文本视图存行编号，HEX 视图存行偏移。 */
     var picked by mutableStateOf<Set<Long>?>(null)
     var draft by mutableStateOf("")
@@ -43,7 +47,16 @@ internal class ByteTail(private val keep: Int = 64 * 1024) {
 internal class SerialFrame(
     val lines: List<SerialLine> = emptyList(), val hex: ByteArray = ByteArray(0), val offset: Long = 0,
     val samples: List<PlotSample> = emptyList(), val channels: List<String> = emptyList(), val invalid: Long = 0,
+    /** 所属的缓冲代次，清空后加一。 */
+    val generation: Int = 0,
 )
+
+/** 暂停只停住新数据；切换显示方式和清空仍要刷新一次。[seen] 为已显示到的缓冲版本。 */
+internal fun needsFrame(seen: Long, now: SerialTotals, held: Boolean, frame: SerialFrame, sameMode: Boolean): Boolean = when {
+    !sameMode || frame.generation != now.generation -> true
+    held -> false
+    else -> seen != now.version
+}
 
 /** 只在监视器可见时存在，从缓冲追赶进度；窗口关闭或最小化后不再解码和绘制。 */
 internal class SerialReader(private val buffer: SerialBuffer) {
@@ -65,6 +78,6 @@ internal class SerialReader(private val buffer: SerialBuffer) {
         return SerialFrame(
             if (mode == SerialMode.TEXT) text.lines() else emptyList(),
             if (mode == SerialMode.HEX) tail.bytes else ByteArray(0), tail.start,
-            if (mode == SerialMode.PLOT) plot.samples() else emptyList(), plot.channels.toList(), plot.invalid)
+            if (mode == SerialMode.PLOT) plot.samples() else emptyList(), plot.channels.toList(), plot.invalid, now)
     }
 }
