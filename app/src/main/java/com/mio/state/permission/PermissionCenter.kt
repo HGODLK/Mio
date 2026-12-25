@@ -11,7 +11,7 @@ enum class PermissionKind(val title: String, val note: String, val device: Boole
     AGENT("Agent 操作", "执行命令、写入文件等由 Agent 发起的工具审批"),
     BROWSER("浏览器操作", "读取、截图、点击和输入当前网页"),
     MCP("MCP 工具", "调用已启用的 MCP 服务器"),
-    SERIAL("串口读写", "容器读写已连接的串口", device = true),
+    SERIAL("串口读写", "容器连接并读写串口", device = true),
     USB("USB 全接口", "容器直接访问设备的全部接口，可刷机或擦除", device = true),
     BLUETOOTH("蓝牙", "容器读写已连接的蓝牙设备", device = true),
 }

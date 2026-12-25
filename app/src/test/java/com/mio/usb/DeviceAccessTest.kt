@@ -13,6 +13,12 @@ class DeviceAccessTest {
         assertEquals("厂商接口",interfaceName(255,0,1))
     }
 
+    @Test fun 模型连接串口的波特率有默认值和范围() {
+        assertEquals(115200,serialSpeed(null))
+        assertEquals(9600,serialSpeed("9600"))
+        listOf("","abc","0","-1","299","4000001").forEach { assertNull(serialSpeed(it)) }
+    }
+
     @Test fun 蓝牙载荷按字节解析并限制长度() {
         assertArrayEquals(byteArrayOf(0,-1,127),hexPayload("00Ff7f"))
         listOf("","0","gg","ff".repeat(513)).forEach { invalid ->

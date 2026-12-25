@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 """通过同 UID 的本地连接访问用户选择的设备。"""
-import array, ctypes, os, runpy, socket, sys
+import array, ctypes, json, os, runpy, socket, sys
 
 def request(*args):
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -42,6 +42,13 @@ def main(args):
         runpy.run_path(sys.argv[0],run_name="__main__")
     elif len(args)>=3 and args[0]=="usb":
         run_usb(*args[1:])
+    elif len(args) in (3,4) and args[:2]==["serial","open"]:
+        with request("open",*args[2:]) as sock:
+            # 用户可能要依次确认系统授权和应用内权限。
+            sock.settimeout(120)
+            reply=json.loads(sock.makefile("r",encoding="utf-8").read() or '{"error":"DeskOne 未响应"}')
+        if "error" in reply: sys.exit(reply["error"])
+        print(json.dumps(reply,ensure_ascii=False))
     elif len(args)>=2 and args[0]=="serial":
         script="/opt/deskone/desk-usb.py"
         os.execv(sys.executable,[sys.executable,script,args[1],*(args[2:] or ["monitor"])])
@@ -60,7 +67,7 @@ def main(args):
             for line in sock.makefile("r"):
                 print(line.rstrip(),flush=True)
     else:
-        sys.exit("desk-device list | serial ID monitor/pty [baud] | usb ID lsusb/dfu-util/adb/fastboot/pyusb/命令 | ble list/read/write/notify | spp")
+        sys.exit("desk-device list | serial open 端口 [baud] | serial ID monitor/pty [baud] | usb ID lsusb/dfu-util/adb/fastboot/pyusb/命令 | ble list/read/write/notify | spp")
 
 if __name__=="__main__":
     main(sys.argv[1:])

@@ -52,6 +52,8 @@ internal class DeviceAccess(
     private val sessions: StateFlow<Map<String,SerialSession>>,
     private val settled: () -> Unit,
     private val confirm: suspend (DeviceRequest) -> Boolean,
+    private val ports: () -> JSONArray,
+    private val open: suspend (String, Int) -> JSONObject,
 ) {
     val usb = MutableStateFlow<List<UsbEntry>>(emptyList())
     val error = MutableStateFlow("")
@@ -140,7 +142,14 @@ internal class DeviceAccess(
         when(args.first()) {
             "list" -> socket.outputStream.write(JSONObject().put("usb",JSONArray(usb.value.map { it.info() }))
                 .put("serial",JSONArray(sessions.value.values.map { JSONObject().put("id",it.id).put("label",it.label).put("baud",it.speed.value) }))
+                .put("ports",ports())
                 .put("bluetooth",radio.summary()).toString().toByteArray())
+            "open" -> {
+                val speed = serialSpeed(args.getOrNull(2))
+                val reply = if (args.size !in 2..3 || speed == null) JSONObject().put("error","端口或波特率无效")
+                    else open(args[1],speed)
+                socket.outputStream.write(reply.toString().toByteArray())
+            }
             "usb" -> {
                 val host = manager ?: return
                 val entry = usb.value.find { it.id == args.getOrNull(1) && it.allowed } ?: return
